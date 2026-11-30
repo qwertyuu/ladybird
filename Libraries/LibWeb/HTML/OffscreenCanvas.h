@@ -17,11 +17,17 @@
 
 namespace Web::HTML {
 
+}
+
+namespace Web::WebGPU { class GPUCanvasContext; }
+
+namespace Web::HTML {
+
 class WindowOrWorkerGlobalScopeMixin;
 
 // https://html.spec.whatwg.org/multipage/canvas.html#offscreenrenderingcontext
 // NOTE: This is the Variant created by the IDL wrapper generator, and needs to be updated accordingly.
-using OffscreenRenderingContext = Variant<GC::Ref<OffscreenCanvasRenderingContext2D>, GC::Ref<WebGL::WebGLRenderingContext>, GC::Ref<WebGL::WebGL2RenderingContext>, Empty>;
+using OffscreenRenderingContext = Variant<GC::Ref<OffscreenCanvasRenderingContext2D>, GC::Ref<WebGL::WebGLRenderingContext>, GC::Ref<WebGL::WebGL2RenderingContext>, GC::Ref<WebGPU::GPUCanvasContext>, Empty>;
 
 // https://html.spec.whatwg.org/multipage/canvas.html#offscreencanvas
 class OffscreenCanvas : public DOM::EventTarget
@@ -63,6 +69,7 @@ public:
     virtual Gfx::IntSize bitmap_size_for_canvas() const override;
     virtual Canvas2DContextBase* canvas_2d_context() const override;
     virtual WebGL::WebGLRenderingContextBase* canvas_webgl_context() const override;
+    virtual WebGPU::GPUCanvasContext* canvas_webgpu_context() const override;
     virtual Page& canvas_page() override;
     virtual DOM::EventTarget& canvas_event_target() override { return *this; }
     virtual JS::Object& canvas_relevant_global_object() const override { return relevant_global_object(); }
@@ -72,6 +79,7 @@ public:
     virtual CSS::ColorResolutionStyle canvas_color_resolution_style() override;
     virtual CSSPixelRect canvas_viewport_rect() const override { return {}; }
     virtual void did_change_canvas_content() override;
+    void update_gpu_canvas_frame(Optional<Gfx::DecodedImageFrame>);
 
     WebIDL::ExceptionOr<GC::Ref<ImageBitmap>> transfer_to_image_bitmap();
 
@@ -88,6 +96,7 @@ public:
         Yes,
     };
     HasOrCreatedContext create_2d_context(CanvasRenderingContext2DSettings);
+    HasOrCreatedContext create_webgpu_context();
     template<typename ContextType>
     JS::ThrowCompletionOr<HasOrCreatedContext> create_webgl_context(JS::Value options);
     OffscreenRenderingContext const& context() const { return m_context; }
@@ -99,7 +108,8 @@ private:
 
     void replace_bitmap();
 
-    Variant<GC::Ref<HTML::OffscreenCanvasRenderingContext2D>, GC::Ref<WebGL::WebGLRenderingContext>, GC::Ref<WebGL::WebGL2RenderingContext>, Empty> m_context;
+    OffscreenRenderingContext m_context;
+    GC::Ptr<OffscreenCanvasRenderingContext2D> m_gpu_presentation_context;
 
     WebIDL::UnsignedLongLong m_width { 0 };
     WebIDL::UnsignedLongLong m_height { 0 };

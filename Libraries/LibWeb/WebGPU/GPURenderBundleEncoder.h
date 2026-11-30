@@ -1,0 +1,37 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+#pragma once
+#include <AK/Vector.h>
+#include <LibWeb/Bindings/GPURenderBundleEncoder.h>
+#include <LibWeb/Bindings/Wrappable.h>
+#include <LibWeb/WebGPU/Backend.h>
+#include <LibWeb/WebGPU/GPUBindGroup.h>
+#include <LibWeb/WebGPU/GPUBuffer.h>
+#include <LibWeb/WebGPU/GPURenderBundle.h>
+#include <LibWeb/WebGPU/GPURenderPipeline.h>
+namespace Web::WebGPU {
+class GPURenderBundleEncoder final : public Bindings::GCAllocatedWrappable {
+    WEB_WRAPPABLE(GPURenderBundleEncoder, Bindings::GCAllocatedWrappable);
+    GC_DECLARE_ALLOCATOR(GPURenderBundleEncoder);
+public:
+    static GC::Ref<GPURenderBundleEncoder> create(WGPURenderBundleEncoder);
+    virtual ~GPURenderBundleEncoder() override;
+    Utf16String label() const { return m_label; }
+    void set_label(Utf16String label) { m_label = move(label); }
+    void set_pipeline(GC::Ref<GPURenderPipeline>);
+    void set_bind_group(u32, GC::Ptr<GPUBindGroup>, Vector<u32> const&);
+    void set_vertex_buffer(u32, GC::Ptr<GPUBuffer>, u64, Optional<u64>);
+    void set_index_buffer(GC::Ref<GPUBuffer>, Utf16String const&, u64, Optional<u64>);
+    void draw(u32, u32, u32, u32);
+    void draw_indexed(u32, u32, u32, i32, u32);
+    void draw_indirect(GC::Ref<GPUBuffer>, u64);
+    void draw_indexed_indirect(GC::Ref<GPUBuffer>, u64);
+    void push_debug_group(Utf16String const&);
+    void pop_debug_group();
+    void insert_debug_marker(Utf16String const&);
+    GC::Ref<GPURenderBundle> finish(Bindings::GPURenderBundleDescriptor const&);
+private:
+    explicit GPURenderBundleEncoder(WGPURenderBundleEncoder h) : m_handle(h) { }
+    WGPURenderBundleEncoder m_handle { nullptr };
+    Utf16String m_label;
+};
+}

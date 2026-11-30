@@ -1,0 +1,16 @@
+// https://www.w3.org/TR/webgpu/#canvas-rendering
+dictionary GPUCanvasConfiguration {
+    required GPUDevice device;
+    required DOMString format;
+    unsigned long usage = 16;
+    DOMString alphaMode = "opaque";
+    sequence<DOMString> viewFormats = [];
+};
+
+[Exposed=(Window,Worker), SecureContext]
+interface GPUCanvasContext {
+    readonly attribute (HTMLCanvasElement or OffscreenCanvas) canvas;
+    undefined configure(GPUCanvasConfiguration configuration);
+    undefined unconfigure();
+    GPUTexture getCurrentTexture();
+};

@@ -1,0 +1,9 @@
+// https://www.w3.org/TR/webgpu/#gpuqueryset
+[Exposed=(Window,Worker), SecureContext]
+interface GPUQuerySet {
+    attribute USVString label;
+    readonly attribute DOMString type;
+    readonly attribute unsigned long count;
+    undefined destroy();
+};
+

@@ -19,6 +19,7 @@
 #include <LibWeb/HTML/Window.h>
 #include <LibWeb/Loader/ResourceLoader.h>
 #include <LibWeb/MediaCapture/MediaDevices.h>
+#include <LibWeb/WebGPU/GPU.h>
 #include <LibWeb/MediaSession/MediaSession.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/PermissionsAPI/Permissions.h>
@@ -86,6 +87,7 @@ void Navigator::visit_edges(GC::Cell::Visitor& visitor)
     visitor.visit(m_media_capabilities);
     visitor.visit(m_media_session);
     visitor.visit(m_media_devices);
+    visitor.visit(m_gpu);
     visitor.visit(m_credentials);
     visitor.visit(m_permissions);
 }
@@ -144,6 +146,14 @@ GC::Ref<ServiceWorker::ServiceWorkerContainer> Navigator::service_worker()
     if (!m_service_worker_container)
         m_service_worker_container = ServiceWorker::ServiceWorkerContainer::create(relevant_settings_object(*m_window));
     return *m_service_worker_container;
+}
+
+// https://www.w3.org/TR/webgpu/#dom-navigator-gpu
+GC::Ref<WebGPU::GPU> Navigator::gpu()
+{
+    if (!m_gpu)
+        m_gpu = WebGPU::GPU::create();
+    return *m_gpu;
 }
 
 GC::Ref<MediaCapabilitiesAPI::MediaCapabilities> Navigator::media_capabilities()

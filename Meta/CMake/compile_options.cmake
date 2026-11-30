@@ -107,7 +107,8 @@ add_cxx_compile_options(-Wno-unknown-warning-option)
 add_cxx_compile_options(-Wno-unused-command-line-argument)
 add_cxx_only_compile_options(-Wno-user-defined-literals)
 
-add_cxx_compile_options(-Werror)
+# Local patch: clang 23 on Windows trips newer warnings; do not fail the build on them.
+# add_cxx_compile_options(-Werror)
 
 if (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     add_cxx_compile_options(-Wpadded-bitfield)

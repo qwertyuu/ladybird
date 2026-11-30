@@ -1,0 +1,652 @@
+/*
+ * Copyright (c) 2026, Ladybird Windows WebGPU port
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#include <LibGC/Heap.h>
+#include <LibJS/Runtime/PromiseCapability.h>
+#include <LibWeb/WebIDL/Promise.h>
+#include <LibJS/Runtime/Realm.h>
+#include <LibJS/Runtime/Object.h>
+#include <LibJS/Runtime/PrimitiveString.h>
+#include <LibWeb/WebGPU/Formats.h>
+#include <LibWeb/WebGPU/GPUDevice.h>
+#include <LibWeb/WebGPU/GPUQueue.h>
+#include <LibWeb/HTML/HTMLVideoElement.h>
+#include <LibWeb/WebCodecs/VideoFrame.h>
+#include <LibGfx/Bitmap.h>
+
+extern "C" bool web_canvas_2d_read_back_video_frame(void* video_wrapper, Optional<Gfx::DecodedImageFrame>* out_frame);
+#include <AK/StringBuilder.h>
+
+#include <LibWeb/WebGPU/SupportedObjects.h>
+
+namespace Web::WebGPU {
+
+static WGPUTextureViewDimension texture_view_dimension(Utf16String const& dimension)
+{
+    if (dimension == "1d"_utf16)
+        return WGPUTextureViewDimension_1D;
+    if (dimension == "2d-array"_utf16)
+        return WGPUTextureViewDimension_2DArray;
+    if (dimension == "cube"_utf16)
+        return WGPUTextureViewDimension_Cube;
+    if (dimension == "cube-array"_utf16)
+        return WGPUTextureViewDimension_CubeArray;
+    if (dimension == "3d"_utf16)
+        return WGPUTextureViewDimension_3D;
+    return WGPUTextureViewDimension_2D;
+}
+
+static WGPUAddressMode address_mode(Utf16String const& mode)
+{
+    if (mode == "repeat"_utf16)
+        return WGPUAddressMode_Repeat;
+    if (mode == "mirror-repeat"_utf16)
+        return WGPUAddressMode_MirrorRepeat;
+    return WGPUAddressMode_ClampToEdge;
+}
+
+GC_DEFINE_ALLOCATOR(GPUDevice);
+
+GC::Ref<GPUDevice> GPUDevice::create(JS::Realm& realm, WGPUDevice handle)
+{
+    return GC::Heap::the().allocate<GPUDevice>(realm, handle);
+}
+
+GPUDevice::GPUDevice(JS::Realm& realm, WGPUDevice handle)
+    : m_realm(realm)
+    , m_handle(handle)
+{
+    m_queue = GPUQueue::create(wgpuDeviceGetQueue(handle), handle);
+}
+
+GPUDevice::~GPUDevice()
+{
+    if (m_handle)
+        wgpuDeviceRelease(m_handle);
+}
+
+void GPUDevice::visit_edges(Cell::Visitor& visitor)
+{
+    Base::visit_edges(visitor);
+    visitor.visit(m_lost);
+    visitor.visit(m_features);
+    visitor.visit(m_limits);
+    visitor.visit(m_queue);
+    visitor.visit(m_realm);
+}
+
+// https://www.w3.org/TR/webgpu/#dom-gpudevice-destroy
+void GPUDevice::destroy()
+{
+    wgpuDeviceDestroy(m_handle);
+}
+
+void GPUDevice::push_error_scope(Utf16String const& filter)
+{
+    auto backend_filter = filter == "out-of-memory"_utf16 ? WGPUErrorFilter_OutOfMemory : filter == "internal"_utf16 ? WGPUErrorFilter_Internal : WGPUErrorFilter_Validation;
+    wgpuDevicePushErrorScope(m_handle, backend_filter);
+}
+
+void GPUDevice::pop_error_scope(GC::Ref<WebIDL::Promise> promise)
+{
+    auto& realm = WebIDL::promise_realm(promise);
+    struct Result {
+        bool done { false };
+        WGPUPopErrorScopeStatus status { WGPUPopErrorScopeStatus_Error };
+        WGPUErrorType type { WGPUErrorType_NoError };
+        ByteString message;
+    } result;
+
+    auto callback_info = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
+    callback_info.mode = WGPUCallbackMode_AllowProcessEvents;
+    callback_info.callback = [](WGPUPopErrorScopeStatus status, WGPUErrorType type, WGPUStringView message, void* userdata1, void*) {
+        auto& result = *static_cast<Result*>(userdata1);
+        result.status = status;
+        result.type = type;
+        result.message = Backend::to_byte_string(message);
+        result.done = true;
+    };
+    callback_info.userdata1 = &result;
+    (void)wgpuDevicePopErrorScope(m_handle, callback_info);
+    Backend::wait_for(result.done);
+
+    if (result.status != WGPUPopErrorScopeStatus_Success || result.type == WGPUErrorType_NoError) {
+        WebIDL::resolve_promise(realm, promise, JS::js_null());
+        return;
+    }
+
+    auto error = JS::Object::create(realm, realm.intrinsics().object_prototype());
+    auto name = result.type == WGPUErrorType_Validation ? "GPUValidationError"sv : result.type == WGPUErrorType_OutOfMemory ? "GPUOutOfMemoryError"sv : "GPUInternalError"sv;
+    auto message = String::from_byte_string(result.message).value_or(String {});
+    error->define_direct_property(Utf16FlyString::from_utf8("name"sv), JS::PrimitiveString::create(realm.vm(), Utf16String::from_utf8(name)), JS::default_attributes);
+    error->define_direct_property(Utf16FlyString::from_utf8("message"sv), JS::PrimitiveString::create(realm.vm(), Utf16String::from_utf8(message)), JS::default_attributes);
+    WebIDL::resolve_promise(realm, promise, error);
+}
+
+// https://www.w3.org/TR/webgpu/#dom-gpudevice-createbuffer
+GC::Ref<GPUBuffer> GPUDevice::create_buffer(Bindings::GPUBufferDescriptor const& descriptor)
+{
+    auto label = descriptor.label.to_utf8();
+    WGPUBufferDescriptor backend_descriptor = {};
+    backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());
+    backend_descriptor.usage = descriptor.usage;
+    backend_descriptor.size = descriptor.size;
+    backend_descriptor.mappedAtCreation = descriptor.mapped_at_creation;
+    auto* buffer = wgpuDeviceCreateBuffer(m_handle, &backend_descriptor);
+    return GPUBuffer::create(*m_realm, buffer, descriptor.size, descriptor.usage, descriptor.mapped_at_creation);
+}
+
+// https://www.w3.org/TR/webgpu/#dom-gpudevice-createshadermodule
+GC::Ref<GPUShaderModule> GPUDevice::create_shader_module(Bindings::GPUShaderModuleDescriptor const& descriptor)
+{
+    auto label = descriptor.label.to_utf8();
+    auto code = descriptor.code.to_utf8();
+    if (code.bytes_as_string_view().contains("texture_external"sv)) {
+        code = MUST(code.replace("texture_external"sv, "texture_2d<f32>"sv, ReplaceMode::All));
+        code = MUST(code.replace("textureSampleBaseClampToEdge"sv, "textureSampleLevel"sv, ReplaceMode::All));
+        constexpr StringView sampler_function = "textureSampleLevel("sv;
+        auto input = code.bytes_as_string_view();
+        StringBuilder transformed;
+        size_t cursor = 0;
+        while (true) {
+            auto match = input.find(sampler_function, cursor);
+            if (!match.has_value())
+                break;
+            transformed.append(input.substring_view(cursor, *match + sampler_function.length() - cursor));
+            size_t close = *match + sampler_function.length();
+            unsigned nesting = 1;
+            for (; close < input.length() && nesting; ++close) {
+                if (input[close] == '(')
+                    ++nesting;
+                else if (input[close] == ')')
+                    --nesting;
+            }
+            if (nesting) {
+                transformed.append(input.substring_view(*match + sampler_function.length()));
+                cursor = input.length();
+                break;
+            }
+            transformed.append(input.substring_view(*match + sampler_function.length(), close - (*match + sampler_function.length()) - 1));
+            transformed.append(", 0.0)"sv);
+            cursor = close;
+        }
+        if (cursor < input.length())
+            transformed.append(input.substring_view(cursor));
+        code = MUST(transformed.to_string());
+    }
+    WGPUShaderSourceWGSL wgsl = {};
+    wgsl.chain.sType = WGPUSType_ShaderSourceWGSL;
+    wgsl.code = Backend::string_view(code.bytes_as_string_view());
+    WGPUShaderModuleDescriptor backend_descriptor = {};
+    backend_descriptor.nextInChain = &wgsl.chain;
+    backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());
+    return GPUShaderModule::create(wgpuDeviceCreateShaderModule(m_handle, &backend_descriptor));
+}
+
+// https://www.w3.org/TR/webgpu/#dom-gpudevice-createbindgrouplayout
+GC::Ref<GPUBindGroupLayout> GPUDevice::create_bind_group_layout(Bindings::GPUBindGroupLayoutDescriptor const& descriptor)
+{
+    auto label = descriptor.label.to_utf8();
+    Vector<WGPUBindGroupLayoutEntry> entries;
+    for (auto const& entry : descriptor.entries) {
+        WGPUBindGroupLayoutEntry backend_entry = {};
+        backend_entry.binding = entry.binding;
+        backend_entry.visibility = entry.visibility;
+        if (entry.buffer.has_value()) {
+            auto const& type = entry.buffer->type;
+            if (type == "storage"sv)
+                backend_entry.buffer.type = WGPUBufferBindingType_Storage;
+            else if (type == "read-only-storage"sv)
+                backend_entry.buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
+            else
+                backend_entry.buffer.type = WGPUBufferBindingType_Uniform;
+            backend_entry.buffer.hasDynamicOffset = entry.buffer->has_dynamic_offset;
+            backend_entry.buffer.minBindingSize = entry.buffer->min_binding_size;
+        } else if (entry.sampler.has_value()) {
+            auto const& type = entry.sampler->type;
+            if (type == "non-filtering"sv)
+                backend_entry.sampler.type = WGPUSamplerBindingType_NonFiltering;
+            else if (type == "comparison"sv)
+                backend_entry.sampler.type = WGPUSamplerBindingType_Comparison;
+            else
+                backend_entry.sampler.type = WGPUSamplerBindingType_Filtering;
+        }
+        if (entry.texture.has_value()) {
+            auto const& type = entry.texture->sample_type;
+            if (type == "unfilterable-float"sv)
+                backend_entry.texture.sampleType = WGPUTextureSampleType_UnfilterableFloat;
+            else if (type == "depth"sv)
+                backend_entry.texture.sampleType = WGPUTextureSampleType_Depth;
+            else if (type == "sint"sv)
+                backend_entry.texture.sampleType = WGPUTextureSampleType_Sint;
+            else if (type == "uint"sv)
+                backend_entry.texture.sampleType = WGPUTextureSampleType_Uint;
+            else
+                backend_entry.texture.sampleType = WGPUTextureSampleType_Float;
+            backend_entry.texture.viewDimension = texture_view_dimension(entry.texture->view_dimension);
+            backend_entry.texture.multisampled = entry.texture->multisampled;
+        }
+        if (entry.storage_texture.has_value()) {
+            auto const& access = entry.storage_texture->access;
+            if (access == "read-only"sv)
+                backend_entry.storageTexture.access = WGPUStorageTextureAccess_ReadOnly;
+            else if (access == "read-write"sv)
+                backend_entry.storageTexture.access = WGPUStorageTextureAccess_ReadWrite;
+            else
+                backend_entry.storageTexture.access = WGPUStorageTextureAccess_WriteOnly;
+            backend_entry.storageTexture.format = texture_format(entry.storage_texture->format);
+            backend_entry.storageTexture.viewDimension = texture_view_dimension(entry.storage_texture->view_dimension);
+        }
+        entries.append(backend_entry);
+    }
+
+    WGPUBindGroupLayoutDescriptor backend_descriptor = {};
+    backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());
+    backend_descriptor.entryCount = entries.size();
+    backend_descriptor.entries = entries.data();
+    return GPUBindGroupLayout::create(wgpuDeviceCreateBindGroupLayout(m_handle, &backend_descriptor));
+}
+
+// https://www.w3.org/TR/webgpu/#dom-gpudevice-createpipelinelayout
+GC::Ref<GPUPipelineLayout> GPUDevice::create_pipeline_layout(Bindings::GPUPipelineLayoutDescriptor const& descriptor)
+{
+    auto label = descriptor.label.to_utf8();
+    Vector<WGPUBindGroupLayout> layouts;
+    for (auto const& layout : descriptor.bind_group_layouts)
+        layouts.append(layout->handle());
+
+    WGPUPipelineLayoutDescriptor backend_descriptor = {};
+    backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());
+    backend_descriptor.bindGroupLayoutCount = layouts.size();
+    backend_descriptor.bindGroupLayouts = layouts.data();
+    return GPUPipelineLayout::create(wgpuDeviceCreatePipelineLayout(m_handle, &backend_descriptor));
+}
+
+// https://www.w3.org/TR/webgpu/#dom-gpudevice-createbindgroup
+GC::Ref<GPUBindGroup> GPUDevice::create_bind_group(Bindings::GPUBindGroupDescriptor const& descriptor)
+{
+    auto label = descriptor.label.to_utf8();
+    Vector<WGPUBindGroupEntry> entries;
+    Vector<WGPUTextureView> temporary_views;
+    for (auto const& entry : descriptor.entries) {
+        WGPUBindGroupEntry backend_entry = {};
+        backend_entry.binding = entry.binding;
+        entry.resource.visit(
+            [&](GC::Ref<GPUSampler> const& sampler) { backend_entry.sampler = sampler->handle(); },
+            [&](GC::Ref<GPUTextureView> const& view) { backend_entry.textureView = view->handle(); },
+            [&](GC::Ref<GPUTexture> const& texture) {
+                temporary_views.append(wgpuTextureCreateView(texture->handle(), nullptr));
+                backend_entry.textureView = temporary_views.last();
+            },
+            [&](GC::Ref<GPUBuffer> const& buffer) {
+                backend_entry.buffer = buffer->handle();
+                backend_entry.size = WGPU_WHOLE_SIZE;
+            },
+            [&](Bindings::GPUBufferBinding const& binding) {
+                backend_entry.buffer = binding.buffer->handle();
+                backend_entry.offset = binding.offset;
+                backend_entry.size = binding.size.has_value() ? *binding.size : WGPU_WHOLE_SIZE;
+            });
+        entries.append(backend_entry);
+    }
+
+    WGPUBindGroupDescriptor backend_descriptor = {};
+    backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());
+    backend_descriptor.layout = descriptor.layout->handle();
+    backend_descriptor.entryCount = entries.size();
+    backend_descriptor.entries = entries.data();
+    auto bind_group = GPUBindGroup::create(wgpuDeviceCreateBindGroup(m_handle, &backend_descriptor));
+    for (auto* view : temporary_views)
+        wgpuTextureViewRelease(view);
+    return bind_group;
+}
+
+// https://www.w3.org/TR/webgpu/#dom-gpudevice-createcomputepipeline
+GC::Ref<GPUComputePipeline> GPUDevice::create_compute_pipeline(Bindings::GPUComputePipelineDescriptor const& descriptor)
+{
+    auto label = descriptor.label.to_utf8();
+    Optional<String> entry_point;
+    if (descriptor.compute.entry_point.has_value())
+        entry_point = descriptor.compute.entry_point->to_utf8();
+
+    WGPUComputePipelineDescriptor backend_descriptor = {};
+    backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());
+    backend_descriptor.compute.module = descriptor.compute.module->handle();
+    backend_descriptor.compute.entryPoint = WGPUStringView { nullptr, WGPU_STRLEN };
+    if (entry_point.has_value())
+        backend_descriptor.compute.entryPoint = Backend::string_view(entry_point->bytes_as_string_view());
+    Vector<WGPUConstantEntry> constants;
+    Vector<String> constant_keys;
+    if (descriptor.compute.constants.has_value()) {
+        for (auto const& [key, value] : *descriptor.compute.constants) {
+            constant_keys.append(key.to_utf8());
+            WGPUConstantEntry constant = {};
+            constant.key = Backend::string_view(constant_keys.last().bytes_as_string_view());
+            constant.value = value;
+            constants.append(constant);
+        }
+    }
+    backend_descriptor.compute.constantCount = constants.size();
+    backend_descriptor.compute.constants = constants.data();
+    // The "auto" layout (a string) is represented by a null layout.
+    if (auto const* layout = descriptor.layout.get_pointer<GC::Ref<GPUPipelineLayout>>())
+        backend_descriptor.layout = (*layout)->handle();
+    return GPUComputePipeline::create(wgpuDeviceCreateComputePipeline(m_handle, &backend_descriptor));
+}
+
+// https://www.w3.org/TR/webgpu/#dom-gpudevice-createtexture
+GC::Ref<GPUTexture> GPUDevice::create_texture(Bindings::GPUTextureDescriptor const& descriptor)
+{
+    auto label = descriptor.label.to_utf8();
+    WGPUExtent3D size = { 1, 1, 1 };
+    descriptor.size.visit([&](auto const& value) {
+        if constexpr (requires { value.width; }) {
+            size = { value.width, value.height, value.depth_or_array_layers };
+        } else {
+            if (value.size() > 0)
+                size.width = value[0];
+            if (value.size() > 1)
+                size.height = value[1];
+            if (value.size() > 2)
+                size.depthOrArrayLayers = value[2];
+        }
+    });
+
+    WGPUTextureDescriptor backend_descriptor = {};
+    WGPUTextureBindingViewDimension texture_binding_view_dimension = {};
+    if (descriptor.texture_binding_view_dimension.has_value()) {
+        texture_binding_view_dimension.chain.sType = WGPUSType_TextureBindingViewDimension;
+        texture_binding_view_dimension.textureBindingViewDimension = texture_view_dimension(*descriptor.texture_binding_view_dimension);
+        backend_descriptor.nextInChain = &texture_binding_view_dimension.chain;
+    }
+    backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());
+    backend_descriptor.usage = descriptor.usage;
+    if (descriptor.dimension == "1d"sv)
+        backend_descriptor.dimension = WGPUTextureDimension_1D;
+    else if (descriptor.dimension == "3d"sv)
+        backend_descriptor.dimension = WGPUTextureDimension_3D;
+    else
+        backend_descriptor.dimension = WGPUTextureDimension_2D;
+    backend_descriptor.size = size;
+    backend_descriptor.format = texture_format(descriptor.format);
+    backend_descriptor.mipLevelCount = descriptor.mip_level_count;
+    backend_descriptor.sampleCount = descriptor.sample_count;
+    return GPUTexture::create(wgpuDeviceCreateTexture(m_handle, &backend_descriptor));
+}
+
+// The native WebGPU backend used by Ladybird does not expose Dawn's
+// WGPUExternalTexture import entry point. Convert the current decoded video
+// frame to RGBA and expose it as an ordinary sampled texture instead.
+GC::Ref<GPUTextureView> GPUDevice::import_external_texture(Bindings::GPUExternalTextureDescriptor const& descriptor)
+{
+    GC::Ptr<HTML::HTMLVideoElement> video;
+    descriptor.source.visit(
+        [&](GC::Ref<HTML::HTMLVideoElement> const& source) { video = source; },
+        [&](GC::Ref<WebCodecs::VideoFrame> const& source) { video = source->video_source(); });
+    if (!video)
+        return GPUTextureView::create(nullptr);
+    auto wrapper = Bindings::wrap(Bindings::host_defined_wrapper_world(*m_realm), *m_realm, GC::Ref<HTML::HTMLVideoElement> { *video });
+    Optional<Gfx::DecodedImageFrame> video_frame;
+    RefPtr<Gfx::Bitmap const> bitmap;
+    if (web_canvas_2d_read_back_video_frame(wrapper.ptr(), &video_frame) && video_frame.has_value())
+        bitmap = video_frame->bitmap_sharing_pixels();
+    auto width = bitmap ? static_cast<u32>(bitmap->width()) : 1;
+    auto height = bitmap ? static_cast<u32>(bitmap->height()) : 1;
+    WGPUTextureDescriptor texture_descriptor = {};
+    texture_descriptor.dimension = WGPUTextureDimension_2D;
+    texture_descriptor.size = { width, height, 1 };
+    texture_descriptor.format = WGPUTextureFormat_RGBA8Unorm;
+    texture_descriptor.mipLevelCount = 1;
+    texture_descriptor.sampleCount = 1;
+    texture_descriptor.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+    auto texture = wgpuDeviceCreateTexture(m_handle, &texture_descriptor);
+    if (bitmap) {
+        Vector<u8> pixels;
+        pixels.ensure_capacity(static_cast<size_t>(width) * height * 4);
+        for (u32 y = 0; y < height; ++y) {
+            for (u32 x = 0; x < width; ++x) {
+                auto color = bitmap->get_pixel(static_cast<int>(x), static_cast<int>(y));
+                pixels.append(color.red());
+                pixels.append(color.green());
+                pixels.append(color.blue());
+                pixels.append(color.alpha());
+            }
+        }
+        WGPUTexelCopyTextureInfo destination = {};
+        destination.texture = texture;
+        WGPUTexelCopyBufferLayout layout = {};
+        layout.bytesPerRow = width * 4;
+        layout.rowsPerImage = height;
+        WGPUExtent3D extent = { width, height, 1 };
+        wgpuQueueWriteTexture(wgpuDeviceGetQueue(m_handle), &destination, pixels.data(), pixels.size(), &layout, &extent);
+    }
+    auto view = wgpuTextureCreateView(texture, nullptr);
+    wgpuTextureRelease(texture);
+    return GPUTextureView::create(view);
+}
+
+// https://www.w3.org/TR/webgpu/#dom-gpudevice-createsampler
+GC::Ref<GPUSampler> GPUDevice::create_sampler(Bindings::GPUSamplerDescriptor const& descriptor)
+{
+    auto label = descriptor.label.to_utf8();
+    WGPUSamplerDescriptor backend_descriptor = {};
+    backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());
+    backend_descriptor.addressModeU = address_mode(descriptor.address_mode_u);
+    backend_descriptor.addressModeV = address_mode(descriptor.address_mode_v);
+    backend_descriptor.addressModeW = address_mode(descriptor.address_mode_w);
+    backend_descriptor.magFilter = descriptor.mag_filter == "linear"sv ? WGPUFilterMode_Linear : WGPUFilterMode_Nearest;
+    backend_descriptor.minFilter = descriptor.min_filter == "linear"sv ? WGPUFilterMode_Linear : WGPUFilterMode_Nearest;
+    backend_descriptor.mipmapFilter = descriptor.mipmap_filter == "linear"sv ? WGPUMipmapFilterMode_Linear : WGPUMipmapFilterMode_Nearest;
+    backend_descriptor.lodMinClamp = descriptor.lod_min_clamp;
+    backend_descriptor.lodMaxClamp = descriptor.lod_max_clamp;
+    backend_descriptor.maxAnisotropy = descriptor.max_anisotropy;
+    if (descriptor.compare.has_value())
+        backend_descriptor.compare = compare_function(*descriptor.compare);
+    return GPUSampler::create(wgpuDeviceCreateSampler(m_handle, &backend_descriptor));
+}
+
+// https://www.w3.org/TR/webgpu/#dom-gpudevice-createrenderpipeline
+GC::Ref<GPURenderPipeline> GPUDevice::create_render_pipeline(Bindings::GPURenderPipelineDescriptor const& descriptor)
+{
+    auto label = descriptor.label.to_utf8();
+    Optional<String> vertex_entry_point;
+    if (descriptor.vertex.entry_point.has_value())
+        vertex_entry_point = descriptor.vertex.entry_point->to_utf8();
+
+    WGPURenderPipelineDescriptor backend_descriptor = {};
+    backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());
+    if (auto const* layout = descriptor.layout.get_pointer<GC::Ref<GPUPipelineLayout>>())
+        backend_descriptor.layout = (*layout)->handle();
+
+    // Vertex stage. The attribute arrays must stay alive until the pipeline is created.
+    Vector<Vector<WGPUVertexAttribute>> attributes;
+    Vector<WGPUVertexBufferLayout> buffers;
+    Vector<WGPUConstantEntry> vertex_constants;
+    Vector<String> vertex_constant_keys;
+    auto append_constants = [](auto const& source, auto& entries, auto& keys) {
+        if (!source.has_value())
+            return;
+        for (auto const& [key, value] : *source) {
+            keys.append(key.to_utf8());
+            WGPUConstantEntry entry = {};
+            entry.key = Backend::string_view(keys.last().bytes_as_string_view());
+            entry.value = value;
+            entries.append(entry);
+        }
+    };
+    append_constants(descriptor.vertex.constants, vertex_constants, vertex_constant_keys);
+    attributes.ensure_capacity(descriptor.vertex.buffers.size());
+    for (auto const& buffer : descriptor.vertex.buffers) {
+        Vector<WGPUVertexAttribute> list;
+        for (auto const& attribute : buffer.attributes) {
+            WGPUVertexAttribute backend_attribute = {};
+            backend_attribute.format = vertex_format(attribute.format);
+            backend_attribute.offset = attribute.offset;
+            backend_attribute.shaderLocation = attribute.shader_location;
+            list.append(backend_attribute);
+        }
+        attributes.append(move(list));
+        WGPUVertexBufferLayout layout = {};
+        layout.stepMode = buffer.step_mode == "instance"sv ? WGPUVertexStepMode_Instance : WGPUVertexStepMode_Vertex;
+        layout.arrayStride = buffer.array_stride;
+        layout.attributeCount = attributes.last().size();
+        layout.attributes = attributes.last().data();
+        buffers.append(layout);
+    }
+    backend_descriptor.vertex.module = descriptor.vertex.module->handle();
+    backend_descriptor.vertex.entryPoint = WGPUStringView { nullptr, WGPU_STRLEN };
+    if (vertex_entry_point.has_value())
+        backend_descriptor.vertex.entryPoint = Backend::string_view(vertex_entry_point->bytes_as_string_view());
+    backend_descriptor.vertex.constantCount = vertex_constants.size();
+    backend_descriptor.vertex.constants = vertex_constants.data();
+    backend_descriptor.vertex.bufferCount = buffers.size();
+    backend_descriptor.vertex.buffers = buffers.data();
+
+    backend_descriptor.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+    backend_descriptor.primitive.frontFace = WGPUFrontFace_CCW;
+    backend_descriptor.primitive.cullMode = WGPUCullMode_None;
+    if (descriptor.primitive.has_value()) {
+        auto const& primitive = *descriptor.primitive;
+        backend_descriptor.primitive.topology = primitive_topology(primitive.topology);
+        if (primitive.strip_index_format.has_value())
+            backend_descriptor.primitive.stripIndexFormat = index_format(*primitive.strip_index_format);
+        if (primitive.front_face == "cw"sv)
+            backend_descriptor.primitive.frontFace = WGPUFrontFace_CW;
+        if (primitive.cull_mode == "back"sv)
+            backend_descriptor.primitive.cullMode = WGPUCullMode_Back;
+        else if (primitive.cull_mode == "front"sv)
+            backend_descriptor.primitive.cullMode = WGPUCullMode_Front;
+    }
+
+    WGPUDepthStencilState depth_stencil = {};
+    if (descriptor.depth_stencil.has_value()) {
+        auto const& state = *descriptor.depth_stencil;
+        depth_stencil.format = texture_format(state.format);
+        depth_stencil.depthWriteEnabled = state.depth_write_enabled ? WGPUOptionalBool_True : WGPUOptionalBool_False;
+        depth_stencil.depthCompare = compare_function(state.depth_compare);
+        depth_stencil.stencilFront.compare = WGPUCompareFunction_Always;
+        depth_stencil.stencilBack.compare = WGPUCompareFunction_Always;
+        depth_stencil.stencilReadMask = 0xffffffff;
+        depth_stencil.stencilWriteMask = 0xffffffff;
+        backend_descriptor.depthStencil = &depth_stencil;
+    }
+
+    backend_descriptor.multisample.count = descriptor.multisample.has_value() ? descriptor.multisample->count : 1;
+    backend_descriptor.multisample.mask = 0xffffffff;
+
+    Optional<String> fragment_entry_point;
+    Vector<WGPUConstantEntry> fragment_constants;
+    Vector<String> fragment_constant_keys;
+    Vector<WGPUBlendState> blends;
+    Vector<WGPUColorTargetState> targets;
+    WGPUFragmentState fragment = {};
+    if (descriptor.fragment.has_value()) {
+        auto const& state = *descriptor.fragment;
+        blends.ensure_capacity(state.targets.size());
+        for (auto const& target : state.targets) {
+            WGPUColorTargetState backend_target = {};
+            backend_target.format = texture_format(target.format);
+            backend_target.writeMask = target.write_mask;
+            if (target.blend.has_value()) {
+                auto component = [](auto const& source) {
+                    return WGPUBlendComponent { blend_operation(source.operation), blend_factor(source.src_factor), blend_factor(source.dst_factor) };
+                };
+                blends.unchecked_append({ component(target.blend->color), component(target.blend->alpha) });
+                backend_target.blend = &blends.last();
+            }
+            targets.append(backend_target);
+        }
+        fragment.module = state.module->handle();
+        fragment.entryPoint = WGPUStringView { nullptr, WGPU_STRLEN };
+        append_constants(state.constants, fragment_constants, fragment_constant_keys);
+        if (state.entry_point.has_value()) {
+            fragment_entry_point = state.entry_point->to_utf8();
+            fragment.entryPoint = Backend::string_view(fragment_entry_point->bytes_as_string_view());
+        }
+        fragment.constantCount = fragment_constants.size();
+        fragment.constants = fragment_constants.data();
+        fragment.targetCount = targets.size();
+        fragment.targets = targets.data();
+        backend_descriptor.fragment = &fragment;
+    }
+
+    return GPURenderPipeline::create(wgpuDeviceCreateRenderPipeline(m_handle, &backend_descriptor));
+}
+
+void GPUDevice::create_render_pipeline_async(Bindings::GPURenderPipelineDescriptor const& descriptor, GC::Ref<WebIDL::Promise> promise)
+{
+    auto pipeline = create_render_pipeline(descriptor);
+    WebIDL::resolve_promise(*m_realm, promise, Backend::wrap_value(*m_realm, pipeline));
+}
+
+void GPUDevice::create_compute_pipeline_async(Bindings::GPUComputePipelineDescriptor const& descriptor, GC::Ref<WebIDL::Promise> promise)
+{
+    auto pipeline = create_compute_pipeline(descriptor);
+    WebIDL::resolve_promise(*m_realm, promise, Backend::wrap_value(*m_realm, pipeline));
+}
+
+// https://www.w3.org/TR/webgpu/#dom-gpudevice-createcommandencoder
+GC::Ref<GPUCommandEncoder> GPUDevice::create_command_encoder(Bindings::GPUCommandEncoderDescriptor const& descriptor)
+{
+    auto label = descriptor.label.to_utf8();
+    WGPUCommandEncoderDescriptor backend_descriptor = {};
+    backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());
+    return GPUCommandEncoder::create(wgpuDeviceCreateCommandEncoder(m_handle, &backend_descriptor));
+}
+
+GC::Ref<GPUQuerySet> GPUDevice::create_query_set(Bindings::GPUQuerySetDescriptor const& descriptor)
+{
+    WGPUQuerySetDescriptor backend_descriptor = {};
+    auto label = descriptor.label.to_utf8();
+    backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());
+    backend_descriptor.type = descriptor.type == "occlusion"_utf16 ? WGPUQueryType_Occlusion : WGPUQueryType_Timestamp;
+    backend_descriptor.count = descriptor.count;
+    return GPUQuerySet::create(wgpuDeviceCreateQuerySet(m_handle, &backend_descriptor));
+}
+
+GC::Ref<GPURenderBundleEncoder> GPUDevice::create_render_bundle_encoder(Bindings::GPURenderBundleEncoderDescriptor const& descriptor)
+{
+    Vector<WGPUTextureFormat> formats;
+    for (auto const& format : descriptor.color_formats)
+        formats.append(texture_format(format));
+    WGPURenderBundleEncoderDescriptor backend_descriptor = {};
+    auto label = descriptor.label.to_utf8();
+    backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());
+    backend_descriptor.colorFormatCount = formats.size();
+    backend_descriptor.colorFormats = formats.data();
+    if (descriptor.depth_stencil_format.has_value())
+        backend_descriptor.depthStencilFormat = texture_format(*descriptor.depth_stencil_format);
+    backend_descriptor.sampleCount = descriptor.sample_count;
+    backend_descriptor.depthReadOnly = descriptor.depth_read_only;
+    backend_descriptor.stencilReadOnly = descriptor.stencil_read_only;
+    return GPURenderBundleEncoder::create(wgpuDeviceCreateRenderBundleEncoder(m_handle, &backend_descriptor));
+}
+
+JS::Value GPUDevice::lost(JS::Realm& realm)
+{
+    if (!m_lost)
+        m_lost = WebIDL::create_promise(realm)->promise();
+    return m_lost.ptr();
+}
+
+JS::Value GPUDevice::features(JS::Realm& realm)
+{
+    if (!m_features)
+        m_features = make_supported_features(realm, m_handle);
+    return m_features.ptr();
+}
+
+JS::Value GPUDevice::limits(JS::Realm& realm)
+{
+    if (!m_limits) {
+        WGPULimits backend_limits = {};
+        wgpuDeviceGetLimits(m_handle, &backend_limits);
+        m_limits = make_supported_limits(realm, backend_limits);
+    }
+    return m_limits.ptr();
+}
+
+}

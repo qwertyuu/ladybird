@@ -1,0 +1,10 @@
+// https://www.w3.org/TR/webcodecs/#videoframe-interface
+[Exposed=(Window,DedicatedWorker)]
+interface VideoFrame {
+    constructor(HTMLVideoElement source);
+    readonly attribute DOMRectReadOnly codedRect;
+    readonly attribute DOMRectReadOnly visibleRect;
+    readonly attribute unsigned long codedWidth;
+    readonly attribute unsigned long codedHeight;
+    undefined close();
+};

@@ -1,0 +1,7 @@
+// https://www.w3.org/TR/webgpu/#gpushaderstage
+[Exposed=(Window,Worker), SecureContext]
+interface GPUShaderStage {
+    const unsigned long VERTEX = 1;
+    const unsigned long FRAGMENT = 2;
+    const unsigned long COMPUTE = 4;
+};

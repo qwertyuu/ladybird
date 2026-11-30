@@ -18,6 +18,7 @@
 #include <LibWeb/ServiceWorker/ServiceWorkerContainer.h>
 #include <LibWeb/StorageAPI/NavigatorStorage.h>
 #include <LibWeb/WebLocks/NavigatorLocks.h>
+#include <LibWeb/WebGPU/GPU.h>
 
 namespace Web::HTML {
 
@@ -42,6 +43,7 @@ public:
     virtual ~WorkerNavigator() override;
 
     GC::Ref<MediaCapabilitiesAPI::MediaCapabilities> media_capabilities();
+    GC::Ref<WebGPU::GPU> gpu();
 
     [[nodiscard]] GC::Ref<PermissionsAPI::Permissions> permissions();
 
@@ -63,6 +65,7 @@ private:
 
     // https://w3c.github.io/media-capabilities/#dom-workernavigator-mediacapabilities
     GC::Ptr<MediaCapabilitiesAPI::MediaCapabilities> m_media_capabilities;
+    GC::Ptr<WebGPU::GPU> m_gpu;
 
     GC::Ptr<ServiceWorker::ServiceWorkerContainer> m_service_worker_container;
 

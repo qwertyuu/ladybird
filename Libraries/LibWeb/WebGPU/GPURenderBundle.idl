@@ -1,0 +1,5 @@
+// https://www.w3.org/TR/webgpu/#gpurenderbundle
+[Exposed=(Window,Worker), SecureContext]
+interface GPURenderBundle {
+    attribute USVString label;
+};

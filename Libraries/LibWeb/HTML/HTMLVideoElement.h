@@ -38,6 +38,7 @@ public:
     Optional<CSSPixelSize> natural_element_size() const;
 
     Optional<Gfx::DecodedImageFrame> const& poster_frame() const { return m_poster_frame; }
+    RefPtr<Gfx::Bitmap> current_frame_bitmap() const { return m_current_frame.frame; }
 
     // https://html.spec.whatwg.org/multipage/media.html#the-video-element:the-video-element-7
     // NB: We combine the values of...

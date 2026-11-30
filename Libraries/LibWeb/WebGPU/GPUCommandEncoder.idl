@@ -1,0 +1,102 @@
+dictionary GPUComputePassTimestampWrites {
+    required GPUQuerySet querySet;
+    unsigned long beginningOfPassWriteIndex;
+    unsigned long endOfPassWriteIndex;
+};
+
+dictionary GPURenderPassTimestampWrites {
+    required GPUQuerySet querySet;
+    unsigned long beginningOfPassWriteIndex;
+    unsigned long endOfPassWriteIndex;
+};
+
+// https://www.w3.org/TR/webgpu/#gpucommandencoder
+dictionary GPUComputePassDescriptor {
+    USVString label = "";
+    GPUComputePassTimestampWrites timestampWrites;
+};
+
+dictionary GPUOrigin3DDict {
+    unsigned long x = 0;
+    unsigned long y = 0;
+    unsigned long z = 0;
+};
+
+typedef (sequence<unsigned long> or GPUOrigin3DDict) GPUOrigin3D;
+
+dictionary GPUImageCopyTexture {
+    required GPUTexture texture;
+    unsigned long mipLevel = 0;
+    GPUOrigin3D origin = {};
+};
+
+dictionary GPUImageCopyBuffer {
+    required GPUBuffer buffer;
+    unsigned long long offset = 0;
+    unsigned long bytesPerRow;
+    unsigned long rowsPerImage;
+};
+
+dictionary GPUCopyExtent3DDict {
+    required unsigned long width;
+    unsigned long height = 1;
+    unsigned long depthOrArrayLayers = 1;
+};
+
+typedef (sequence<unsigned long> or GPUCopyExtent3DDict) GPUCopyExtent3D;
+
+dictionary GPUCommandBufferDescriptor {
+    USVString label = "";
+};
+
+dictionary GPUColorDict {
+    required double r;
+    required double g;
+    required double b;
+    required double a;
+};
+
+dictionary GPURenderPassColorAttachment {
+    required (GPUTexture or GPUTextureView) view;
+    (GPUTexture or GPUTextureView) resolveTarget;
+    (sequence<double> or GPUColorDict) clearValue;
+    required DOMString loadOp;
+    required DOMString storeOp;
+};
+
+dictionary GPURenderPassDepthStencilAttachment {
+    required (GPUTexture or GPUTextureView) view;
+    float depthClearValue = 1;
+    DOMString depthLoadOp;
+    DOMString depthStoreOp;
+    DOMString stencilLoadOp;
+    DOMString stencilStoreOp;
+    boolean depthReadOnly = false;
+    boolean stencilReadOnly = false;
+};
+
+dictionary GPURenderPassDescriptor {
+    USVString label = "";
+    required sequence<GPURenderPassColorAttachment> colorAttachments;
+    GPURenderPassDepthStencilAttachment depthStencilAttachment;
+    GPUQuerySet occlusionQuerySet;
+    GPURenderPassTimestampWrites timestampWrites;
+};
+
+[Exposed=(Window,Worker), SecureContext]
+interface GPUCommandEncoder {
+    attribute USVString label;
+    undefined pushDebugGroup(USVString groupLabel);
+    undefined popDebugGroup();
+    undefined insertDebugMarker(USVString markerLabel);
+    undefined clearBuffer(GPUBuffer buffer, optional unsigned long long offset = 0, optional unsigned long long size);
+    [NewObject] GPUComputePassEncoder beginComputePass(optional GPUComputePassDescriptor descriptor = {});
+    [NewObject] GPURenderPassEncoder beginRenderPass(GPURenderPassDescriptor descriptor);
+    undefined copyBufferToBuffer(GPUBuffer source, unsigned long long sourceOffset, GPUBuffer destination, unsigned long long destinationOffset, unsigned long long size);
+    undefined resolveQuerySet(GPUQuerySet querySet, unsigned long firstQuery, unsigned long queryCount, GPUBuffer destination, unsigned long long destinationOffset);
+    undefined writeTimestamp(GPUQuerySet querySet, unsigned long queryIndex);
+    undefined copyBufferToBuffer(GPUBuffer source, GPUBuffer destination);
+    undefined copyTextureToTexture(GPUImageCopyTexture source, GPUImageCopyTexture destination, GPUCopyExtent3D copySize);
+    undefined copyTextureToBuffer(GPUImageCopyTexture source, GPUImageCopyBuffer destination, GPUCopyExtent3D copySize);
+    [NewObject] GPUCommandBuffer finish(optional GPUCommandBufferDescriptor descriptor = {});
+};

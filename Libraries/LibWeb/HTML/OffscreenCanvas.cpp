@@ -24,6 +24,8 @@
 #include <LibWeb/HTML/DedicatedWorkerGlobalScope.h>
 #include <LibWeb/HTML/EventLoop/Task.h>
 #include <LibWeb/HTML/OffscreenCanvas.h>
+#include <LibWeb/HTML/ImageBitmap.h>
+#include <LibWeb/WebGPU/GPUCanvasContext.h>
 #include <LibWeb/HTML/OffscreenCanvasRenderingContext2D.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
@@ -142,11 +144,12 @@ void OffscreenCanvas::replace_bitmap()
 {
     auto size = bitmap_size_for_canvas();
     m_context.visit(
-        [&](auto& context) {
+        [&](OneOf<GC::Ref<OffscreenCanvasRenderingContext2D>, GC::Ref<WebGL::WebGLRenderingContext>, GC::Ref<WebGL::WebGL2RenderingContext>> auto& context) {
             context->set_size(size);
             context->reset_to_default_state();
             did_change_canvas_content();
         },
+        [&](GC::Ref<WebGPU::GPUCanvasContext>& context) { context->canvas_size_changed(); },
         [](Empty) {
             // Do nothing.
         });
@@ -181,6 +184,8 @@ Gfx::IntSize OffscreenCanvas::bitmap_size_for_canvas() const
 
 Canvas2DContextBase* OffscreenCanvas::canvas_2d_context() const
 {
+    if (m_gpu_presentation_context)
+        return m_gpu_presentation_context.ptr();
     if (auto const* context = m_context.get_pointer<GC::Ref<OffscreenCanvasRenderingContext2D>>())
         return context->ptr();
     return nullptr;
@@ -241,6 +246,34 @@ WebGL::WebGLRenderingContextBase* OffscreenCanvas::canvas_webgl_context() const
         [](GC::Ref<WebGL::WebGLRenderingContext> const& context) -> WebGL::WebGLRenderingContextBase* { return context.ptr(); },
         [](GC::Ref<WebGL::WebGL2RenderingContext> const& context) -> WebGL::WebGLRenderingContextBase* { return context.ptr(); },
         [](auto const&) -> WebGL::WebGLRenderingContextBase* { return nullptr; });
+}
+
+WebGPU::GPUCanvasContext* OffscreenCanvas::canvas_webgpu_context() const
+{
+    if (auto* context = m_context.get_pointer<GC::Ref<WebGPU::GPUCanvasContext>>())
+        return context->ptr();
+    return nullptr;
+}
+
+OffscreenCanvas::HasOrCreatedContext OffscreenCanvas::create_webgpu_context()
+{
+    if (!m_context.has<Empty>())
+        return m_context.has<GC::Ref<WebGPU::GPUCanvasContext>>() ? HasOrCreatedContext::Yes : HasOrCreatedContext::No;
+    VERIFY(!is_detached());
+    m_gpu_presentation_context = OffscreenCanvasRenderingContext2D::create(*this, {});
+    m_gpu_presentation_context->set_size(bitmap_size_for_canvas());
+    m_gpu_presentation_context->ensure_backing_storage();
+    m_context = WebGPU::GPUCanvasContext::create(*this);
+    return HasOrCreatedContext::Yes;
+}
+
+void OffscreenCanvas::update_gpu_canvas_frame(Optional<Gfx::DecodedImageFrame> frame)
+{
+    if (!m_gpu_presentation_context)
+        return;
+    auto image = ImageBitmap::create(move(frame));
+    if (m_gpu_presentation_context->draw_image(*image, 0, 0))
+        did_change_canvas_content();
 }
 
 Page& OffscreenCanvas::canvas_page()
@@ -339,6 +372,14 @@ void OffscreenCanvas::commit_to_placeholder()
             context->prepare_for_compositing();
             source_canvas_id = context->canvas_id();
         },
+        [&](GC::Ref<WebGPU::GPUCanvasContext>&) {
+            if (!m_gpu_presentation_context)
+                return;
+            m_gpu_presentation_context->ensure_backing_storage();
+            m_gpu_presentation_context->prepare_for_compositing();
+            source_canvas_id = m_gpu_presentation_context->canvas_id();
+            page.compositor_host().flush_canvas_2d_stream();
+        },
         [](Empty) {
             // Do nothing.
         });
@@ -353,6 +394,7 @@ void OffscreenCanvas::visit_edges(Cell::Visitor& visitor)
 {
     Base::visit_edges(visitor);
     visitor.visit(m_context);
+    visitor.visit(m_gpu_presentation_context);
     visitor.visit(m_global_object);
 }
 
@@ -504,6 +546,12 @@ JS::ThrowCompletionOr<HTML::OffscreenRenderingContext> get_context(HTML::Offscre
         if (TRY(offscreen_canvas.create_webgl_context<WebGL::WebGL2RenderingContext>(options)) == HTML::OffscreenCanvas::HasOrCreatedContext::Yes)
             return offscreen_canvas.context().get<GC::Ref<WebGL::WebGL2RenderingContext>>();
 
+        return Empty {};
+    }
+
+    if (context_id == OffscreenRenderingContextId::Webgpu) {
+        if (offscreen_canvas.create_webgpu_context() == HTML::OffscreenCanvas::HasOrCreatedContext::Yes)
+            return offscreen_canvas.context().get<GC::Ref<WebGPU::GPUCanvasContext>>();
         return Empty {};
     }
 

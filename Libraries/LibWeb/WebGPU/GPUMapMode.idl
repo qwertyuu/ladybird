@@ -1,0 +1,6 @@
+// https://www.w3.org/TR/webgpu/#gpumapmode
+[Exposed=(Window,Worker), SecureContext]
+interface GPUMapMode {
+    const unsigned long READ = 1;
+    const unsigned long WRITE = 2;
+};

@@ -1,0 +1,13 @@
+// https://www.w3.org/TR/webgpu/#gpucomputepassencoder
+[Exposed=(Window,Worker), SecureContext]
+interface GPUComputePassEncoder {
+    attribute USVString label;
+    undefined pushDebugGroup(USVString groupLabel);
+    undefined popDebugGroup();
+    undefined insertDebugMarker(USVString markerLabel);
+    undefined setPipeline(GPUComputePipeline pipeline);
+    undefined setBindGroup(unsigned long index, GPUBindGroup? bindGroup, optional sequence<unsigned long> dynamicOffsets = []);
+    undefined dispatchWorkgroups(unsigned long workgroupCountX, optional unsigned long workgroupCountY = 1, optional unsigned long workgroupCountZ = 1);
+    undefined dispatchWorkgroupsIndirect(GPUBuffer indirectBuffer, unsigned long long indirectOffset);
+    undefined end();
+};

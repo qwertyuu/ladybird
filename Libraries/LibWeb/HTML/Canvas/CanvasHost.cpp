@@ -11,6 +11,7 @@
 #include <LibWeb/HTML/Canvas/Canvas2DContextBase.h>
 #include <LibWeb/HTML/Canvas/CanvasHost.h>
 #include <LibWeb/HTML/Canvas/SerializeBitmap.h>
+#include <LibWeb/WebGPU/GPUCanvasContext.h>
 #include <LibWeb/HTML/ImageBitmapRenderingContext.h>
 #include <LibWeb/WebGL/WebGLRenderingContextBase.h>
 
@@ -65,6 +66,9 @@ Optional<Gfx::DecodedImageFrame> CanvasHost::get_srgb_frame_from_surface()
     if (auto* webgl_context = canvas_webgl_context())
         return webgl_context->read_back_drawing_buffer({ {}, size });
 
+    if (auto* context = canvas_webgpu_context(); context && context->frame())
+        return *context->frame();
+
     if (auto* context = canvas_2d_context()) {
         context->ensure_backing_storage();
         if (auto pixels = context->read_pixels({ {}, size }); pixels.has_value() && pixels->size() == size)
@@ -83,6 +87,9 @@ Optional<Gfx::DecodedImageFrame> CanvasHost::get_frame_from_surface()
             return *frame;
         return {};
     }
+
+    if (auto* context = canvas_webgpu_context(); context && context->frame())
+        return *context->frame();
 
     if (auto* context = canvas_2d_context(); context && context->color_space() != Bindings::PredefinedColorSpace::Srgb) {
         auto const size = bitmap_size_for_canvas();

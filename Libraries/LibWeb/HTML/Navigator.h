@@ -21,6 +21,7 @@
 #include <LibWeb/HTML/UserActivation.h>
 #include <LibWeb/MediaCapabilitiesAPI/MediaCapabilities.h>
 #include <LibWeb/MediaCapture/MediaDevices.h>
+#include <LibWeb/WebGPU/GPU.h>
 #include <LibWeb/StorageAPI/NavigatorStorage.h>
 #include <LibWeb/WebLocks/NavigatorLocks.h>
 
@@ -73,6 +74,7 @@ public:
 
     GC::Ref<ServiceWorker::ServiceWorkerContainer> service_worker();
 
+    GC::Ref<WebGPU::GPU> gpu();
     GC::Ref<MediaCapabilitiesAPI::MediaCapabilities> media_capabilities();
     GC::Ref<MediaSession::MediaSession> media_session();
     GC::Ref<MediaCapture::MediaDevices> media_devices();
@@ -114,6 +116,8 @@ private:
 
     // https://w3c.github.io/ServiceWorker/#navigator-serviceworker
     GC::Ptr<ServiceWorker::ServiceWorkerContainer> m_service_worker_container;
+
+    GC::Ptr<WebGPU::GPU> m_gpu;
 
     // https://w3c.github.io/media-capabilities/#dom-navigator-mediacapabilities
     GC::Ptr<MediaCapabilitiesAPI::MediaCapabilities> m_media_capabilities;

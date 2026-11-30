@@ -1,0 +1,258 @@
+/*
+ * Copyright (c) 2026, Ladybird Windows WebGPU port
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#include <LibWeb/WebGPU/GPUCommandEncoder.h>
+
+namespace Web::WebGPU {
+
+GC_DEFINE_ALLOCATOR(GPUCommandEncoder);
+
+GC::Ref<GPUCommandEncoder> GPUCommandEncoder::create(WGPUCommandEncoder handle)
+{
+    return GC::Heap::the().allocate<GPUCommandEncoder>(handle);
+}
+
+GPUCommandEncoder::~GPUCommandEncoder()
+{
+    if (m_handle)
+        wgpuCommandEncoderRelease(m_handle);
+}
+
+void GPUCommandEncoder::push_debug_group(Utf16String const& label)
+{
+    auto utf8 = label.to_utf8();
+    wgpuCommandEncoderPushDebugGroup(m_handle, Backend::string_view(utf8.bytes_as_string_view()));
+}
+
+void GPUCommandEncoder::pop_debug_group()
+{
+    wgpuCommandEncoderPopDebugGroup(m_handle);
+}
+
+void GPUCommandEncoder::insert_debug_marker(Utf16String const& label)
+{
+    auto utf8 = label.to_utf8();
+    wgpuCommandEncoderInsertDebugMarker(m_handle, Backend::string_view(utf8.bytes_as_string_view()));
+}
+
+void GPUCommandEncoder::clear_buffer(GC::Ref<GPUBuffer> buffer, u64 offset, Optional<u64> size)
+{
+    wgpuCommandEncoderClearBuffer(m_handle, buffer->handle(), offset, size.value_or(WGPU_WHOLE_SIZE));
+}
+
+// https://www.w3.org/TR/webgpu/#dom-gpucommandencoder-begincomputepass
+GC::Ref<GPUComputePassEncoder> GPUCommandEncoder::begin_compute_pass(GPUComputePassDescriptor const& descriptor)
+{
+    WGPUComputePassDescriptor backend_descriptor = {};
+    auto label = descriptor.label.to_utf8();
+    backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());
+    Optional<WGPUPassTimestampWrites> timestamp_writes;
+    if (descriptor.timestamp_writes.has_value()) {
+        auto const& source = *descriptor.timestamp_writes;
+        timestamp_writes = WGPU_PASS_TIMESTAMP_WRITES_INIT;
+        timestamp_writes->querySet = source.query_set->handle();
+        if (source.beginning_of_pass_write_index.has_value())
+            timestamp_writes->beginningOfPassWriteIndex = *source.beginning_of_pass_write_index;
+        if (source.end_of_pass_write_index.has_value())
+            timestamp_writes->endOfPassWriteIndex = *source.end_of_pass_write_index;
+        backend_descriptor.timestampWrites = &*timestamp_writes;
+    }
+    return GPUComputePassEncoder::create(wgpuCommandEncoderBeginComputePass(m_handle, &backend_descriptor));
+}
+
+static WGPULoadOp load_op(Utf16String const& string)
+{
+    return string == "load"sv ? WGPULoadOp_Load : WGPULoadOp_Clear;
+}
+
+static WGPUStoreOp store_op(Utf16String const& string)
+{
+    return string == "discard"sv ? WGPUStoreOp_Discard : WGPUStoreOp_Store;
+}
+
+// Attachments accept either a view or a texture; for a texture, a default view is created for the call.
+template<typename ViewOrTexture>
+static WGPUTextureView view_of(ViewOrTexture const& value, Vector<WGPUTextureView>& temporary_views)
+{
+    return value.visit(
+        [](GC::Ref<GPUTextureView> const& view) -> WGPUTextureView { return view->handle(); },
+        [&](GC::Ref<GPUTexture> const& texture) -> WGPUTextureView {
+            temporary_views.append(wgpuTextureCreateView(texture->handle(), nullptr));
+            return temporary_views.last();
+        });
+}
+
+// https://www.w3.org/TR/webgpu/#dom-gpucommandencoder-beginrenderpass
+GC::Ref<GPURenderPassEncoder> GPUCommandEncoder::begin_render_pass(Bindings::GPURenderPassDescriptor const& descriptor)
+{
+    auto label = descriptor.label.to_utf8();
+    Vector<WGPURenderPassColorAttachment> colors;
+    Vector<WGPUTextureView> temporary_views;
+    for (auto const& attachment : descriptor.color_attachments) {
+        WGPURenderPassColorAttachment color = {};
+        color.view = view_of(attachment.view, temporary_views);
+        if (attachment.resolve_target.has_value())
+            color.resolveTarget = view_of(*attachment.resolve_target, temporary_views);
+        color.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+        color.loadOp = load_op(attachment.load_op);
+        color.storeOp = store_op(attachment.store_op);
+        if (attachment.clear_value.has_value()) {
+            attachment.clear_value->visit([&](auto const& value) {
+                if constexpr (requires { value.r; }) {
+                    color.clearValue = { value.r, value.g, value.b, value.a };
+                } else {
+                    if (value.size() == 4)
+                        color.clearValue = { value[0], value[1], value[2], value[3] };
+                }
+            });
+        }
+        colors.append(color);
+    }
+
+    WGPURenderPassDescriptor backend_descriptor = {};
+    backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());
+    backend_descriptor.colorAttachmentCount = colors.size();
+    backend_descriptor.colorAttachments = colors.data();
+    if (descriptor.occlusion_query_set)
+        backend_descriptor.occlusionQuerySet = descriptor.occlusion_query_set->handle();
+
+    Optional<WGPUPassTimestampWrites> timestamp_writes;
+    if (descriptor.timestamp_writes.has_value()) {
+        auto const& source = *descriptor.timestamp_writes;
+        timestamp_writes = WGPU_PASS_TIMESTAMP_WRITES_INIT;
+        timestamp_writes->querySet = source.query_set->handle();
+        if (source.beginning_of_pass_write_index.has_value())
+            timestamp_writes->beginningOfPassWriteIndex = *source.beginning_of_pass_write_index;
+        if (source.end_of_pass_write_index.has_value())
+            timestamp_writes->endOfPassWriteIndex = *source.end_of_pass_write_index;
+        backend_descriptor.timestampWrites = &*timestamp_writes;
+    }
+
+    WGPURenderPassDepthStencilAttachment depth = {};
+    if (descriptor.depth_stencil_attachment.has_value()) {
+        auto const& attachment = *descriptor.depth_stencil_attachment;
+        depth.view = view_of(attachment.view, temporary_views);
+        depth.depthClearValue = attachment.depth_clear_value;
+        if (attachment.depth_load_op.has_value())
+            depth.depthLoadOp = load_op(*attachment.depth_load_op);
+        if (attachment.depth_store_op.has_value())
+            depth.depthStoreOp = store_op(*attachment.depth_store_op);
+        if (attachment.stencil_load_op.has_value())
+            depth.stencilLoadOp = load_op(*attachment.stencil_load_op);
+        if (attachment.stencil_store_op.has_value())
+            depth.stencilStoreOp = store_op(*attachment.stencil_store_op);
+        depth.depthReadOnly = attachment.depth_read_only;
+        depth.stencilReadOnly = attachment.stencil_read_only;
+        backend_descriptor.depthStencilAttachment = &depth;
+    }
+
+    auto pass = GPURenderPassEncoder::create(wgpuCommandEncoderBeginRenderPass(m_handle, &backend_descriptor));
+    for (auto* view : temporary_views)
+        wgpuTextureViewRelease(view);
+    return pass;
+}
+
+// https://www.w3.org/TR/webgpu/#dom-gpucommandencoder-copybuffertobuffer
+void GPUCommandEncoder::copy_buffer_to_buffer(GC::Ref<GPUBuffer> source, u64 source_offset, GC::Ref<GPUBuffer> destination, u64 destination_offset, u64 size)
+{
+    wgpuCommandEncoderCopyBufferToBuffer(m_handle, source->handle(), source_offset, destination->handle(), destination_offset, size);
+}
+
+void GPUCommandEncoder::copy_buffer_to_buffer(GC::Ref<GPUBuffer> source, GC::Ref<GPUBuffer> destination)
+{
+    auto size = min(source->size(), destination->size());
+    wgpuCommandEncoderCopyBufferToBuffer(m_handle, source->handle(), 0, destination->handle(), 0, size);
+}
+
+void GPUCommandEncoder::resolve_query_set(GC::Ref<GPUQuerySet> query_set, u32 first_query, u32 query_count, GC::Ref<GPUBuffer> destination, u64 destination_offset)
+{
+    wgpuCommandEncoderResolveQuerySet(m_handle, query_set->handle(), first_query, query_count, destination->handle(), destination_offset);
+}
+
+void GPUCommandEncoder::write_timestamp(GC::Ref<GPUQuerySet> query_set, u32 query_index)
+{
+    wgpuCommandEncoderWriteTimestamp(m_handle, query_set->handle(), query_index);
+}
+
+void GPUCommandEncoder::copy_texture_to_texture(Bindings::GPUImageCopyTexture const& source, Bindings::GPUImageCopyTexture const& destination, Variant<Vector<WebIDL::UnsignedLong>, Bindings::GPUCopyExtent3DDict> const& copy_size)
+{
+    WGPUOrigin3D source_origin = {};
+    source.origin.visit(
+        [&](Vector<WebIDL::UnsignedLong> const& values) {
+            if (values.size() > 0) source_origin.x = values[0];
+            if (values.size() > 1) source_origin.y = values[1];
+            if (values.size() > 2) source_origin.z = values[2];
+        },
+        [&](Bindings::GPUOrigin3DDict const& value) { source_origin = { value.x, value.y, value.z }; });
+    WGPUOrigin3D destination_origin = {};
+    destination.origin.visit(
+        [&](Vector<WebIDL::UnsignedLong> const& values) {
+            if (values.size() > 0) destination_origin.x = values[0];
+            if (values.size() > 1) destination_origin.y = values[1];
+            if (values.size() > 2) destination_origin.z = values[2];
+        },
+        [&](Bindings::GPUOrigin3DDict const& value) { destination_origin = { value.x, value.y, value.z }; });
+    WGPUExtent3D extent = { 1, 1, 1 };
+    copy_size.visit(
+        [&](Vector<WebIDL::UnsignedLong> const& values) {
+            if (values.size() > 0) extent.width = values[0];
+            if (values.size() > 1) extent.height = values[1];
+            if (values.size() > 2) extent.depthOrArrayLayers = values[2];
+        },
+        [&](Bindings::GPUCopyExtent3DDict const& value) { extent = { value.width, value.height, value.depth_or_array_layers }; });
+    WGPUTexelCopyTextureInfo source_info = {};
+    source_info.texture = source.texture->handle();
+    source_info.mipLevel = source.mip_level;
+    source_info.origin = source_origin;
+    WGPUTexelCopyTextureInfo destination_info = {};
+    destination_info.texture = destination.texture->handle();
+    destination_info.mipLevel = destination.mip_level;
+    destination_info.origin = destination_origin;
+    wgpuCommandEncoderCopyTextureToTexture(m_handle, &source_info, &destination_info, &extent);
+}
+
+void GPUCommandEncoder::copy_texture_to_buffer(Bindings::GPUImageCopyTexture const& source, Bindings::GPUImageCopyBuffer const& destination, Variant<Vector<WebIDL::UnsignedLong>, Bindings::GPUCopyExtent3DDict> const& copy_size)
+{
+    WGPUOrigin3D origin = {};
+    source.origin.visit(
+        [&](Vector<WebIDL::UnsignedLong> const& values) {
+            if (values.size() > 0) origin.x = values[0];
+            if (values.size() > 1) origin.y = values[1];
+            if (values.size() > 2) origin.z = values[2];
+        },
+        [&](Bindings::GPUOrigin3DDict const& value) { origin = { value.x, value.y, value.z }; });
+    WGPUExtent3D extent = { 1, 1, 1 };
+    copy_size.visit(
+        [&](Vector<WebIDL::UnsignedLong> const& values) {
+            if (values.size() > 0) extent.width = values[0];
+            if (values.size() > 1) extent.height = values[1];
+            if (values.size() > 2) extent.depthOrArrayLayers = values[2];
+        },
+        [&](Bindings::GPUCopyExtent3DDict const& value) { extent = { value.width, value.height, value.depth_or_array_layers }; });
+
+    WGPUTexelCopyTextureInfo source_info = {};
+    source_info.texture = source.texture->handle();
+    source_info.mipLevel = source.mip_level;
+    source_info.origin = origin;
+    source_info.aspect = WGPUTextureAspect_All;
+    WGPUTexelCopyBufferInfo destination_info = {};
+    destination_info.buffer = destination.buffer->handle();
+    destination_info.layout.offset = destination.offset;
+    destination_info.layout.bytesPerRow = destination.bytes_per_row.value_or(WGPU_COPY_STRIDE_UNDEFINED);
+    destination_info.layout.rowsPerImage = destination.rows_per_image.value_or(WGPU_COPY_STRIDE_UNDEFINED);
+    wgpuCommandEncoderCopyTextureToBuffer(m_handle, &source_info, &destination_info, &extent);
+}
+
+// https://www.w3.org/TR/webgpu/#dom-gpucommandencoder-finish
+GC::Ref<GPUCommandBuffer> GPUCommandEncoder::finish(GPUCommandBufferDescriptor const& descriptor)
+{
+    WGPUCommandBufferDescriptor backend_descriptor = {};
+    auto label = descriptor.label.to_utf8();
+    backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());
+    return GPUCommandBuffer::create(wgpuCommandEncoderFinish(m_handle, &backend_descriptor));
+}
+
+}

@@ -901,6 +901,31 @@ set(SOURCES
     WebDriver/Screenshot.cpp
     WebDriver/UserPrompt.cpp
     WebGL/WebGLRenderingContextBase.cpp
+    WebGPU/Backend.cpp
+    WebGPU/GPU.cpp
+    WebGPU/GPUAdapter.cpp
+    WebGPU/GPUAdapterInfo.cpp
+    WebGPU/GPUDevice.cpp
+    WebGPU/GPUQueue.cpp
+    WebGPU/GPUComputePassEncoder.cpp
+    WebGPU/GPUCommandEncoder.cpp
+    WebGPU/GPUComputePipeline.cpp
+    WebGPU/GPUSampler.cpp
+    WebGPU/GPUConstants.cpp
+    WebGPU/GPUTexture.cpp
+    WebGPU/GPURenderPipeline.cpp
+    WebGPU/GPURenderPassEncoder.cpp
+    WebGPU/GPUCanvasContext.cpp
+    WebGPU/GPUTextureView.cpp
+    WebGPU/GPUCommandBuffer.cpp
+    WebGPU/GPUQuerySet.cpp
+    WebGPU/GPURenderBundle.cpp
+    WebGPU/GPURenderBundleEncoder.cpp
+    WebGPU/GPUBindGroup.cpp
+    WebGPU/GPUPipelineLayout.cpp
+    WebGPU/GPUBindGroupLayout.cpp
+    WebGPU/GPUShaderModule.cpp
+    WebGPU/GPUBuffer.cpp
     WebIDL/AbstractOperations.cpp
     WebIDL/AsyncIterator.cpp
     WebIDL/Buffers.cpp
@@ -915,6 +940,7 @@ set(SOURCES
     WebRTC/RTCDataChannel.cpp
     WebRTC/RTCDataChannelEvent.cpp
     WebRTC/RTCDtlsTransport.cpp
+    WebCodecs/VideoFrame.cpp
     WebRTC/RTCDTMFSender.cpp
     WebRTC/RTCDTMFToneChangeEvent.cpp
     WebRTC/RTCEncodedAudioFrame.cpp
@@ -986,6 +1012,19 @@ set(GENERATED_SOURCES
 )
 
 ladybird_lib(LibWeb web EXPLICIT_SYMBOL_EXPORT)
+
+# WebGPU is implemented on top of wgpu-native (https://github.com/gfx-rs/wgpu-native).
+# Point WGPU_NATIVE_DIR (cache variable or environment) at an extracted wgpu-native release (include/ and lib/).
+if (NOT WGPU_NATIVE_DIR AND DEFINED ENV{WGPU_NATIVE_DIR})
+    set(WGPU_NATIVE_DIR "$ENV{WGPU_NATIVE_DIR}")
+endif()
+if (NOT WGPU_NATIVE_DIR)
+    message(FATAL_ERROR "WGPU_NATIVE_DIR must point to a wgpu-native release (include/ and lib/)")
+endif()
+target_include_directories(LibWeb PUBLIC "${WGPU_NATIVE_DIR}/include")
+target_link_libraries(LibWeb PRIVATE "${WGPU_NATIVE_DIR}/lib/wgpu_native.dll.lib")
+add_custom_command(TARGET LibWeb POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${WGPU_NATIVE_DIR}/lib/wgpu_native.dll" "$<TARGET_FILE_DIR:LibWeb>")
 # LibJS's C++ API is part of this library, over the Rust runtime that the library's crate builds below
 # (Libraries/LibJS/CMakeLists.txt). The API's objects export JS_API, and so does the library's own code that includes
 # LibJS's headers.

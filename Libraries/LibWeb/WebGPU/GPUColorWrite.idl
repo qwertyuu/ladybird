@@ -1,0 +1,9 @@
+// https://www.w3.org/TR/webgpu/#gpucolorwrite
+[Exposed=(Window,Worker), SecureContext]
+interface GPUColorWrite {
+    const unsigned long RED = 1;
+    const unsigned long GREEN = 2;
+    const unsigned long BLUE = 4;
+    const unsigned long ALPHA = 8;
+    const unsigned long ALL = 15;
+};

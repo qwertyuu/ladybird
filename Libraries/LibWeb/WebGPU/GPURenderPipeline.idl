@@ -1,0 +1,6 @@
+// https://www.w3.org/TR/webgpu/#gpurenderpipeline
+[Exposed=(Window,Worker), SecureContext]
+interface GPURenderPipeline {
+    attribute USVString label;
+    [NewObject] GPUBindGroupLayout getBindGroupLayout(unsigned long index);
+};

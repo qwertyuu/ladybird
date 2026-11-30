@@ -15,6 +15,10 @@
 #include <LibWeb/HTML/HTMLElement.h>
 #include <LibWebCommon/WebIDL/Types.h>
 
+namespace Web::WebGPU {
+class GPUCanvasContext;
+}
+
 namespace Web::HTML {
 
 class HTMLCanvasElement final
@@ -24,7 +28,7 @@ class HTMLCanvasElement final
     GC_DECLARE_ALLOCATOR(HTMLCanvasElement);
 
 public:
-    using RenderingContext = Variant<GC::Ref<CanvasRenderingContext2D>, GC::Ref<WebGL::WebGLRenderingContext>, GC::Ref<WebGL::WebGL2RenderingContext>, GC::Ref<ImageBitmapRenderingContext>, Empty>;
+    using RenderingContext = Variant<GC::Ref<CanvasRenderingContext2D>, GC::Ref<WebGL::WebGLRenderingContext>, GC::Ref<WebGL::WebGL2RenderingContext>, GC::Ref<ImageBitmapRenderingContext>, GC::Ref<WebGPU::GPUCanvasContext>, Empty>;
 
     virtual ~HTMLCanvasElement() override;
 
@@ -53,6 +57,7 @@ public:
     };
     HasOrCreatedContext create_2d_context(CanvasRenderingContext2DSettings);
     RenderingContext const& context() const { return m_context; }
+    virtual WebGPU::GPUCanvasContext* canvas_webgpu_context() const override;
 
     WebIDL::UnsignedLong width() const;
     WebIDL::UnsignedLong height() const;
@@ -108,7 +113,7 @@ private:
     void notify_context_about_canvas_size_change();
     void did_commit_placeholder_frame(Gfx::IntSize, bool origin_clean);
 
-    Variant<GC::Ref<HTML::CanvasRenderingContext2D>, GC::Ref<WebGL::WebGLRenderingContext>, GC::Ref<WebGL::WebGL2RenderingContext>, GC::Ref<ImageBitmapRenderingContext>, Empty> m_context;
+    Variant<GC::Ref<HTML::CanvasRenderingContext2D>, GC::Ref<WebGL::WebGLRenderingContext>, GC::Ref<WebGL::WebGL2RenderingContext>, GC::Ref<ImageBitmapRenderingContext>, GC::Ref<WebGPU::GPUCanvasContext>, Empty> m_context;
     bool m_canvas_content_dirty { false };
 
     bool m_is_placeholder { false };

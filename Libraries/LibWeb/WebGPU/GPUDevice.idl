@@ -1,0 +1,233 @@
+// https://www.w3.org/TR/webgpu/#gpudevice
+
+dictionary GPUShaderModuleDescriptor {
+    USVString label = "";
+    required USVString code;
+};
+
+dictionary GPUBufferBindingLayout {
+    DOMString type = "uniform";
+    boolean hasDynamicOffset = false;
+    unsigned long long minBindingSize = 0;
+};
+
+dictionary GPUSamplerBindingLayout {
+    DOMString type = "filtering";
+};
+
+dictionary GPUTextureBindingLayout {
+    DOMString sampleType = "float";
+    DOMString viewDimension = "2d";
+    boolean multisampled = false;
+};
+
+dictionary GPUStorageTextureBindingLayout {
+    DOMString access = "write-only";
+    required DOMString format;
+    DOMString viewDimension = "2d";
+};
+
+dictionary GPUBindGroupLayoutEntry {
+    required unsigned long binding;
+    required unsigned long visibility;
+    GPUBufferBindingLayout buffer;
+    GPUSamplerBindingLayout sampler;
+    GPUTextureBindingLayout texture;
+    GPUStorageTextureBindingLayout storageTexture;
+};
+
+dictionary GPUBindGroupLayoutDescriptor {
+    USVString label = "";
+    required sequence<GPUBindGroupLayoutEntry> entries;
+};
+
+dictionary GPUPipelineLayoutDescriptor {
+    USVString label = "";
+    required sequence<GPUBindGroupLayout> bindGroupLayouts;
+};
+
+dictionary GPUBufferBinding {
+    required GPUBuffer buffer;
+    unsigned long long offset = 0;
+    unsigned long long size;
+};
+
+typedef (GPUSampler or GPUTexture or GPUTextureView or GPUBuffer or GPUBufferBinding) GPUBindingResource;
+
+dictionary GPUBindGroupEntry {
+    required unsigned long binding;
+    required GPUBindingResource resource;
+};
+
+dictionary GPUBindGroupDescriptor {
+    USVString label = "";
+    required GPUBindGroupLayout layout;
+    required sequence<GPUBindGroupEntry> entries;
+};
+
+dictionary GPUProgrammableStage {
+    required GPUShaderModule module;
+    USVString entryPoint;
+    record<DOMString, double> constants;
+};
+
+dictionary GPUComputePipelineDescriptor {
+    USVString label = "";
+    required (GPUPipelineLayout or DOMString) layout;
+    required GPUProgrammableStage compute;
+};
+
+dictionary GPUCommandEncoderDescriptor {
+    USVString label = "";
+};
+
+dictionary GPUQuerySetDescriptor {
+    USVString label = "";
+    required DOMString type;
+    required unsigned long count;
+};
+
+dictionary GPUExternalTextureDescriptor {
+    required (HTMLVideoElement or VideoFrame) source;
+    DOMString colorSpace = "srgb";
+};
+
+dictionary GPURenderBundleEncoderDescriptor {
+    USVString label = "";
+    required sequence<DOMString> colorFormats;
+    DOMString depthStencilFormat;
+    unsigned long sampleCount = 1;
+    boolean depthReadOnly = false;
+    boolean stencilReadOnly = false;
+};
+
+dictionary GPUExtent3DDict {
+    required unsigned long width;
+    unsigned long height = 1;
+    unsigned long depthOrArrayLayers = 1;
+};
+
+dictionary GPUTextureDescriptor {
+    USVString label = "";
+    required (sequence<unsigned long> or GPUExtent3DDict) size;
+    DOMString dimension = "2d";
+    DOMString textureBindingViewDimension;
+    unsigned long mipLevelCount = 1;
+    unsigned long sampleCount = 1;
+    required DOMString format;
+    required unsigned long usage;
+};
+
+dictionary GPUSamplerDescriptor {
+    USVString label = "";
+    DOMString addressModeU = "clamp-to-edge";
+    DOMString addressModeV = "clamp-to-edge";
+    DOMString addressModeW = "clamp-to-edge";
+    DOMString magFilter = "nearest";
+    DOMString minFilter = "nearest";
+    DOMString mipmapFilter = "nearest";
+    float lodMinClamp = 0;
+    float lodMaxClamp = 32;
+    DOMString compare;
+    unsigned short maxAnisotropy = 1;
+};
+
+dictionary GPUVertexAttribute {
+    required DOMString format;
+    required unsigned long long offset;
+    required unsigned long shaderLocation;
+};
+
+dictionary GPUVertexBufferLayout {
+    required unsigned long long arrayStride;
+    DOMString stepMode = "vertex";
+    required sequence<GPUVertexAttribute> attributes;
+};
+
+dictionary GPUVertexState {
+    required GPUShaderModule module;
+    USVString entryPoint;
+    record<DOMString, double> constants;
+    sequence<GPUVertexBufferLayout> buffers = [];
+};
+
+dictionary GPUBlendComponent {
+    DOMString operation = "add";
+    DOMString srcFactor = "one";
+    DOMString dstFactor = "zero";
+};
+
+dictionary GPUBlendState {
+    required GPUBlendComponent color;
+    required GPUBlendComponent alpha;
+};
+
+dictionary GPUColorTargetState {
+    required DOMString format;
+    GPUBlendState blend;
+    unsigned long writeMask = 15;
+};
+
+dictionary GPUFragmentState {
+    required GPUShaderModule module;
+    USVString entryPoint;
+    record<DOMString, double> constants;
+    required sequence<GPUColorTargetState> targets;
+};
+
+dictionary GPUPrimitiveState {
+    DOMString topology = "triangle-list";
+    DOMString stripIndexFormat;
+    DOMString frontFace = "ccw";
+    DOMString cullMode = "none";
+};
+
+dictionary GPUDepthStencilState {
+    required DOMString format;
+    boolean depthWriteEnabled = false;
+    DOMString depthCompare = "always";
+};
+
+dictionary GPUMultisampleState {
+    unsigned long count = 1;
+};
+
+dictionary GPURenderPipelineDescriptor {
+    USVString label = "";
+    required (GPUPipelineLayout or DOMString) layout;
+    required GPUVertexState vertex;
+    GPUPrimitiveState primitive;
+    GPUDepthStencilState depthStencil;
+    GPUMultisampleState multisample;
+    GPUFragmentState fragment;
+};
+
+[Exposed=(Window,Worker), SecureContext]
+interface GPUDevice {
+    [SameObject] readonly attribute any lost;
+    undefined addEventListener(DOMString type, any callback, optional any options);
+    undefined removeEventListener(DOMString type, any callback, optional any options);
+    [SameObject] readonly attribute any features;
+    [SameObject] readonly attribute any limits;
+    attribute USVString label;
+    [SameObject] readonly attribute GPUQueue queue;
+    undefined destroy();
+    undefined pushErrorScope(DOMString filter);
+    [NewObject, CreatesPromise] Promise<object?> popErrorScope();
+
+    [NewObject] GPUBuffer createBuffer(GPUBufferDescriptor descriptor);
+    [NewObject] GPUShaderModule createShaderModule(GPUShaderModuleDescriptor descriptor);
+    [NewObject] GPUBindGroupLayout createBindGroupLayout(GPUBindGroupLayoutDescriptor descriptor);
+    [NewObject] GPUPipelineLayout createPipelineLayout(GPUPipelineLayoutDescriptor descriptor);
+    [NewObject] GPUBindGroup createBindGroup(GPUBindGroupDescriptor descriptor);
+    [NewObject] GPUComputePipeline createComputePipeline(GPUComputePipelineDescriptor descriptor);
+    [NewObject] GPUTexture createTexture(GPUTextureDescriptor descriptor);
+    [NewObject] GPUTextureView importExternalTexture(GPUExternalTextureDescriptor descriptor);
+    [NewObject] GPUSampler createSampler(optional GPUSamplerDescriptor descriptor = {});
+    [NewObject] GPURenderPipeline createRenderPipeline(GPURenderPipelineDescriptor descriptor);
+    [NewObject, CreatesPromise] Promise<GPURenderPipeline> createRenderPipelineAsync(GPURenderPipelineDescriptor descriptor);
+    [NewObject, CreatesPromise] Promise<GPUComputePipeline> createComputePipelineAsync(GPUComputePipelineDescriptor descriptor);
+    [NewObject] GPUCommandEncoder createCommandEncoder(optional GPUCommandEncoderDescriptor descriptor = {});
+    [NewObject] GPUQuerySet createQuerySet(GPUQuerySetDescriptor descriptor);
+    [NewObject] GPURenderBundleEncoder createRenderBundleEncoder(GPURenderBundleEncoderDescriptor descriptor);
+};

@@ -32,6 +32,7 @@ void WorkerNavigator::visit_edges(GC::Cell::Visitor& visitor)
     Base::visit_edges(visitor);
     visitor.visit(m_global_scope);
     visitor.visit(m_media_capabilities);
+    visitor.visit(m_gpu);
     visitor.visit(m_service_worker_container);
     visitor.visit(m_permissions);
 }
@@ -46,6 +47,13 @@ GC::Ref<MediaCapabilitiesAPI::MediaCapabilities> WorkerNavigator::media_capabili
     if (!m_media_capabilities)
         m_media_capabilities = MediaCapabilitiesAPI::MediaCapabilities::create();
     return *m_media_capabilities;
+}
+
+GC::Ref<WebGPU::GPU> WorkerNavigator::gpu()
+{
+    if (!m_gpu)
+        m_gpu = WebGPU::GPU::create();
+    return *m_gpu;
 }
 
 GC::Ref<ServiceWorker::ServiceWorkerContainer> WorkerNavigator::service_worker()

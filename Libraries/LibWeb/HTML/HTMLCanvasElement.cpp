@@ -24,6 +24,7 @@
 #include <LibWeb/CSS/StyleValues/RatioStyleValue.h>
 #include <LibWeb/CSS/StyleValues/StyleValueList.h>
 #include <LibWeb/DOM/Document.h>
+#include <LibWeb/WebGPU/GPUCanvasContext.h>
 #include <LibWeb/FileAPI/Blob.h>
 #include <LibWeb/HTML/Canvas/SerializeBitmap.h>
 #include <LibWeb/HTML/CanvasRenderingContext2D.h>
@@ -172,6 +173,8 @@ void HTMLCanvasElement::reset_context_to_default_state()
         [](GC::Ref<ImageBitmapRenderingContext>&) {
             // NB: An ImageBitmapRenderingContext has no state to reset.
         },
+        [](GC::Ref<WebGPU::GPUCanvasContext>&) {
+        },
         [](Empty) {
             // Do nothing.
         });
@@ -185,6 +188,13 @@ Canvas2DContextBase* HTMLCanvasElement::canvas_2d_context() const
 ImageBitmapRenderingContext* HTMLCanvasElement::canvas_bitmap_renderer_context() const
 {
     if (auto const* context = m_context.get_pointer<GC::Ref<ImageBitmapRenderingContext>>())
+        return context->ptr();
+    return nullptr;
+}
+
+WebGPU::GPUCanvasContext* HTMLCanvasElement::canvas_webgpu_context() const
+{
+    if (auto const* context = m_context.get_pointer<GC::Ref<WebGPU::GPUCanvasContext>>())
         return context->ptr();
     return nullptr;
 }
@@ -218,7 +228,7 @@ void HTMLCanvasElement::did_change_canvas_content()
 
     // NB: The output bitmap of an ImageBitmapRenderingContext reaches the Compositor in the paint facts of the canvas,
     //     so the display list has to record the canvas again.
-    if (canvas_bitmap_renderer_context()) {
+    if (canvas_bitmap_renderer_context() || canvas_webgpu_context()) {
         Painting::push_canvas_paint_facts(*this);
         set_needs_repaint(InvalidateDisplayList::PaintCommands);
         return;
@@ -305,6 +315,9 @@ void HTMLCanvasElement::notify_context_about_canvas_size_change()
         [](GC::Ref<ImageBitmapRenderingContext>&) {
             // NB: A blank output bitmap takes the size of the canvas when something reads it, and a valid one keeps
             //     the size of its bitmap data.
+        },
+        [](GC::Ref<WebGPU::GPUCanvasContext>&) {
+            // NB: The texture is recreated at the new size by the next getCurrentTexture().
         },
         [](Empty) {
             // Do nothing.
@@ -450,6 +463,14 @@ JS::ThrowCompletionOr<HTMLCanvasElement::RenderingContext> HTMLCanvasElement::ge
         return Empty {};
     }
 
+    if (type == u"webgpu"sv) {
+        if (m_context.has<Empty>())
+            m_context = WebGPU::GPUCanvasContext::create(*this);
+        if (auto const* context = m_context.get_pointer<GC::Ref<WebGPU::GPUCanvasContext>>())
+            return *context;
+        return Empty {};
+    }
+
     return Empty {};
 }
 
@@ -584,6 +605,9 @@ void HTMLCanvasElement::prepare_for_compositing()
             },
             [](GC::Ref<ImageBitmapRenderingContext>&) {
                 // NB: The output bitmap reaches the Compositor with the display list, as the paint facts of the canvas.
+            },
+            [](GC::Ref<WebGPU::GPUCanvasContext>&) {
+                // NB: Same as the bitmap renderer above.
             },
             [](Empty) {
                 // Do nothing.

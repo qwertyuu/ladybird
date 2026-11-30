@@ -1,0 +1,12 @@
+// https://www.w3.org/TR/webgpu/#gpu-interface
+dictionary GPURequestAdapterOptions {
+    DOMString powerPreference;
+    boolean forceFallbackAdapter = false;
+};
+
+[SecureContext, Exposed=(Window,Worker)]
+interface GPU {
+    [SameObject] readonly attribute object wgslLanguageFeatures;
+    [NewObject, CreatesPromise] Promise<GPUAdapter?> requestAdapter(optional GPURequestAdapterOptions options = {});
+    DOMString getPreferredCanvasFormat();
+};

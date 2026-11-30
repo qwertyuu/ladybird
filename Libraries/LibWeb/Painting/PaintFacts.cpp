@@ -15,6 +15,7 @@
 #include <LibWeb/HTML/HTMLMapElement.h>
 #include <LibWeb/HTML/HTMLVideoElement.h>
 #include <LibWeb/HTML/ImageBitmapRenderingContext.h>
+#include <LibWeb/WebGPU/GPUCanvasContext.h>
 #include <LibWeb/HTML/LocalNavigable.h>
 #include <LibWeb/HTML/NavigableContainer.h>
 #include <LibWeb/HTML/RemoteNavigable.h>
@@ -64,11 +65,13 @@ void push_form_control_paint_facts(HTML::HTMLInputElement& input)
 static void queue_canvas_paint_facts(HTML::HTMLCanvasElement const& canvas)
 {
     // NB: The output bitmap of an ImageBitmapRenderingContext is painted as the image of the canvas.
-    if (auto const* bitmap_renderer = canvas.canvas_bitmap_renderer_context()) {
+    auto const* bitmap_renderer = canvas.canvas_bitmap_renderer_context();
+    auto const* webgpu = canvas.canvas_webgpu_context();
+    if (bitmap_renderer || webgpu) {
         Layout::RustFFI::FfiReplacedImagePaintFacts image_facts {};
         image_facts.natural.width = CSSPixels(canvas.width());
         image_facts.natural.height = CSSPixels(canvas.height());
-        if (auto const* frame = bitmap_renderer->frame()) {
+        if (auto const* frame = bitmap_renderer ? bitmap_renderer->frame() : webgpu->frame()) {
             image_facts.content.kind = Layout::RustFFI::FfiImageContentKind::Raster;
             image_facts.content.frame = frame;
         }

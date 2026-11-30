@@ -1,0 +1,5 @@
+// https://www.w3.org/TR/webgpu/#gpupipelinelayout
+[Exposed=(Window,Worker), SecureContext]
+interface GPUPipelineLayout {
+    attribute USVString label;
+};

@@ -1,0 +1,5 @@
+// https://www.w3.org/TR/webgpu/#gpubindgroup
+[Exposed=(Window,Worker), SecureContext]
+interface GPUBindGroup {
+    attribute USVString label;
+};

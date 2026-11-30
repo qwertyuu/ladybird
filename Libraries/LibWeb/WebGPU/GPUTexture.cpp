@@ -1,0 +1,105 @@
+/*
+ * Copyright (c) 2026, Ladybird Windows WebGPU port
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#include <LibWeb/WebGPU/GPUTexture.h>
+#include <LibWeb/WebGPU/Formats.h>
+
+namespace Web::WebGPU {
+
+static WGPUTextureViewDimension view_dimension(Utf16String const& dimension)
+{
+    if (dimension == "1d"_utf16)
+        return WGPUTextureViewDimension_1D;
+    if (dimension == "2d-array"_utf16)
+        return WGPUTextureViewDimension_2DArray;
+    if (dimension == "cube"_utf16)
+        return WGPUTextureViewDimension_Cube;
+    if (dimension == "cube-array"_utf16)
+        return WGPUTextureViewDimension_CubeArray;
+    if (dimension == "3d"_utf16)
+        return WGPUTextureViewDimension_3D;
+    return WGPUTextureViewDimension_2D;
+}
+
+GC_DEFINE_ALLOCATOR(GPUTexture);
+
+GC::Ref<GPUTexture> GPUTexture::create(WGPUTexture handle)
+{
+    return GC::Heap::the().allocate<GPUTexture>(handle);
+}
+
+GPUTexture::~GPUTexture()
+{
+    if (m_handle)
+        wgpuTextureRelease(m_handle);
+}
+
+GC::Ref<GPUTextureView> GPUTexture::create_view(Bindings::GPUTextureViewDescriptor const& descriptor)
+{
+    auto label = descriptor.label.to_utf8();
+    WGPUTextureViewDescriptor backend_descriptor = {};
+    backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());
+    backend_descriptor.format = descriptor.format.has_value() ? texture_format(*descriptor.format) : WGPUTextureFormat_Undefined;
+    backend_descriptor.dimension = descriptor.dimension.has_value() ? view_dimension(*descriptor.dimension) : WGPUTextureViewDimension_Undefined;
+    backend_descriptor.usage = descriptor.usage;
+    backend_descriptor.baseMipLevel = descriptor.base_mip_level;
+    backend_descriptor.mipLevelCount = descriptor.mip_level_count.value_or(WGPU_MIP_LEVEL_COUNT_UNDEFINED);
+    backend_descriptor.baseArrayLayer = descriptor.base_array_layer;
+    backend_descriptor.arrayLayerCount = descriptor.array_layer_count.value_or(WGPU_ARRAY_LAYER_COUNT_UNDEFINED);
+    if (descriptor.aspect == "depth-only"sv)
+        backend_descriptor.aspect = WGPUTextureAspect_DepthOnly;
+    else if (descriptor.aspect == "stencil-only"sv)
+        backend_descriptor.aspect = WGPUTextureAspect_StencilOnly;
+    else
+        backend_descriptor.aspect = WGPUTextureAspect_All;
+    return GPUTextureView::create(wgpuTextureCreateView(m_handle, &backend_descriptor));
+}
+
+Utf16String GPUTexture::format() const
+{
+    switch (wgpuTextureGetFormat(m_handle)) {
+    case WGPUTextureFormat_RGBA8Unorm:
+        return "rgba8unorm"_utf16;
+    case WGPUTextureFormat_RGBA8UnormSrgb:
+        return "rgba8unorm-srgb"_utf16;
+    case WGPUTextureFormat_BGRA8Unorm:
+        return "bgra8unorm"_utf16;
+    case WGPUTextureFormat_BGRA8UnormSrgb:
+        return "bgra8unorm-srgb"_utf16;
+    case WGPUTextureFormat_RGBA16Float:
+        return "rgba16float"_utf16;
+    case WGPUTextureFormat_RGBA32Float:
+        return "rgba32float"_utf16;
+    case WGPUTextureFormat_R8Unorm:
+        return "r8unorm"_utf16;
+    case WGPUTextureFormat_R32Uint:
+        return "r32uint"_utf16;
+    case WGPUTextureFormat_Depth16Unorm:
+        return "depth16unorm"_utf16;
+    case WGPUTextureFormat_Depth24Plus:
+        return "depth24plus"_utf16;
+    case WGPUTextureFormat_Depth24PlusStencil8:
+        return "depth24plus-stencil8"_utf16;
+    case WGPUTextureFormat_Depth32Float:
+        return "depth32float"_utf16;
+    default:
+        return ""_utf16;
+    }
+}
+
+Utf16String GPUTexture::dimension() const
+{
+    switch (wgpuTextureGetDimension(m_handle)) {
+    case WGPUTextureDimension_1D:
+        return "1d"_utf16;
+    case WGPUTextureDimension_3D:
+        return "3d"_utf16;
+    default:
+        return "2d"_utf16;
+    }
+}
+
+}

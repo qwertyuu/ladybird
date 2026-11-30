@@ -1,0 +1,27 @@
+// https://www.w3.org/TR/webgpu/#gputexture
+[Exposed=(Window,Worker), SecureContext]
+interface GPUTexture {
+    attribute USVString label;
+    readonly attribute unsigned long width;
+    readonly attribute unsigned long height;
+    readonly attribute unsigned long depthOrArrayLayers;
+    readonly attribute unsigned long mipLevelCount;
+    readonly attribute unsigned long sampleCount;
+    readonly attribute DOMString dimension;
+    readonly attribute DOMString format;
+    readonly attribute unsigned long usage;
+    [NewObject] GPUTextureView createView(optional GPUTextureViewDescriptor descriptor = {});
+    undefined destroy();
+};
+
+dictionary GPUTextureViewDescriptor {
+    USVString label = "";
+    DOMString format;
+    DOMString dimension;
+    unsigned long long usage = 0;
+    unsigned long baseMipLevel = 0;
+    unsigned long mipLevelCount;
+    unsigned long baseArrayLayer = 0;
+    unsigned long arrayLayerCount;
+    DOMString aspect = "all";
+};

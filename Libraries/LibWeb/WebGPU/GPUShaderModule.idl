@@ -1,0 +1,6 @@
+// https://www.w3.org/TR/webgpu/#gpushadermodule
+[Exposed=(Window,Worker), SecureContext]
+interface GPUShaderModule {
+    attribute USVString label;
+    [NewObject, CreatesPromise] Promise<object> getCompilationInfo();
+};

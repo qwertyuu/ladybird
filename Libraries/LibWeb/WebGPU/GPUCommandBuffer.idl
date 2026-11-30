@@ -1,0 +1,5 @@
+// https://www.w3.org/TR/webgpu/#gpucommandbuffer
+[Exposed=(Window,Worker), SecureContext]
+interface GPUCommandBuffer {
+    attribute USVString label;
+};
