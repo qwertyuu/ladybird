@@ -2,5 +2,5 @@
 [Exposed=(Window,Worker), SecureContext]
 interface GPURenderPipeline {
     attribute USVString label;
-    [NewObject] GPUBindGroupLayout getBindGroupLayout(unsigned long index);
+    [NewObject] GPUBindGroupLayout getBindGroupLayout(GPUIndex32 index);
 };

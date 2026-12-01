@@ -2,7 +2,7 @@
 dictionary GPUCanvasConfiguration {
     required GPUDevice device;
     required DOMString format;
-    unsigned long usage = 16;
+    GPUTextureUsageFlags usage = 16;
     DOMString alphaMode = "opaque";
     sequence<DOMString> viewFormats = [];
 };

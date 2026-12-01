@@ -1,13 +1,13 @@
 dictionary GPUComputePassTimestampWrites {
     required GPUQuerySet querySet;
-    unsigned long beginningOfPassWriteIndex;
-    unsigned long endOfPassWriteIndex;
+    GPUSize32 beginningOfPassWriteIndex;
+    GPUSize32 endOfPassWriteIndex;
 };
 
 dictionary GPURenderPassTimestampWrites {
     required GPUQuerySet querySet;
-    unsigned long beginningOfPassWriteIndex;
-    unsigned long endOfPassWriteIndex;
+    GPUSize32 beginningOfPassWriteIndex;
+    GPUSize32 endOfPassWriteIndex;
 };
 
 // https://www.w3.org/TR/webgpu/#gpucommandencoder
@@ -17,33 +17,33 @@ dictionary GPUComputePassDescriptor {
 };
 
 dictionary GPUOrigin3DDict {
-    unsigned long x = 0;
-    unsigned long y = 0;
-    unsigned long z = 0;
+    GPUIntegerCoordinate x = 0;
+    GPUIntegerCoordinate y = 0;
+    GPUIntegerCoordinate z = 0;
 };
 
-typedef (sequence<unsigned long> or GPUOrigin3DDict) GPUOrigin3D;
+typedef (sequence<GPUIntegerCoordinate> or GPUOrigin3DDict) GPUOrigin3D;
 
 dictionary GPUImageCopyTexture {
     required GPUTexture texture;
-    unsigned long mipLevel = 0;
+    GPUIntegerCoordinate mipLevel = 0;
     GPUOrigin3D origin = {};
 };
 
 dictionary GPUImageCopyBuffer {
     required GPUBuffer buffer;
     GPUSize64 offset = 0;
-    unsigned long bytesPerRow;
-    unsigned long rowsPerImage;
+    GPUSize32 bytesPerRow;
+    GPUSize32 rowsPerImage;
 };
 
 dictionary GPUCopyExtent3DDict {
-    required unsigned long width;
-    unsigned long height = 1;
-    unsigned long depthOrArrayLayers = 1;
+    required GPUIntegerCoordinate width;
+    GPUIntegerCoordinate height = 1;
+    GPUIntegerCoordinate depthOrArrayLayers = 1;
 };
 
-typedef (sequence<unsigned long> or GPUCopyExtent3DDict) GPUCopyExtent3D;
+typedef (sequence<GPUIntegerCoordinate> or GPUCopyExtent3DDict) GPUCopyExtent3D;
 
 dictionary GPUCommandBufferDescriptor {
     USVString label = "";
@@ -93,8 +93,8 @@ interface GPUCommandEncoder {
     [NewObject] GPUComputePassEncoder beginComputePass(optional GPUComputePassDescriptor descriptor = {});
     [NewObject] GPURenderPassEncoder beginRenderPass(GPURenderPassDescriptor descriptor);
     undefined copyBufferToBuffer(GPUBuffer source, GPUSize64 sourceOffset, GPUBuffer destination, GPUSize64 destinationOffset, GPUSize64 size);
-    undefined resolveQuerySet(GPUQuerySet querySet, unsigned long firstQuery, unsigned long queryCount, GPUBuffer destination, GPUSize64 destinationOffset);
-    undefined writeTimestamp(GPUQuerySet querySet, unsigned long queryIndex);
+    undefined resolveQuerySet(GPUQuerySet querySet, GPUSize32 firstQuery, GPUSize32 queryCount, GPUBuffer destination, GPUSize64 destinationOffset);
+    undefined writeTimestamp(GPUQuerySet querySet, GPUSize32 queryIndex);
     undefined copyBufferToBuffer(GPUBuffer source, GPUBuffer destination);
     undefined copyTextureToTexture(GPUImageCopyTexture source, GPUImageCopyTexture destination, GPUCopyExtent3D copySize);
     undefined copyTextureToBuffer(GPUImageCopyTexture source, GPUImageCopyBuffer destination, GPUCopyExtent3D copySize);

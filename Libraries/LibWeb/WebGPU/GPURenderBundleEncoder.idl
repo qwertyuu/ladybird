@@ -3,11 +3,11 @@
 interface GPURenderBundleEncoder {
     attribute USVString label;
     undefined setPipeline(GPURenderPipeline pipeline);
-    undefined setBindGroup(unsigned long index, GPUBindGroup? bindGroup, optional sequence<unsigned long> dynamicOffsets = []);
-    undefined setVertexBuffer(unsigned long slot, GPUBuffer? buffer, optional GPUSize64 offset = 0, optional GPUSize64 size);
+    undefined setBindGroup(GPUIndex32 index, GPUBindGroup? bindGroup, optional sequence<GPUBufferDynamicOffset> dynamicOffsets = []);
+    undefined setVertexBuffer(GPUIndex32 slot, GPUBuffer? buffer, optional GPUSize64 offset = 0, optional GPUSize64 size);
     undefined setIndexBuffer(GPUBuffer buffer, DOMString indexFormat, optional GPUSize64 offset = 0, optional GPUSize64 size);
-    undefined draw(unsigned long vertexCount, optional unsigned long instanceCount = 1, optional unsigned long firstVertex = 0, optional unsigned long firstInstance = 0);
-    undefined drawIndexed(unsigned long indexCount, optional unsigned long instanceCount = 1, optional unsigned long firstIndex = 0, optional long baseVertex = 0, optional unsigned long firstInstance = 0);
+    undefined draw(GPUSize32 vertexCount, optional GPUSize32 instanceCount = 1, optional GPUSize32 firstVertex = 0, optional GPUSize32 firstInstance = 0);
+    undefined drawIndexed(GPUSize32 indexCount, optional GPUSize32 instanceCount = 1, optional GPUSize32 firstIndex = 0, optional GPUSignedOffset32 baseVertex = 0, optional GPUSize32 firstInstance = 0);
     undefined drawIndirect(GPUBuffer indirectBuffer, GPUSize64 indirectOffset);
     undefined drawIndexedIndirect(GPUBuffer indirectBuffer, GPUSize64 indirectOffset);
     undefined pushDebugGroup(USVString groupLabel);

@@ -9,7 +9,7 @@ interface GPUTexture {
     readonly attribute unsigned long sampleCount;
     readonly attribute DOMString dimension;
     readonly attribute DOMString format;
-    readonly attribute unsigned long usage;
+    readonly attribute GPUTextureUsageFlags usage;
     [NewObject] GPUTextureView createView(optional GPUTextureViewDescriptor descriptor = {});
     undefined destroy();
 };
@@ -18,10 +18,10 @@ dictionary GPUTextureViewDescriptor {
     USVString label = "";
     DOMString format;
     DOMString dimension;
-    unsigned long long usage = 0;
-    unsigned long baseMipLevel = 0;
-    unsigned long mipLevelCount;
-    unsigned long baseArrayLayer = 0;
-    unsigned long arrayLayerCount;
+    GPUTextureUsageFlags usage = 0;
+    GPUSize32 baseMipLevel = 0;
+    GPUSize32 mipLevelCount;
+    GPUSize32 baseArrayLayer = 0;
+    GPUSize32 arrayLayerCount;
     DOMString aspect = "all";
 };

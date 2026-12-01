@@ -1,7 +1,7 @@
 // https://www.w3.org/TR/webgpu/#gpuqueue
 dictionary GPUExternalImageOrigin {
-    unsigned long x = 0;
-    unsigned long y = 0;
+    GPUIntegerCoordinate x = 0;
+    GPUIntegerCoordinate y = 0;
 };
 
 dictionary GPUExternalImageSource {
@@ -11,22 +11,22 @@ dictionary GPUExternalImageSource {
 
 dictionary GPUExternalImageDestination {
     required GPUTexture texture;
-    unsigned long mipLevel = 0;
+    GPUIntegerCoordinate mipLevel = 0;
     GPUOrigin3D origin = {};
 };
 
 dictionary GPUExternalImageCopySize {
-    required unsigned long width;
-    unsigned long height = 1;
-    unsigned long depthOrArrayLayers = 1;
+    required GPUIntegerCoordinate width;
+    GPUIntegerCoordinate height = 1;
+    GPUIntegerCoordinate depthOrArrayLayers = 1;
 };
 
-typedef (sequence<unsigned long> or GPUExternalImageCopySize) GPUExternalImageCopyExtent;
+typedef (sequence<GPUIntegerCoordinate> or GPUExternalImageCopySize) GPUExternalImageCopyExtent;
 
 dictionary GPUImageDataLayout {
     GPUSize64 offset = 0;
-    unsigned long bytesPerRow;
-    unsigned long rowsPerImage;
+    GPUSize32 bytesPerRow;
+    GPUSize32 rowsPerImage;
 };
 
 [Exposed=(Window,Worker), SecureContext]

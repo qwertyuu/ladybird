@@ -1,5 +1,19 @@
 // https://www.w3.org/TR/webgpu/#gpuadapter
 typedef [EnforceRange] unsigned long long GPUSize64;
+typedef [EnforceRange] unsigned long GPUSize32;
+typedef [EnforceRange] unsigned long GPUIntegerCoordinate;
+typedef [EnforceRange] unsigned long GPUIndex32;
+typedef [EnforceRange] unsigned long GPUBufferDynamicOffset;
+typedef [EnforceRange] unsigned long GPUStencilValue;
+typedef [EnforceRange] unsigned long GPUSampleMask;
+typedef [EnforceRange] long GPUDepthBias;
+typedef [EnforceRange] long GPUSignedOffset32;
+typedef unsigned long GPUFlagsConstant;
+typedef GPUFlagsConstant GPUBufferUsageFlags;
+typedef GPUFlagsConstant GPUTextureUsageFlags;
+typedef GPUFlagsConstant GPUMapModeFlags;
+typedef GPUFlagsConstant GPUShaderStageFlags;
+typedef GPUFlagsConstant GPUColorWriteFlags;
 dictionary GPUDeviceDescriptor {
     DOMString label = "";
     sequence<DOMString> requiredFeatures = [];

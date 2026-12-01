@@ -30,8 +30,8 @@ dictionary GPUStorageTextureBindingLayout {
 };
 
 dictionary GPUBindGroupLayoutEntry {
-    required unsigned long binding;
-    required unsigned long visibility;
+    required GPUIndex32 binding;
+    required GPUShaderStageFlags visibility;
     GPUBufferBindingLayout buffer;
     GPUSamplerBindingLayout sampler;
     GPUTextureBindingLayout texture;
@@ -57,7 +57,7 @@ dictionary GPUBufferBinding {
 typedef (GPUSampler or GPUTexture or GPUTextureView or GPUBuffer or GPUBufferBinding) GPUBindingResource;
 
 dictionary GPUBindGroupEntry {
-    required unsigned long binding;
+    required GPUIndex32 binding;
     required GPUBindingResource resource;
 };
 
@@ -86,7 +86,7 @@ dictionary GPUCommandEncoderDescriptor {
 dictionary GPUQuerySetDescriptor {
     USVString label = "";
     required DOMString type;
-    required unsigned long count;
+    required GPUSize32 count;
 };
 
 dictionary GPUExternalTextureDescriptor {
@@ -98,26 +98,26 @@ dictionary GPURenderBundleEncoderDescriptor {
     USVString label = "";
     required sequence<DOMString> colorFormats;
     DOMString depthStencilFormat;
-    unsigned long sampleCount = 1;
+    GPUSize32 sampleCount = 1;
     boolean depthReadOnly = false;
     boolean stencilReadOnly = false;
 };
 
 dictionary GPUExtent3DDict {
-    required unsigned long width;
-    unsigned long height = 1;
-    unsigned long depthOrArrayLayers = 1;
+    required GPUIntegerCoordinate width;
+    GPUIntegerCoordinate height = 1;
+    GPUIntegerCoordinate depthOrArrayLayers = 1;
 };
 
 dictionary GPUTextureDescriptor {
     USVString label = "";
-    required (sequence<unsigned long> or GPUExtent3DDict) size;
+    required (sequence<GPUIntegerCoordinate> or GPUExtent3DDict) size;
     DOMString dimension = "2d";
     DOMString textureBindingViewDimension;
-    unsigned long mipLevelCount = 1;
-    unsigned long sampleCount = 1;
+    GPUSize32 mipLevelCount = 1;
+    GPUSize32 sampleCount = 1;
     required DOMString format;
-    required unsigned long usage;
+    required GPUTextureUsageFlags usage;
 };
 
 dictionary GPUSamplerDescriptor {
@@ -137,7 +137,7 @@ dictionary GPUSamplerDescriptor {
 dictionary GPUVertexAttribute {
     required DOMString format;
     required GPUSize64 offset;
-    required unsigned long shaderLocation;
+    required GPUIndex32 shaderLocation;
 };
 
 dictionary GPUVertexBufferLayout {
@@ -167,7 +167,7 @@ dictionary GPUBlendState {
 dictionary GPUColorTargetState {
     required DOMString format;
     GPUBlendState blend;
-    unsigned long writeMask = 15;
+    GPUColorWriteFlags writeMask = 15;
 };
 
 dictionary GPUFragmentState {
@@ -191,7 +191,7 @@ dictionary GPUDepthStencilState {
 };
 
 dictionary GPUMultisampleState {
-    unsigned long count = 1;
+    GPUSize32 count = 1;
 };
 
 dictionary GPURenderPipelineDescriptor {

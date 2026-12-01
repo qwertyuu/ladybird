@@ -2,7 +2,7 @@
 dictionary GPUBufferDescriptor {
     USVString label = "";
     required GPUSize64 size;
-    required unsigned long usage;
+    required GPUBufferUsageFlags usage;
     boolean mappedAtCreation = false;
 };
 
@@ -10,9 +10,9 @@ dictionary GPUBufferDescriptor {
 interface GPUBuffer {
     attribute USVString label;
     readonly attribute unsigned long long size;
-    readonly attribute unsigned long usage;
+    readonly attribute GPUBufferUsageFlags usage;
     readonly attribute DOMString mapState;
-    [NewObject, CreatesPromise] Promise<undefined> mapAsync(unsigned long mode, optional GPUSize64 offset = 0, optional GPUSize64 size);
+    [NewObject, CreatesPromise] Promise<undefined> mapAsync(GPUMapModeFlags mode, optional GPUSize64 offset = 0, optional GPUSize64 size);
     ArrayBuffer getMappedRange(optional GPUSize64 offset = 0, optional GPUSize64 size);
     undefined unmap();
     undefined destroy();
