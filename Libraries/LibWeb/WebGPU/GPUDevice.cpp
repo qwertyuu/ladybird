@@ -153,6 +153,9 @@ GC::Ptr<WebIDL::CallbackType> GPUDevice::onuncapturederror()
 
 void GPUDevice::push_error_scope(Bindings::GPUErrorFilter filter)
 {
+    // wgpu-native panics for the valid WebGPU "internal" filter. Track that
+    // scope in the frontend and return null from popErrorScope() instead.
+    auto use_backend = filter != Bindings::GPUErrorFilter::Internal;
     auto backend_filter = WGPUErrorFilter_Validation;
     switch (filter) {
     case Bindings::GPUErrorFilter::Validation:
@@ -165,8 +168,10 @@ void GPUDevice::push_error_scope(Bindings::GPUErrorFilter filter)
         backend_filter = WGPUErrorFilter_Internal;
         break;
     }
-    wgpuDevicePushErrorScope(m_handle, backend_filter);
+    if (use_backend)
+        wgpuDevicePushErrorScope(m_handle, backend_filter);
     m_error_scope_filters.append(filter);
+    m_error_scope_uses_backend.append(use_backend);
     m_synthetic_error_scope_errors.append({});
     ++m_error_scope_count;
 }
@@ -185,6 +190,12 @@ void GPUDevice::pop_error_scope(GC::Ref<WebIDL::Promise> promise)
     --m_error_scope_count;
     auto synthetic_error = m_synthetic_error_scope_errors.take_last();
     m_error_scope_filters.take_last();
+    auto use_backend = m_error_scope_uses_backend.take_last();
+
+    if (!use_backend) {
+        WebIDL::resolve_promise(realm, promise, JS::js_null());
+        return;
+    }
 
     struct Result {
         bool done { false };
