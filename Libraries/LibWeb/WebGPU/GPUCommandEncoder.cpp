@@ -302,7 +302,7 @@ void GPUCommandEncoder::copy_texture_to_texture(Bindings::GPUImageCopyTexture co
 
 void GPUCommandEncoder::copy_texture_to_buffer(Bindings::GPUImageCopyTexture const& source, Bindings::GPUImageCopyBuffer const& destination, Variant<Vector<WebIDL::UnsignedLong>, Bindings::GPUCopyExtent3DDict> const& copy_size)
 {
-    if (!destination.buffer->handle()) {
+    if (!source.texture->handle() || source.texture->is_destroyed() || !destination.buffer->handle() || (destination.bytes_per_row.has_value() && *destination.bytes_per_row == 0) || (destination.rows_per_image.has_value() && *destination.rows_per_image == 0)) {
         m_has_validation_error = true;
         if (m_device)
             m_device->report_validation_error("copyTextureToBuffer uses an invalid or mapped buffer"sv);
@@ -341,7 +341,7 @@ void GPUCommandEncoder::copy_texture_to_buffer(Bindings::GPUImageCopyTexture con
 
 void GPUCommandEncoder::copy_buffer_to_texture(Bindings::GPUImageCopyBuffer const& source, Bindings::GPUImageCopyTexture const& destination, Variant<Vector<WebIDL::UnsignedLong>, Bindings::GPUCopyExtent3DDict> const& copy_size)
 {
-    if (!source.buffer->handle()) {
+    if (!source.buffer->handle() || !destination.texture->handle() || destination.texture->is_destroyed() || (source.bytes_per_row.has_value() && *source.bytes_per_row == 0) || (source.rows_per_image.has_value() && *source.rows_per_image == 0)) {
         m_has_validation_error = true;
         if (m_device)
             m_device->report_validation_error("copyBufferToTexture uses an invalid buffer"sv);

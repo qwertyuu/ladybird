@@ -78,6 +78,11 @@ void GPUQueue::submit(GC::RootVector<GC::Ref<GPUCommandBuffer>> const& command_b
 
 void GPUQueue::write_texture(Bindings::GPUImageCopyTexture const& destination, WebIDL::BufferSource const& data, Bindings::GPUImageDataLayout const& data_layout, Variant<Vector<WebIDL::UnsignedLong>, Bindings::GPUCopyExtent3DDict> const& copy_size)
 {
+    if (!destination.texture->handle() || destination.texture->is_destroyed() || (data_layout.bytes_per_row.has_value() && *data_layout.bytes_per_row == 0) || (data_layout.rows_per_image.has_value() && *data_layout.rows_per_image == 0)) {
+        if (m_device_object)
+            m_device_object->report_validation_error("writeTexture has an invalid texture or bytesPerRow"sv);
+        return;
+    }
     auto bytes = WebIDL::get_buffer_source_copy(data);
     if (bytes.is_error())
         return;
