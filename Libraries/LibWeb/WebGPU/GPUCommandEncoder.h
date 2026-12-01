@@ -55,8 +55,12 @@ private:
         : m_handle(handle)
     {
     }
+    virtual void visit_edges(Cell::Visitor&) override;
 
     WGPUCommandEncoder m_handle { nullptr };
+    bool m_has_invalid_attachment { false };
+    Vector<GC::Ptr<GPUTextureView>> m_attachment_views;
+    Vector<GC::Ptr<GPUTexture>> m_attachment_textures;
     Utf16String m_label;
 };
 

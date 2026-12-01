@@ -15,6 +15,15 @@ GC::Ref<GPUCommandEncoder> GPUCommandEncoder::create(WGPUCommandEncoder handle)
     return GC::Heap::the().allocate<GPUCommandEncoder>(handle);
 }
 
+void GPUCommandEncoder::visit_edges(Cell::Visitor& visitor)
+{
+    Base::visit_edges(visitor);
+    for (auto& view : m_attachment_views)
+        visitor.visit(view);
+    for (auto& texture : m_attachment_textures)
+        visitor.visit(texture);
+}
+
 GPUCommandEncoder::~GPUCommandEncoder()
 {
     if (m_handle)
@@ -85,6 +94,14 @@ static WGPUTextureView view_of(ViewOrTexture const& value, Vector<WGPUTextureVie
         });
 }
 
+template<typename ViewOrTexture>
+static bool is_invalid_attachment(ViewOrTexture const& value)
+{
+    return value.visit(
+        [](GC::Ref<GPUTextureView> const& view) { return !view->handle() || view->is_from_destroyed_texture(); },
+        [](GC::Ref<GPUTexture> const& texture) { return !texture->handle() || texture->is_destroyed(); });
+}
+
 // https://www.w3.org/TR/webgpu/#dom-gpucommandencoder-beginrenderpass
 GC::Ref<GPURenderPassEncoder> GPUCommandEncoder::begin_render_pass(Bindings::GPURenderPassDescriptor const& descriptor)
 {
@@ -147,6 +164,35 @@ GC::Ref<GPURenderPassEncoder> GPUCommandEncoder::begin_render_pass(Bindings::GPU
         depth.depthReadOnly = attachment.depth_read_only;
         depth.stencilReadOnly = attachment.stencil_read_only;
         backend_descriptor.depthStencilAttachment = &depth;
+    }
+
+    bool has_invalid_attachment = false;
+    for (auto const& attachment : descriptor.color_attachments) {
+        has_invalid_attachment |= is_invalid_attachment(attachment.view);
+        if (attachment.resolve_target.has_value())
+            has_invalid_attachment |= is_invalid_attachment(*attachment.resolve_target);
+    }
+    if (descriptor.depth_stencil_attachment.has_value())
+        has_invalid_attachment |= is_invalid_attachment(descriptor.depth_stencil_attachment->view);
+
+    auto retain_attachment = [&](auto const& value) {
+        value.visit(
+            [&](GC::Ref<GPUTextureView> const& view) { m_attachment_views.append(view); },
+            [&](GC::Ref<GPUTexture> const& texture) { m_attachment_textures.append(texture); });
+    };
+    for (auto const& attachment : descriptor.color_attachments) {
+        retain_attachment(attachment.view);
+        if (attachment.resolve_target.has_value())
+            retain_attachment(*attachment.resolve_target);
+    }
+    if (descriptor.depth_stencil_attachment.has_value())
+        retain_attachment(descriptor.depth_stencil_attachment->view);
+
+    if (has_invalid_attachment) {
+        m_has_invalid_attachment = true;
+        for (auto* view : temporary_views)
+            wgpuTextureViewRelease(view);
+        return GPURenderPassEncoder::create(nullptr);
     }
 
     auto pass = GPURenderPassEncoder::create(wgpuCommandEncoderBeginRenderPass(m_handle, &backend_descriptor));
@@ -249,10 +295,12 @@ void GPUCommandEncoder::copy_texture_to_buffer(Bindings::GPUImageCopyTexture con
 // https://www.w3.org/TR/webgpu/#dom-gpucommandencoder-finish
 GC::Ref<GPUCommandBuffer> GPUCommandEncoder::finish(GPUCommandBufferDescriptor const& descriptor)
 {
+    if (m_has_invalid_attachment)
+        return GPUCommandBuffer::create(nullptr);
     WGPUCommandBufferDescriptor backend_descriptor = {};
     auto label = descriptor.label.to_utf8();
     backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());
-    return GPUCommandBuffer::create(wgpuCommandEncoderFinish(m_handle, &backend_descriptor));
+    return GPUCommandBuffer::create(wgpuCommandEncoderFinish(m_handle, &backend_descriptor), move(m_attachment_views), move(m_attachment_textures));
 }
 
 }

@@ -76,7 +76,7 @@ GPUDevice::GPUDevice(JS::Realm& realm, WGPUDevice handle, std::shared_ptr<GPUDev
     , m_error_context(move(error_context))
     , m_handle(handle)
 {
-    m_queue = GPUQueue::create(wgpuDeviceGetQueue(handle), handle);
+    m_queue = GPUQueue::create(wgpuDeviceGetQueue(handle), handle, *this);
     m_lost_promise_capability = WebIDL::create_promise(realm);
 }
 

@@ -25,13 +25,15 @@ using JS::SharedArrayBuffer;
 
 namespace Web::WebGPU {
 
+class GPUDevice;
+
 // https://www.w3.org/TR/webgpu/#gpuqueue
 class GPUQueue final : public Bindings::GCAllocatedWrappable {
     WEB_WRAPPABLE(GPUQueue, Bindings::GCAllocatedWrappable);
     GC_DECLARE_ALLOCATOR(GPUQueue);
 
 public:
-    static GC::Ref<GPUQueue> create(WGPUQueue, WGPUDevice);
+    static GC::Ref<GPUQueue> create(WGPUQueue, WGPUDevice, GPUDevice&);
     virtual ~GPUQueue() override;
 
     Utf16String label() const { return m_label; }
@@ -65,11 +67,13 @@ public:
     WGPUDevice device() const { return m_device; }
 
 private:
-    GPUQueue(WGPUQueue, WGPUDevice);
+    GPUQueue(WGPUQueue, WGPUDevice, GPUDevice&);
+    virtual void visit_edges(Cell::Visitor&) override;
     void write_bytes(GC::Ref<GPUBuffer>, u64 buffer_offset, ReadonlyBytes, u64 byte_offset, Optional<u64> byte_size);
 
     WGPUQueue m_handle { nullptr };
     WGPUDevice m_device { nullptr };
+    GC::Ptr<GPUDevice> m_device_object;
     Utf16String m_label;
 };
 

@@ -11,22 +11,30 @@
 #include <LibWeb/HTML/OffscreenCanvas.h>
 #include <LibWeb/WebIDL/AbstractOperations.h>
 #include <LibWeb/WebGPU/GPUQueue.h>
+#include <LibWeb/WebGPU/GPUDevice.h>
 #include <LibWeb/WebGPU/GPUTexture.h>
 
 namespace Web::WebGPU {
 
 GC_DEFINE_ALLOCATOR(GPUQueue);
 
-GC::Ref<GPUQueue> GPUQueue::create(WGPUQueue handle, WGPUDevice device)
+GC::Ref<GPUQueue> GPUQueue::create(WGPUQueue handle, WGPUDevice device, GPUDevice& device_object)
 {
-    return GC::Heap::the().allocate<GPUQueue>(handle, device);
+    return GC::Heap::the().allocate<GPUQueue>(handle, device, device_object);
 }
 
-GPUQueue::GPUQueue(WGPUQueue handle, WGPUDevice device)
+GPUQueue::GPUQueue(WGPUQueue handle, WGPUDevice device, GPUDevice& device_object)
     : m_handle(handle)
     , m_device(device)
+    , m_device_object(device_object)
 {
     wgpuDeviceAddRef(m_device);
+}
+
+void GPUQueue::visit_edges(Cell::Visitor& visitor)
+{
+    Base::visit_edges(visitor);
+    visitor.visit(m_device_object);
 }
 
 GPUQueue::~GPUQueue()
@@ -41,8 +49,14 @@ GPUQueue::~GPUQueue()
 void GPUQueue::submit(GC::RootVector<GC::Ref<GPUCommandBuffer>> const& command_buffers)
 {
     Vector<WGPUCommandBuffer> handles;
-    for (auto const& command_buffer : command_buffers)
+    for (auto const& command_buffer : command_buffers) {
+        if (!command_buffer->handle() || command_buffer->has_destroyed_attachments()) {
+            if (m_device_object)
+                m_device_object->report_validation_error("Command buffer is invalid"sv);
+            return;
+        }
         handles.append(command_buffer->handle());
+    }
     wgpuQueueSubmit(m_handle, handles.size(), handles.data());
 }
 

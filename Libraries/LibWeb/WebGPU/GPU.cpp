@@ -82,22 +82,24 @@ void GPU::request_adapter(Optional<GPURequestAdapterOptions> const& options, GC:
         }
         return result;
     }, [promise](AdapterRequestResult result) mutable {
-        GC::Ptr<GPUAdapter> adapter;
-        if (auto handle = result.take_adapter())
-            adapter = GPUAdapter::create(handle);
-
         auto& realm = WebIDL::promise_realm(promise);
         auto& global_object = realm.global_object();
-        HTML::queue_global_task(HTML::Task::Source::WebGPU, global_object,
-            GC::create_function(GC::Heap::the(), GC::captures(promise, adapter), [](auto& promise, auto& adapter) {
+        if (auto handle = result.take_adapter()) {
+            auto adapter = GPUAdapter::create(handle);
+            HTML::queue_global_task(HTML::Task::Source::WebGPU, global_object,
+                GC::create_function(GC::Heap::the(), GC::captures(promise, adapter), [](auto& promise, auto& adapter) {
                 auto& realm = WebIDL::promise_realm(promise);
                 HTML::TemporaryExecutionContext context { realm };
-                if (!adapter) {
-                    WebIDL::resolve_promise(realm, promise, JS::js_null());
-                    return;
-                }
-                WebIDL::resolve_promise(realm, promise, Backend::wrap_value(realm, GC::Ref { *adapter }));
+                WebIDL::resolve_promise(realm, promise, Backend::wrap_value(realm, adapter));
             }));
+        } else {
+            HTML::queue_global_task(HTML::Task::Source::WebGPU, global_object,
+                GC::create_function(GC::Heap::the(), GC::captures(promise), [](auto& promise) {
+                    auto& realm = WebIDL::promise_realm(promise);
+                    HTML::TemporaryExecutionContext context { realm };
+                    WebIDL::resolve_promise(realm, promise, JS::js_null());
+                }));
+        }
     });
 }
 
