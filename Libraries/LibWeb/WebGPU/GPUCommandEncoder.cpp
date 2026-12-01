@@ -137,6 +137,14 @@ static bool is_invalid_attachment(ViewOrTexture const& value, u32 required_usage
         [&](GC::Ref<GPUTexture> const& texture) { return !texture->handle() || texture->is_destroyed() || (texture->usage() & required_usage) == 0; });
 }
 
+template<typename ViewOrTexture>
+static bool has_transient_attachment_usage(ViewOrTexture const& value)
+{
+    return value.visit(
+        [](GC::Ref<GPUTextureView> const& view) { return view->usage() & WGPUTextureUsage_TransientAttachment; },
+        [](GC::Ref<GPUTexture> const& texture) { return texture->usage() & WGPUTextureUsage_TransientAttachment; });
+}
+
 // https://www.w3.org/TR/webgpu/#dom-gpucommandencoder-beginrenderpass
 GC::Ref<GPURenderPassEncoder> GPUCommandEncoder::begin_render_pass(Bindings::GPURenderPassDescriptor const& descriptor)
 {
@@ -204,8 +212,10 @@ GC::Ref<GPURenderPassEncoder> GPUCommandEncoder::begin_render_pass(Bindings::GPU
     bool has_invalid_attachment = false;
     for (auto const& attachment : descriptor.color_attachments) {
         has_invalid_attachment |= is_invalid_attachment(attachment.view, WGPUTextureUsage_RenderAttachment);
-        if (attachment.resolve_target.has_value())
+        if (attachment.resolve_target.has_value()) {
             has_invalid_attachment |= is_invalid_attachment(*attachment.resolve_target, WGPUTextureUsage_RenderAttachment);
+            has_invalid_attachment |= has_transient_attachment_usage(*attachment.resolve_target);
+        }
     }
     if (descriptor.depth_stencil_attachment.has_value())
         has_invalid_attachment |= is_invalid_attachment(descriptor.depth_stencil_attachment->view, WGPUTextureUsage_RenderAttachment);
