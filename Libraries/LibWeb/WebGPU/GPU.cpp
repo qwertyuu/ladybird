@@ -5,8 +5,6 @@
  */
 
 #include <LibGC/Heap.h>
-#include <LibJS/Runtime/PrimitiveString.h>
-#include <LibJS/Runtime/Set.h>
 #include <LibWeb/WebGPU/Backend.h>
 #include <LibWeb/WebGPU/GPU.h>
 #include <LibWeb/WebGPU/GPUAdapter.h>
@@ -72,16 +70,17 @@ String GPU::get_preferred_canvas_format()
     return "bgra8unorm"_string;
 }
 
-JS::Value GPU::wgsl_language_features(JS::Realm& realm)
+GC::Ref<WGSLLanguageFeatures> GPU::wgsl_language_features()
 {
-    if (!m_wgsl_language_features) {
-        auto features = JS::Set::create(realm);
-        // wgpu-native's Naga frontend implements the packed dot-product builtins,
-        // but the corresponding instance feature-query entry points are unimplemented.
-        features->set_add(JS::PrimitiveString::create(realm.vm(), "packed_4x8_integer_dot_product"_utf16));
-        m_wgsl_language_features = features;
-    }
-    return m_wgsl_language_features.ptr();
+    if (m_wgsl_language_features)
+        return *m_wgsl_language_features;
+
+    // wgpu-native's Naga frontend implements the packed dot-product builtins,
+    // but its corresponding instance feature-query entry points are unimplemented.
+    OrderedHashTable<Utf16FlyString> features;
+    features.set("packed_4x8_integer_dot_product"_utf16_fly_string);
+    m_wgsl_language_features = WGSLLanguageFeatures::create(move(features));
+    return *m_wgsl_language_features;
 }
 
 }

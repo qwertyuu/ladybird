@@ -6,7 +6,7 @@ dictionary GPURequestAdapterOptions {
 
 [SecureContext, Exposed=(Window,Worker)]
 interface GPU {
-    [SameObject] readonly attribute object wgslLanguageFeatures;
+    [SameObject] readonly attribute WGSLLanguageFeatures wgslLanguageFeatures;
     [NewObject, CreatesPromise] Promise<GPUAdapter?> requestAdapter(optional GPURequestAdapterOptions options = {});
     DOMString getPreferredCanvasFormat();
 };

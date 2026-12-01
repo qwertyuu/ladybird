@@ -1,0 +1,5 @@
+// https://www.w3.org/TR/webgpu/#wgsl-language-features
+[Exposed=(Window,Worker), SecureContext]
+interface WGSLLanguageFeatures {
+    readonly setlike<DOMString>;
+};

@@ -12,6 +12,7 @@
 #include <LibJS/Runtime/Realm.h>
 #include <LibWeb/Bindings/GPU.h>
 #include <LibWeb/Bindings/Wrappable.h>
+#include <LibWeb/WebGPU/WGSLLanguageFeatures.h>
 #include <LibWeb/WebIDL/Promise.h>
 
 namespace Web::WebGPU {
@@ -28,7 +29,7 @@ public:
 
     void request_adapter(Optional<GPURequestAdapterOptions> const&, GC::Ref<WebIDL::Promise>);
     String get_preferred_canvas_format();
-    JS::Value wgsl_language_features(JS::Realm&);
+    GC::Ref<WGSLLanguageFeatures> wgsl_language_features();
 
 private:
     GPU() = default;
@@ -37,7 +38,7 @@ private:
         Base::visit_edges(visitor);
         visitor.visit(m_wgsl_language_features);
     }
-    GC::Ptr<JS::Object> m_wgsl_language_features;
+    GC::Ptr<WGSLLanguageFeatures> m_wgsl_language_features;
 };
 
 }
