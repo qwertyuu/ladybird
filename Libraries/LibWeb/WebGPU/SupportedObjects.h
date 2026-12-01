@@ -87,13 +87,20 @@ inline GC::Ref<JS::Object> make_supported_limits(JS::Realm& realm, WGPULimits co
     object->define_direct_property("maxTextureArrayLayers"_utf16_fly_string, JS::Value(static_cast<double>(limits.maxTextureArrayLayers)), JS::default_attributes);
     object->define_direct_property("maxBindGroups"_utf16_fly_string, JS::Value(static_cast<double>(limits.maxBindGroups)), JS::default_attributes);
     object->define_direct_property("maxBindGroupsPlusVertexBuffers"_utf16_fly_string, JS::Value(static_cast<double>(limits.maxBindGroupsPlusVertexBuffers)), JS::default_attributes);
+    // The WebGPU default guarantees at least 64 bytes, even when the native
+    // backend reports zero for this newer limit.
+    object->define_direct_property("maxImmediateSize"_utf16_fly_string, JS::Value(static_cast<double>(max<u32>(limits.maxImmediateSize, 64))), JS::default_attributes);
     object->define_direct_property("maxBindingsPerBindGroup"_utf16_fly_string, JS::Value(static_cast<double>(limits.maxBindingsPerBindGroup)), JS::default_attributes);
     object->define_direct_property("maxDynamicUniformBuffersPerPipelineLayout"_utf16_fly_string, JS::Value(static_cast<double>(limits.maxDynamicUniformBuffersPerPipelineLayout)), JS::default_attributes);
     object->define_direct_property("maxDynamicStorageBuffersPerPipelineLayout"_utf16_fly_string, JS::Value(static_cast<double>(limits.maxDynamicStorageBuffersPerPipelineLayout)), JS::default_attributes);
     object->define_direct_property("maxSampledTexturesPerShaderStage"_utf16_fly_string, JS::Value(static_cast<double>(limits.maxSampledTexturesPerShaderStage)), JS::default_attributes);
     object->define_direct_property("maxSamplersPerShaderStage"_utf16_fly_string, JS::Value(static_cast<double>(limits.maxSamplersPerShaderStage)), JS::default_attributes);
     object->define_direct_property("maxStorageBuffersPerShaderStage"_utf16_fly_string, JS::Value(static_cast<double>(limits.maxStorageBuffersPerShaderStage)), JS::default_attributes);
+    object->define_direct_property("maxStorageBuffersInVertexStage"_utf16_fly_string, JS::Value(static_cast<double>(limits.maxStorageBuffersPerShaderStage)), JS::default_attributes);
+    object->define_direct_property("maxStorageBuffersInFragmentStage"_utf16_fly_string, JS::Value(static_cast<double>(limits.maxStorageBuffersPerShaderStage)), JS::default_attributes);
     object->define_direct_property("maxStorageTexturesPerShaderStage"_utf16_fly_string, JS::Value(static_cast<double>(limits.maxStorageTexturesPerShaderStage)), JS::default_attributes);
+    object->define_direct_property("maxStorageTexturesInVertexStage"_utf16_fly_string, JS::Value(static_cast<double>(limits.maxStorageTexturesPerShaderStage)), JS::default_attributes);
+    object->define_direct_property("maxStorageTexturesInFragmentStage"_utf16_fly_string, JS::Value(static_cast<double>(limits.maxStorageTexturesPerShaderStage)), JS::default_attributes);
     object->define_direct_property("maxUniformBuffersPerShaderStage"_utf16_fly_string, JS::Value(static_cast<double>(limits.maxUniformBuffersPerShaderStage)), JS::default_attributes);
     object->define_direct_property("maxUniformBufferBindingSize"_utf16_fly_string, JS::Value(static_cast<double>(limits.maxUniformBufferBindingSize)), JS::default_attributes);
     object->define_direct_property("maxStorageBufferBindingSize"_utf16_fly_string, JS::Value(static_cast<double>(limits.maxStorageBufferBindingSize)), JS::default_attributes);

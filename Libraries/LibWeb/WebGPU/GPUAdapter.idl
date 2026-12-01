@@ -2,6 +2,7 @@
 dictionary GPUDeviceDescriptor {
     DOMString label = "";
     sequence<DOMString> requiredFeatures = [];
+    record<DOMString, (unsigned long long or undefined)> requiredLimits;
 };
 
 [Exposed=(Window,Worker), SecureContext]

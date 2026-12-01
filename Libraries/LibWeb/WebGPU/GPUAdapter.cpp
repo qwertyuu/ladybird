@@ -56,6 +56,81 @@ struct DeviceRequestResult {
     ByteString message;
 };
 
+static bool set_required_limit(WGPULimits& limits, Utf16String const& key, u64 value)
+{
+#define GPU_LIMIT_U32(name, default_value) \
+    if (key == Utf16String::from_utf8(StringView { #name, sizeof(#name) - 1 })) { \
+        if (value >= NumericLimits<u32>::max()) \
+            return false; \
+        limits.name = static_cast<u32>(max<u64>(value, default_value)); \
+        return true; \
+    }
+#define GPU_LIMIT_U64(name, default_value) \
+    if (key == Utf16String::from_utf8(StringView { #name, sizeof(#name) - 1 })) { \
+        if (value >= NumericLimits<u64>::max()) \
+            return false; \
+        limits.name = max<u64>(value, default_value); \
+        return true; \
+    }
+#define GPU_ALIGNMENT_LIMIT(name, default_value) \
+    if (key == Utf16String::from_utf8(StringView { #name, sizeof(#name) - 1 })) { \
+        if (value >= NumericLimits<u32>::max()) \
+            return false; \
+        limits.name = static_cast<u32>(min<u64>(value, default_value)); \
+        return true; \
+    }
+#define GPU_STAGE_LIMIT(name, backend_name, default_value) \
+    if (key == Utf16String::from_utf8(StringView { #name, sizeof(#name) - 1 })) { \
+        if (value >= NumericLimits<u32>::max()) \
+            return false; \
+        limits.backend_name = static_cast<u32>(max<u64>(value, default_value)); \
+        return true; \
+    }
+
+    GPU_LIMIT_U32(maxTextureDimension1D, 8192)
+    GPU_LIMIT_U32(maxTextureDimension2D, 8192)
+    GPU_LIMIT_U32(maxTextureDimension3D, 2048)
+    GPU_LIMIT_U32(maxTextureArrayLayers, 256)
+    GPU_LIMIT_U32(maxBindGroups, 4)
+    GPU_LIMIT_U32(maxBindGroupsPlusVertexBuffers, 24)
+    GPU_LIMIT_U32(maxBindingsPerBindGroup, 1000)
+    GPU_LIMIT_U32(maxDynamicUniformBuffersPerPipelineLayout, 8)
+    GPU_LIMIT_U32(maxDynamicStorageBuffersPerPipelineLayout, 4)
+    GPU_LIMIT_U32(maxSampledTexturesPerShaderStage, 16)
+    GPU_LIMIT_U32(maxSamplersPerShaderStage, 16)
+    GPU_LIMIT_U32(maxStorageBuffersPerShaderStage, 8)
+    GPU_STAGE_LIMIT(maxStorageBuffersInVertexStage, maxStorageBuffersPerShaderStage, 8)
+    GPU_STAGE_LIMIT(maxStorageBuffersInFragmentStage, maxStorageBuffersPerShaderStage, 8)
+    GPU_LIMIT_U32(maxStorageTexturesPerShaderStage, 4)
+    GPU_STAGE_LIMIT(maxStorageTexturesInVertexStage, maxStorageTexturesPerShaderStage, 4)
+    GPU_STAGE_LIMIT(maxStorageTexturesInFragmentStage, maxStorageTexturesPerShaderStage, 4)
+    GPU_LIMIT_U32(maxUniformBuffersPerShaderStage, 12)
+    GPU_LIMIT_U64(maxUniformBufferBindingSize, 65536)
+    GPU_LIMIT_U64(maxStorageBufferBindingSize, 134217728)
+    GPU_ALIGNMENT_LIMIT(minUniformBufferOffsetAlignment, 256)
+    GPU_ALIGNMENT_LIMIT(minStorageBufferOffsetAlignment, 256)
+    GPU_LIMIT_U32(maxVertexBuffers, 8)
+    GPU_LIMIT_U64(maxBufferSize, 268435456)
+    GPU_LIMIT_U32(maxVertexAttributes, 16)
+    GPU_LIMIT_U32(maxVertexBufferArrayStride, 2048)
+    GPU_LIMIT_U32(maxInterStageShaderVariables, 16)
+    GPU_LIMIT_U32(maxColorAttachments, 8)
+    GPU_LIMIT_U32(maxColorAttachmentBytesPerSample, 32)
+    GPU_LIMIT_U32(maxComputeWorkgroupStorageSize, 16384)
+    GPU_LIMIT_U32(maxComputeInvocationsPerWorkgroup, 256)
+    GPU_LIMIT_U32(maxComputeWorkgroupSizeX, 256)
+    GPU_LIMIT_U32(maxComputeWorkgroupSizeY, 256)
+    GPU_LIMIT_U32(maxComputeWorkgroupSizeZ, 64)
+    GPU_LIMIT_U32(maxComputeWorkgroupsPerDimension, 65535)
+    GPU_LIMIT_U32(maxImmediateSize, 64)
+
+#undef GPU_LIMIT_U32
+#undef GPU_LIMIT_U64
+#undef GPU_ALIGNMENT_LIMIT
+#undef GPU_STAGE_LIMIT
+    return false;
+}
+
 // https://www.w3.org/TR/webgpu/#dom-gpuadapter-requestdevice
 void GPUAdapter::request_device(Optional<GPUDeviceDescriptor> const& descriptor, GC::Ref<WebIDL::Promise> promise)
 {
@@ -91,9 +166,22 @@ void GPUAdapter::request_device(Optional<GPUDeviceDescriptor> const& descriptor,
     backend_descriptor.requiredFeatures = required_features.data();
 
     DeviceRequestResult result;
-    WGPULimits required_limits = {};
-    if (wgpuAdapterGetLimits(m_handle, &required_limits) == WGPUStatus_Success)
-        backend_descriptor.requiredLimits = &required_limits;
+    WGPULimits required_limits = WGPU_LIMITS_INIT;
+    // The current WebGPU specification defines a 64-byte default for
+    // maxImmediateSize. wgpu-native still defaults this limit to zero, so
+    // request the required WebGPU default explicitly for every device.
+    required_limits.maxImmediateSize = 64;
+    if (descriptor.has_value() && descriptor->required_limits.has_value()) {
+        for (auto const& [key, limit] : *descriptor->required_limits) {
+            if (limit.has<Empty>())
+                continue;
+            if (!set_required_limit(required_limits, key, limit.get<WebIDL::UnsignedLongLong>())) {
+                WebIDL::reject_promise(realm, promise, WebIDL::OperationError::create(realm, Utf16String::formatted("Invalid required limit: {}", key)));
+                return;
+            }
+        }
+    }
+    backend_descriptor.requiredLimits = &required_limits;
 
     backend_descriptor.uncapturedErrorCallbackInfo.callback = [](WGPUDevice const*, WGPUErrorType, WGPUStringView message, void*, void*) {
         warnln("WebGPU error: {}", Backend::to_byte_string(message));
