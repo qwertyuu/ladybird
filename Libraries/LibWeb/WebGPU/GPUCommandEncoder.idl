@@ -97,6 +97,7 @@ interface GPUCommandEncoder {
     undefined writeTimestamp(GPUQuerySet querySet, GPUSize32 queryIndex);
     undefined copyBufferToBuffer(GPUBuffer source, GPUBuffer destination);
     undefined copyTextureToTexture(GPUImageCopyTexture source, GPUImageCopyTexture destination, GPUCopyExtent3D copySize);
+    undefined copyBufferToTexture(GPUImageCopyBuffer source, GPUImageCopyTexture destination, GPUCopyExtent3D copySize);
     undefined copyTextureToBuffer(GPUImageCopyTexture source, GPUImageCopyBuffer destination, GPUCopyExtent3D copySize);
     [NewObject] GPUCommandBuffer finish(optional GPUCommandBufferDescriptor descriptor = {});
 };

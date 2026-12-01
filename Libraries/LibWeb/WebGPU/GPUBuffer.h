@@ -36,6 +36,7 @@ public:
     u64 size() const { return m_size; }
     u32 usage() const { return m_usage; }
     bool is_destroyed() const { return m_destroyed; }
+    bool is_mapped_or_pending() const;
     String map_state() const;
     void map_async(u32 mode, u64 offset, Optional<u64> size, GC::Ref<WebIDL::Promise>);
     WebIDL::ExceptionOr<GC::Ref<JS::ArrayBuffer>> get_mapped_range(u64 offset, Optional<u64> size);

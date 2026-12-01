@@ -63,6 +63,11 @@ String GPUBuffer::map_state() const
     VERIFY_NOT_REACHED();
 }
 
+bool GPUBuffer::is_mapped_or_pending() const
+{
+    return m_map_state != MapState::Unmapped;
+}
+
 struct MapRequestResult {
     bool done { false };
     WGPUMapAsyncStatus status { WGPUMapAsyncStatus_Error };

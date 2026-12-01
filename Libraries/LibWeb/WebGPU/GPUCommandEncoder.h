@@ -20,6 +20,8 @@
 
 namespace Web::WebGPU {
 
+class GPUDevice;
+
 using GPUComputePassDescriptor = Bindings::GPUComputePassDescriptor;
 using GPUCommandBufferDescriptor = Bindings::GPUCommandBufferDescriptor;
 
@@ -29,7 +31,7 @@ class GPUCommandEncoder final : public Bindings::GCAllocatedWrappable {
     GC_DECLARE_ALLOCATOR(GPUCommandEncoder);
 
 public:
-    static GC::Ref<GPUCommandEncoder> create(WGPUCommandEncoder);
+    static GC::Ref<GPUCommandEncoder> create(WGPUCommandEncoder, GPUDevice&);
     virtual ~GPUCommandEncoder() override;
 
     Utf16String label() const { return m_label; }
@@ -45,22 +47,28 @@ public:
     void resolve_query_set(GC::Ref<GPUQuerySet>, u32 first_query, u32 query_count, GC::Ref<GPUBuffer>, u64 destination_offset);
     void write_timestamp(GC::Ref<GPUQuerySet>, u32 query_index);
     void copy_texture_to_texture(Bindings::GPUImageCopyTexture const& source, Bindings::GPUImageCopyTexture const& destination, Variant<Vector<WebIDL::UnsignedLong>, Bindings::GPUCopyExtent3DDict> const& copy_size);
+    void copy_buffer_to_texture(Bindings::GPUImageCopyBuffer const& source, Bindings::GPUImageCopyTexture const& destination, Variant<Vector<WebIDL::UnsignedLong>, Bindings::GPUCopyExtent3DDict> const& copy_size);
     void copy_texture_to_buffer(Bindings::GPUImageCopyTexture const& source, Bindings::GPUImageCopyBuffer const& destination, Variant<Vector<WebIDL::UnsignedLong>, Bindings::GPUCopyExtent3DDict> const& copy_size);
     GC::Ref<GPUCommandBuffer> finish(GPUCommandBufferDescriptor const&);
 
     WGPUCommandEncoder handle() const { return m_handle; }
+    GC::Ptr<GPUDevice> device() const { return m_device; }
 
 private:
-    explicit GPUCommandEncoder(WGPUCommandEncoder handle)
+    explicit GPUCommandEncoder(WGPUCommandEncoder handle, GPUDevice& device)
         : m_handle(handle)
+        , m_device(device)
     {
     }
     virtual void visit_edges(Cell::Visitor&) override;
 
     WGPUCommandEncoder m_handle { nullptr };
-    bool m_has_invalid_attachment { false };
+    GC::Ptr<GPUDevice> m_device;
+    bool m_has_validation_error { false };
+    u32 m_debug_group_depth { 0 };
     Vector<GC::Ptr<GPUTextureView>> m_attachment_views;
     Vector<GC::Ptr<GPUTexture>> m_attachment_textures;
+    Vector<GC::Ptr<GPUBuffer>> m_used_buffers;
     Utf16String m_label;
 };
 

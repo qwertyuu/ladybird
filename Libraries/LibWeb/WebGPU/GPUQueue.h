@@ -33,7 +33,7 @@ class GPUQueue final : public Bindings::GCAllocatedWrappable {
     GC_DECLARE_ALLOCATOR(GPUQueue);
 
 public:
-    static GC::Ref<GPUQueue> create(WGPUQueue, WGPUDevice, GPUDevice&);
+    static GC::Ref<GPUQueue> create(WGPUQueue, WGPUDevice, GPUDevice&, JS::Realm&);
     virtual ~GPUQueue() override;
 
     Utf16String label() const { return m_label; }
@@ -46,8 +46,9 @@ public:
 
     // data is any BufferSource variant; offsets are in elements for typed arrays and bytes otherwise.
     template<typename Data>
-    void write_buffer(GC::Ref<GPUBuffer> buffer, u64 buffer_offset, Data const& data, u64 data_offset, Optional<u64> size)
+    WebIDL::ExceptionOr<void> write_buffer(GC::Ref<GPUBuffer> buffer, u64 buffer_offset, Data const& data, u64 data_offset, Optional<u64> size)
     {
+        Optional<GC::Ref<WebIDL::DOMException>> operation_error;
         data.visit([&](auto const& view) {
             if constexpr (!requires { *view; }) {
                 return;
@@ -58,22 +59,41 @@ public:
             u64 element_size = 1;
             if constexpr (requires { view->element_size(); })
                 element_size = view->element_size();
-            write_bytes(buffer, buffer_offset, copy.value().bytes(), data_offset * element_size, size.has_value() ? Optional<u64> { *size * element_size } : Optional<u64> {});
+            auto const& bytes = copy.value().bytes();
+            if (data_offset > bytes.size() / element_size) {
+                operation_error = WebIDL::OperationError::create(*m_realm, "Source data offset is out of range"_utf16);
+                return;
+            }
+            auto byte_offset = data_offset * element_size;
+            u64 byte_size = size.has_value() ? *size * element_size : bytes.size() - byte_offset;
+            if (byte_size > bytes.size() - byte_offset) {
+                operation_error = WebIDL::OperationError::create(*m_realm, "Source data range is out of range"_utf16);
+                return;
+            }
+            if (byte_size % 4 != 0) {
+                operation_error = WebIDL::OperationError::create(*m_realm, "Source data size must be a multiple of 4"_utf16);
+                return;
+            }
+            write_bytes(buffer, buffer_offset, bytes, byte_offset, byte_size);
             }
         });
+        if (operation_error.has_value())
+            return *operation_error;
+        return {};
     }
 
     WGPUQueue handle() const { return m_handle; }
     WGPUDevice device() const { return m_device; }
 
 private:
-    GPUQueue(WGPUQueue, WGPUDevice, GPUDevice&);
+    GPUQueue(WGPUQueue, WGPUDevice, GPUDevice&, JS::Realm&);
     virtual void visit_edges(Cell::Visitor&) override;
     void write_bytes(GC::Ref<GPUBuffer>, u64 buffer_offset, ReadonlyBytes, u64 byte_offset, Optional<u64> byte_size);
 
     WGPUQueue m_handle { nullptr };
     WGPUDevice m_device { nullptr };
     GC::Ptr<GPUDevice> m_device_object;
+    GC::Ptr<JS::Realm> m_realm;
     Utf16String m_label;
 };
 

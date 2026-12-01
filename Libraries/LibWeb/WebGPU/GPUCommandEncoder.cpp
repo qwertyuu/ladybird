@@ -5,23 +5,27 @@
  */
 
 #include <LibWeb/WebGPU/GPUCommandEncoder.h>
+#include <LibWeb/WebGPU/GPUDevice.h>
 
 namespace Web::WebGPU {
 
 GC_DEFINE_ALLOCATOR(GPUCommandEncoder);
 
-GC::Ref<GPUCommandEncoder> GPUCommandEncoder::create(WGPUCommandEncoder handle)
+GC::Ref<GPUCommandEncoder> GPUCommandEncoder::create(WGPUCommandEncoder handle, GPUDevice& device)
 {
-    return GC::Heap::the().allocate<GPUCommandEncoder>(handle);
+    return GC::Heap::the().allocate<GPUCommandEncoder>(handle, device);
 }
 
 void GPUCommandEncoder::visit_edges(Cell::Visitor& visitor)
 {
     Base::visit_edges(visitor);
+    visitor.visit(m_device);
     for (auto& view : m_attachment_views)
         visitor.visit(view);
     for (auto& texture : m_attachment_textures)
         visitor.visit(texture);
+    for (auto& buffer : m_used_buffers)
+        visitor.visit(buffer);
 }
 
 GPUCommandEncoder::~GPUCommandEncoder()
@@ -32,12 +36,24 @@ GPUCommandEncoder::~GPUCommandEncoder()
 
 void GPUCommandEncoder::push_debug_group(Utf16String const& label)
 {
+    if (!m_handle || m_has_validation_error)
+        return;
+    ++m_debug_group_depth;
     auto utf8 = label.to_utf8();
     wgpuCommandEncoderPushDebugGroup(m_handle, Backend::string_view(utf8.bytes_as_string_view()));
 }
 
 void GPUCommandEncoder::pop_debug_group()
 {
+    if (m_debug_group_depth == 0) {
+        m_has_validation_error = true;
+        if (m_device)
+            m_device->report_validation_error("Cannot pop a debug group when none are pushed"sv);
+        return;
+    }
+    --m_debug_group_depth;
+    if (!m_handle || m_has_validation_error)
+        return;
     wgpuCommandEncoderPopDebugGroup(m_handle);
 }
 
@@ -49,6 +65,13 @@ void GPUCommandEncoder::insert_debug_marker(Utf16String const& label)
 
 void GPUCommandEncoder::clear_buffer(GC::Ref<GPUBuffer> buffer, u64 offset, Optional<u64> size)
 {
+    if (!buffer->handle()) {
+        m_has_validation_error = true;
+        if (m_device)
+            m_device->report_validation_error("clearBuffer uses an invalid or mapped buffer"sv);
+        return;
+    }
+    m_used_buffers.append(buffer);
     wgpuCommandEncoderClearBuffer(m_handle, buffer->handle(), offset, size.value_or(WGPU_WHOLE_SIZE));
 }
 
@@ -189,7 +212,7 @@ GC::Ref<GPURenderPassEncoder> GPUCommandEncoder::begin_render_pass(Bindings::GPU
         retain_attachment(descriptor.depth_stencil_attachment->view);
 
     if (has_invalid_attachment) {
-        m_has_invalid_attachment = true;
+        m_has_validation_error = true;
         for (auto* view : temporary_views)
             wgpuTextureViewRelease(view);
         return GPURenderPassEncoder::create(nullptr);
@@ -204,17 +227,34 @@ GC::Ref<GPURenderPassEncoder> GPUCommandEncoder::begin_render_pass(Bindings::GPU
 // https://www.w3.org/TR/webgpu/#dom-gpucommandencoder-copybuffertobuffer
 void GPUCommandEncoder::copy_buffer_to_buffer(GC::Ref<GPUBuffer> source, u64 source_offset, GC::Ref<GPUBuffer> destination, u64 destination_offset, u64 size)
 {
+    if (!source->handle() || !destination->handle()) {
+        m_has_validation_error = true;
+        if (m_device)
+            m_device->report_validation_error("copyBufferToBuffer uses an invalid or mapped buffer"sv);
+        return;
+    }
+    m_used_buffers.append(source);
+    m_used_buffers.append(destination);
     wgpuCommandEncoderCopyBufferToBuffer(m_handle, source->handle(), source_offset, destination->handle(), destination_offset, size);
 }
 
 void GPUCommandEncoder::copy_buffer_to_buffer(GC::Ref<GPUBuffer> source, GC::Ref<GPUBuffer> destination)
 {
+    if (!source->handle() || !destination->handle()) {
+        m_has_validation_error = true;
+        if (m_device)
+            m_device->report_validation_error("copyBufferToBuffer uses an invalid or mapped buffer"sv);
+        return;
+    }
+    m_used_buffers.append(source);
+    m_used_buffers.append(destination);
     auto size = min(source->size(), destination->size());
     wgpuCommandEncoderCopyBufferToBuffer(m_handle, source->handle(), 0, destination->handle(), 0, size);
 }
 
 void GPUCommandEncoder::resolve_query_set(GC::Ref<GPUQuerySet> query_set, u32 first_query, u32 query_count, GC::Ref<GPUBuffer> destination, u64 destination_offset)
 {
+    m_used_buffers.append(destination);
     wgpuCommandEncoderResolveQuerySet(m_handle, query_set->handle(), first_query, query_count, destination->handle(), destination_offset);
 }
 
@@ -262,6 +302,13 @@ void GPUCommandEncoder::copy_texture_to_texture(Bindings::GPUImageCopyTexture co
 
 void GPUCommandEncoder::copy_texture_to_buffer(Bindings::GPUImageCopyTexture const& source, Bindings::GPUImageCopyBuffer const& destination, Variant<Vector<WebIDL::UnsignedLong>, Bindings::GPUCopyExtent3DDict> const& copy_size)
 {
+    if (!destination.buffer->handle()) {
+        m_has_validation_error = true;
+        if (m_device)
+            m_device->report_validation_error("copyTextureToBuffer uses an invalid or mapped buffer"sv);
+        return;
+    }
+    m_used_buffers.append(destination.buffer);
     WGPUOrigin3D origin = {};
     source.origin.visit(
         [&](Vector<WebIDL::UnsignedLong> const& values) {
@@ -292,15 +339,59 @@ void GPUCommandEncoder::copy_texture_to_buffer(Bindings::GPUImageCopyTexture con
     wgpuCommandEncoderCopyTextureToBuffer(m_handle, &source_info, &destination_info, &extent);
 }
 
+void GPUCommandEncoder::copy_buffer_to_texture(Bindings::GPUImageCopyBuffer const& source, Bindings::GPUImageCopyTexture const& destination, Variant<Vector<WebIDL::UnsignedLong>, Bindings::GPUCopyExtent3DDict> const& copy_size)
+{
+    if (!source.buffer->handle()) {
+        m_has_validation_error = true;
+        if (m_device)
+            m_device->report_validation_error("copyBufferToTexture uses an invalid buffer"sv);
+        return;
+    }
+    m_used_buffers.append(source.buffer);
+    WGPUOrigin3D origin = {};
+    destination.origin.visit(
+        [&](Vector<WebIDL::UnsignedLong> const& values) {
+            if (values.size() > 0) origin.x = values[0];
+            if (values.size() > 1) origin.y = values[1];
+            if (values.size() > 2) origin.z = values[2];
+        },
+        [&](Bindings::GPUOrigin3DDict const& value) { origin = { value.x, value.y, value.z }; });
+    WGPUExtent3D extent = { 1, 1, 1 };
+    copy_size.visit(
+        [&](Vector<WebIDL::UnsignedLong> const& values) {
+            if (values.size() > 0) extent.width = values[0];
+            if (values.size() > 1) extent.height = values[1];
+            if (values.size() > 2) extent.depthOrArrayLayers = values[2];
+        },
+        [&](Bindings::GPUCopyExtent3DDict const& value) { extent = { value.width, value.height, value.depth_or_array_layers }; });
+
+    WGPUTexelCopyBufferInfo source_info = {};
+    source_info.buffer = source.buffer->handle();
+    source_info.layout.offset = source.offset;
+    source_info.layout.bytesPerRow = source.bytes_per_row.value_or(WGPU_COPY_STRIDE_UNDEFINED);
+    source_info.layout.rowsPerImage = source.rows_per_image.value_or(WGPU_COPY_STRIDE_UNDEFINED);
+    WGPUTexelCopyTextureInfo destination_info = {};
+    destination_info.texture = destination.texture->handle();
+    destination_info.mipLevel = destination.mip_level;
+    destination_info.origin = origin;
+    destination_info.aspect = WGPUTextureAspect_All;
+    wgpuCommandEncoderCopyBufferToTexture(m_handle, &source_info, &destination_info, &extent);
+}
+
 // https://www.w3.org/TR/webgpu/#dom-gpucommandencoder-finish
 GC::Ref<GPUCommandBuffer> GPUCommandEncoder::finish(GPUCommandBufferDescriptor const& descriptor)
 {
-    if (m_has_invalid_attachment)
-        return GPUCommandBuffer::create(nullptr);
+    if (m_debug_group_depth != 0) {
+        m_has_validation_error = true;
+        if (m_device)
+            m_device->report_validation_error("Command encoder has unclosed debug groups"sv);
+    }
+    if (m_has_validation_error)
+        return GPUCommandBuffer::create(nullptr, *m_device);
     WGPUCommandBufferDescriptor backend_descriptor = {};
     auto label = descriptor.label.to_utf8();
     backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());
-    return GPUCommandBuffer::create(wgpuCommandEncoderFinish(m_handle, &backend_descriptor), move(m_attachment_views), move(m_attachment_textures));
+    return GPUCommandBuffer::create(wgpuCommandEncoderFinish(m_handle, &backend_descriptor), *m_device, move(m_attachment_views), move(m_attachment_textures), move(m_used_buffers));
 }
 
 }

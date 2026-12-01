@@ -18,15 +18,16 @@ namespace Web::WebGPU {
 
 GC_DEFINE_ALLOCATOR(GPUQueue);
 
-GC::Ref<GPUQueue> GPUQueue::create(WGPUQueue handle, WGPUDevice device, GPUDevice& device_object)
+GC::Ref<GPUQueue> GPUQueue::create(WGPUQueue handle, WGPUDevice device, GPUDevice& device_object, JS::Realm& realm)
 {
-    return GC::Heap::the().allocate<GPUQueue>(handle, device, device_object);
+    return GC::Heap::the().allocate<GPUQueue>(handle, device, device_object, realm);
 }
 
-GPUQueue::GPUQueue(WGPUQueue handle, WGPUDevice device, GPUDevice& device_object)
+GPUQueue::GPUQueue(WGPUQueue handle, WGPUDevice device, GPUDevice& device_object, JS::Realm& realm)
     : m_handle(handle)
     , m_device(device)
     , m_device_object(device_object)
+    , m_realm(realm)
 {
     wgpuDeviceAddRef(m_device);
 }
@@ -49,13 +50,28 @@ GPUQueue::~GPUQueue()
 void GPUQueue::submit(GC::RootVector<GC::Ref<GPUCommandBuffer>> const& command_buffers)
 {
     Vector<WGPUCommandBuffer> handles;
-    for (auto const& command_buffer : command_buffers) {
-        if (!command_buffer->handle() || command_buffer->has_destroyed_attachments()) {
-            if (m_device_object)
-                m_device_object->report_validation_error("Command buffer is invalid"sv);
-            return;
+    bool has_validation_error = false;
+    for (size_t i = 0; i < command_buffers.size(); ++i) {
+        auto const& command_buffer = command_buffers[i];
+        bool is_duplicate = false;
+        for (size_t j = 0; j < i; ++j) {
+            if (command_buffers[j].ptr() == command_buffer.ptr()) {
+                is_duplicate = true;
+                break;
+            }
         }
+        has_validation_error |= !command_buffer->handle()
+            || command_buffer->has_destroyed_attachments()
+            || command_buffer->device() != m_device_object.ptr()
+            || command_buffer->is_submitted()
+            || is_duplicate;
+        command_buffer->set_submitted();
         handles.append(command_buffer->handle());
+    }
+    if (has_validation_error) {
+        if (m_device_object)
+            m_device_object->report_validation_error("Queue submission contains an invalid command buffer"sv);
+        return;
     }
     wgpuQueueSubmit(m_handle, handles.size(), handles.data());
 }
@@ -174,11 +190,21 @@ void GPUQueue::copy_external_image_to_texture(Bindings::GPUExternalImageSource c
 
 void GPUQueue::write_bytes(GC::Ref<GPUBuffer> buffer, u64 buffer_offset, ReadonlyBytes bytes, u64 byte_offset, Optional<u64> byte_size)
 {
+    if (!buffer->handle() || buffer->is_destroyed() || buffer->is_mapped_or_pending()) {
+        if (m_device_object)
+            m_device_object->report_validation_error("writeBuffer uses an invalid or mapped buffer"sv);
+        return;
+    }
     if (byte_offset > bytes.size())
         return;
     u64 length = byte_size.has_value() ? *byte_size : bytes.size() - byte_offset;
     if (byte_offset + length > bytes.size())
         return;
+    if ((buffer->usage() & WGPUBufferUsage_CopyDst) == 0 || buffer_offset % 4 != 0 || length % 4 != 0 || buffer_offset > buffer->size() || length > buffer->size() - buffer_offset) {
+        if (m_device_object)
+            m_device_object->report_validation_error("writeBuffer destination range or usage is invalid"sv);
+        return;
+    }
     wgpuQueueWriteBuffer(m_handle, buffer->handle(), buffer_offset, bytes.data() + byte_offset, length);
 }
 

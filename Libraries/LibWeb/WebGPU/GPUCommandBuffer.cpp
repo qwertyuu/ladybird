@@ -5,14 +5,15 @@
  */
 
 #include <LibWeb/WebGPU/GPUCommandBuffer.h>
+#include <LibWeb/WebGPU/GPUDevice.h>
 
 namespace Web::WebGPU {
 
 GC_DEFINE_ALLOCATOR(GPUCommandBuffer);
 
-GC::Ref<GPUCommandBuffer> GPUCommandBuffer::create(WGPUCommandBuffer handle, Vector<GC::Ptr<GPUTextureView>> views, Vector<GC::Ptr<GPUTexture>> textures)
+GC::Ref<GPUCommandBuffer> GPUCommandBuffer::create(WGPUCommandBuffer handle, GPUDevice& device, Vector<GC::Ptr<GPUTextureView>> views, Vector<GC::Ptr<GPUTexture>> textures, Vector<GC::Ptr<GPUBuffer>> buffers)
 {
-    return GC::Heap::the().allocate<GPUCommandBuffer>(handle, move(views), move(textures));
+    return GC::Heap::the().allocate<GPUCommandBuffer>(handle, device, move(views), move(textures), move(buffers));
 }
 
 GPUCommandBuffer::~GPUCommandBuffer()
@@ -31,16 +32,23 @@ bool GPUCommandBuffer::has_destroyed_attachments() const
         if (texture && texture->is_destroyed())
             return true;
     }
+    for (auto const& buffer : m_buffers) {
+        if (buffer && (buffer->is_destroyed() || buffer->is_mapped_or_pending()))
+            return true;
+    }
     return false;
 }
 
 void GPUCommandBuffer::visit_edges(Cell::Visitor& visitor)
 {
     Base::visit_edges(visitor);
+    visitor.visit(m_device);
     for (auto& view : m_views)
         visitor.visit(view);
     for (auto& texture : m_textures)
         visitor.visit(texture);
+    for (auto& buffer : m_buffers)
+        visitor.visit(buffer);
 }
 
 }

@@ -76,7 +76,7 @@ GPUDevice::GPUDevice(JS::Realm& realm, WGPUDevice handle, std::shared_ptr<GPUDev
     , m_error_context(move(error_context))
     , m_handle(handle)
 {
-    m_queue = GPUQueue::create(wgpuDeviceGetQueue(handle), handle, *this);
+    m_queue = GPUQueue::create(wgpuDeviceGetQueue(handle), handle, *this, realm);
     m_lost_promise_capability = WebIDL::create_promise(realm);
 }
 
@@ -935,7 +935,7 @@ GC::Ref<GPUCommandEncoder> GPUDevice::create_command_encoder(Bindings::GPUComman
     auto label = descriptor.label.to_utf8();
     WGPUCommandEncoderDescriptor backend_descriptor = {};
     backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());
-    return GPUCommandEncoder::create(wgpuDeviceCreateCommandEncoder(m_handle, &backend_descriptor));
+    return GPUCommandEncoder::create(wgpuDeviceCreateCommandEncoder(m_handle, &backend_descriptor), *this);
 }
 
 GC::Ref<GPUQuerySet> GPUDevice::create_query_set(Bindings::GPUQuerySetDescriptor const& descriptor)
