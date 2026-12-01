@@ -1,0 +1,16 @@
+// https://www.w3.org/TR/webgpu/#gpucompilationmessage
+[Exposed=(Window,Worker), SecureContext]
+interface GPUCompilationMessage {
+    readonly attribute DOMString message;
+    readonly attribute GPUCompilationMessageType type;
+    readonly attribute unsigned long lineNum;
+    readonly attribute unsigned long linePos;
+    readonly attribute unsigned long offset;
+    readonly attribute unsigned long length;
+};
+
+enum GPUCompilationMessageType {
+    "error",
+    "warning",
+    "info",
+};

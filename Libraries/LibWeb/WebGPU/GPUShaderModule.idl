@@ -2,5 +2,5 @@
 [Exposed=(Window,Worker), SecureContext]
 interface GPUShaderModule {
     attribute USVString label;
-    [NewObject, CreatesPromise] Promise<object> getCompilationInfo();
+    [NewObject, CreatesPromise] Promise<GPUCompilationInfo> getCompilationInfo();
 };

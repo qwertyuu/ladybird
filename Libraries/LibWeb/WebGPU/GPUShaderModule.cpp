@@ -6,10 +6,9 @@
 
 #include <AK/StringBuilder.h>
 #include <AK/Vector.h>
-#include <LibJS/Runtime/Array.h>
-#include <LibJS/Runtime/Object.h>
-#include <LibJS/Runtime/PrimitiveString.h>
 #include <LibWeb/WebGPU/GPUShaderModule.h>
+#include <LibWeb/WebGPU/GPUCompilationInfo.h>
+#include <LibWeb/WebGPU/GPUCompilationMessage.h>
 #include <LibWeb/WebIDL/DOMException.h>
 #include <LibWeb/WebIDL/Promise.h>
 
@@ -160,24 +159,12 @@ void GPUShaderModule::get_compilation_info(GC::Ref<WebIDL::Promise> promise)
     wgpuShaderModuleGetCompilationInfo(m_handle, callback_info);
     Backend::wait_for(result.done);
 
-    Vector<JS::Value> message_values;
+    GC::RootVector<GC::Ref<GPUCompilationMessage>> message_values;
     for (size_t i = 0; i < result.messages.size(); ++i) {
-        auto message = JS::Object::create(realm, realm.intrinsics().object_prototype());
         auto const& compilation_message = result.messages[i];
-        auto text = JS::PrimitiveString::create(realm.vm(), Utf16String::from_utf8(compilation_message.text));
-        message->define_direct_property(Utf16FlyString::from_utf8("message"sv), text, JS::default_attributes);
-        message->define_direct_property(Utf16FlyString::from_utf8("type"sv), JS::PrimitiveString::create(realm.vm(), "error"_utf16), JS::default_attributes);
-        message->define_direct_property(Utf16FlyString::from_utf8("lineNum"sv), JS::Value(static_cast<double>(compilation_message.line_num)), JS::default_attributes);
-        message->define_direct_property(Utf16FlyString::from_utf8("linePos"sv), JS::Value(static_cast<double>(compilation_message.line_pos)), JS::default_attributes);
-        message->define_direct_property(Utf16FlyString::from_utf8("offset"sv), JS::Value(static_cast<double>(compilation_message.offset)), JS::default_attributes);
-        message->define_direct_property(Utf16FlyString::from_utf8("length"sv), JS::Value(static_cast<double>(compilation_message.length)), JS::default_attributes);
-        message_values.append(message);
+        message_values.append(GPUCompilationMessage::create(MUST(String::from_byte_string(compilation_message.text)), Bindings::GPUCompilationMessageType::Error, compilation_message.line_num, compilation_message.line_pos, compilation_message.offset, compilation_message.length));
     }
-    auto messages = JS::Array::create_from(realm, message_values);
-    MUST(messages->set_integrity_level(JS::Object::IntegrityLevel::Frozen));
-    auto info = JS::Object::create(realm, realm.intrinsics().object_prototype());
-    info->define_direct_property(Utf16FlyString::from_utf8("messages"sv), messages, JS::default_attributes);
-    WebIDL::resolve_promise(realm, promise, info);
+    WebIDL::resolve_promise(realm, promise, Backend::wrap_value(realm, GPUCompilationInfo::create(move(message_values))));
 }
 
 }

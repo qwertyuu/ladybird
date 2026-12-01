@@ -12,19 +12,46 @@ index 2cbdd39..ea5f430 100644
  #! ### Logging & Tracing
  # --------------------------------------------------------------------
 diff --git a/src/lib.rs b/src/lib.rs
-index e725738..1d595a6 100644
+index e725738..e4a83c4 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -314,6 +314,8 @@ impl Drop for WGPUSamplerImpl {
+@@ -314,6 +314,35 @@ impl Drop for WGPUSamplerImpl {
  pub struct WGPUShaderModuleImpl {
      context: Arc<Context>,
      id: Option<id::ShaderModuleId>,
 +    compilation_message: Option<String>,
-+    compilation_location: Option<naga::SourceLocation>,
++    compilation_location: Option<CompilationLocation>,
++}
++
++#[derive(Clone, Copy)]
++struct CompilationLocation {
++    line_number: u64,
++    line_position: u64,
++    offset: u64,
++    length: u64,
++}
++
++fn compilation_location(source: &str, location: naga::SourceLocation) -> CompilationLocation {
++    let byte_offset = location.offset as usize;
++    let byte_end = byte_offset.saturating_add(location.length as usize).min(source.len());
++    let byte_offset = byte_offset.min(source.len());
++    let line_start = source[..byte_offset]
++        .rfind('\n')
++        .map_or(0, |newline_offset| newline_offset + 1);
++    let utf16_offset = source[..byte_offset].encode_utf16().count() as u64;
++    let utf16_line_position = source[line_start..byte_offset].encode_utf16().count() as u64 + 1;
++    let utf16_length = source[byte_offset..byte_end].encode_utf16().count() as u64;
++
++    CompilationLocation {
++        line_number: location.line_number as u64,
++        line_position: utf16_line_position,
++        offset: utf16_offset,
++        length: utf16_length,
++    }
  }
  impl Drop for WGPUShaderModuleImpl {
      fn drop(&mut self) {
-@@ -2473,11 +2475,14 @@ unsafe fn create_shader_module_impl(
+@@ -2473,11 +2502,14 @@ unsafe fn create_shader_module_impl(
      ) {
          Ok(source) => source,
          Err(cause) => {
@@ -39,7 +66,7 @@ index e725738..1d595a6 100644
              }));
          }
      };
-@@ -2489,6 +2494,21 @@ unsafe fn create_shader_module_impl(
+@@ -2489,6 +2521,27 @@ unsafe fn create_shader_module_impl(
  
      let (shader_module_id, error) =
          context.device_create_shader_module(device_id, &desc, source, None);
@@ -51,17 +78,23 @@ index e725738..1d595a6 100644
 +    });
 +    let compilation_location = error.as_ref().and_then(|error| match error {
 +        wgc::pipeline::CreateShaderModuleError::Parsing(shader_error) => {
-+            shader_error.inner.location(&shader_error.source)
++            shader_error
++                .inner
++                .location(&shader_error.source)
++                .map(|location| compilation_location(&shader_error.source, location))
 +        }
 +        wgc::pipeline::CreateShaderModuleError::Validation(shader_error) => {
-+            shader_error.inner.location(&shader_error.source)
++            shader_error
++                .inner
++                .location(&shader_error.source)
++                .map(|location| compilation_location(&shader_error.source, location))
 +        }
 +        _ => None,
 +    });
      if let Some(cause) = error {
          handle_error(error_sink, cause, desc.label, fn_ident);
      }
-@@ -2496,9 +2516,48 @@ unsafe fn create_shader_module_impl(
+@@ -2496,9 +2549,48 @@ unsafe fn create_shader_module_impl(
      Arc::into_raw(Arc::new(WGPUShaderModuleImpl {
          context: context.clone(),
          id: Some(shader_module_id),
@@ -85,10 +118,10 @@ index e725738..1d595a6 100644
 +        nextInChain: std::ptr::null_mut(),
 +        message: str_into_string_view(message),
 +        type_: native::WGPUCompilationMessageType_Error,
-+        lineNum: shader_module.compilation_location.map_or(0, |location| location.line_number as u64),
-+        linePos: shader_module.compilation_location.map_or(0, |location| location.line_position as u64),
-+        offset: shader_module.compilation_location.map_or(0, |location| location.offset as u64),
-+        length: shader_module.compilation_location.map_or(0, |location| location.length as u64),
++        lineNum: shader_module.compilation_location.map_or(0, |location| location.line_number),
++        linePos: shader_module.compilation_location.map_or(0, |location| location.line_position),
++        offset: shader_module.compilation_location.map_or(0, |location| location.offset),
++        length: shader_module.compilation_location.map_or(0, |location| location.length),
 +    });
 +    let compilation_info = native::WGPUCompilationInfo {
 +        nextInChain: std::ptr::null_mut(),
@@ -110,7 +143,7 @@ index e725738..1d595a6 100644
  #[no_mangle]
  pub unsafe extern "C" fn wgpuDeviceCreateShaderModule(
      device: native::WGPUDevice,
-@@ -4555,6 +4614,8 @@ pub unsafe extern "C" fn wgpuDeviceCreateShaderModuleSpirV(
+@@ -4555,6 +4647,8 @@ pub unsafe extern "C" fn wgpuDeviceCreateShaderModuleSpirV(
      Arc::into_raw(Arc::new(WGPUShaderModuleImpl {
          context: context.clone(),
          id: Some(shader_module_id),

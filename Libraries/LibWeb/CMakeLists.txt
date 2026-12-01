@@ -905,6 +905,8 @@ set(SOURCES
     WebGPU/GPU.cpp
     WebGPU/GPUAdapter.cpp
     WebGPU/GPUAdapterInfo.cpp
+    WebGPU/GPUCompilationInfo.cpp
+    WebGPU/GPUCompilationMessage.cpp
     WebGPU/GPUSupportedLimits.cpp
     WebGPU/GPUDevice.cpp
     WebGPU/GPUDeviceLostInfo.cpp
