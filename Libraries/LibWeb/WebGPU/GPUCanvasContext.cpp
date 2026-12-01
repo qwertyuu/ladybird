@@ -79,7 +79,7 @@ WebIDL::ExceptionOr<GC::Ref<GPUTexture>> GPUCanvasContext::get_current_texture()
         descriptor.sampleCount = 1;
         descriptor.viewFormatCount = m_view_formats.size();
         descriptor.viewFormats = m_view_formats.data();
-        m_texture = GPUTexture::create(wgpuDeviceCreateTexture(m_device->handle(), &descriptor), descriptor.usage, *m_device);
+        m_texture = GPUTexture::create(wgpuDeviceCreateTexture(m_device->handle(), &descriptor), descriptor.usage, *m_device, descriptor.format);
     }
 
     if (!m_present_scheduled) {

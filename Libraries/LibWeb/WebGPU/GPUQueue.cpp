@@ -12,6 +12,7 @@
 #include <LibWeb/WebIDL/AbstractOperations.h>
 #include <LibWeb/WebGPU/GPUQueue.h>
 #include <LibWeb/WebGPU/GPUDevice.h>
+#include <LibWeb/WebGPU/Formats.h>
 #include <LibWeb/WebGPU/GPUTexture.h>
 
 namespace Web::WebGPU {
@@ -78,9 +79,9 @@ void GPUQueue::submit(GC::RootVector<GC::Ref<GPUCommandBuffer>> const& command_b
 
 void GPUQueue::write_texture(Bindings::GPUImageCopyTexture const& destination, WebIDL::BufferSource const& data, Bindings::GPUImageDataLayout const& data_layout, Variant<Vector<WebIDL::UnsignedLong>, Bindings::GPUCopyExtent3DDict> const& copy_size)
 {
-    if (!destination.texture->handle() || destination.texture->is_destroyed() || (data_layout.bytes_per_row.has_value() && *data_layout.bytes_per_row == 0) || (data_layout.rows_per_image.has_value() && *data_layout.rows_per_image == 0)) {
+    if (!destination.texture->handle() || destination.texture->is_destroyed()) {
         if (m_device_object)
-            m_device_object->report_validation_error("writeTexture has an invalid texture or bytesPerRow"sv);
+            m_device_object->report_validation_error("writeTexture has an invalid texture"sv);
         return;
     }
     auto bytes = WebIDL::get_buffer_source_copy(data);
@@ -104,6 +105,23 @@ void GPUQueue::write_texture(Bindings::GPUImageCopyTexture const& destination, W
             if (values.size() > 2) extent.depthOrArrayLayers = values[2];
         },
         [&](Bindings::GPUCopyExtent3DDict const& value) { extent = { value.width, value.height, value.depth_or_array_layers }; });
+
+    // A zero-sized copy performs no memory access. In particular, rowsPerImage may
+    // be zero when the copied height is zero; wgpu-native's C API conversion
+    // currently cannot represent every such layout without panicking.
+    if (!texture_copy_size_is_block_aligned(destination.texture->native_format(), extent.width, extent.height)) {
+        if (m_device_object)
+            m_device_object->report_validation_error("writeTexture copy size is not aligned to the texture format block size"sv);
+        return;
+    }
+    if (!extent.width || !extent.height || !extent.depthOrArrayLayers)
+        return;
+
+    if ((data_layout.bytes_per_row.has_value() && *data_layout.bytes_per_row == 0) || (data_layout.rows_per_image.has_value() && *data_layout.rows_per_image == 0)) {
+        if (m_device_object)
+            m_device_object->report_validation_error("writeTexture has a zero copy stride"sv);
+        return;
+    }
 
     WGPUTexelCopyTextureInfo destination_info = {};
     destination_info.texture = destination.texture->handle();

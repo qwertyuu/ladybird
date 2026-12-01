@@ -23,7 +23,7 @@ class GPUTexture final : public Bindings::GCAllocatedWrappable {
     GC_DECLARE_ALLOCATOR(GPUTexture);
 
 public:
-    static GC::Ref<GPUTexture> create(WGPUTexture, u32 usage = 0, GC::Ptr<GPUDevice> device = {});
+    static GC::Ref<GPUTexture> create(WGPUTexture, u32 usage = 0, GC::Ptr<GPUDevice> device = {}, WGPUTextureFormat format = WGPUTextureFormat_Undefined);
     virtual ~GPUTexture() override;
 
     Utf16String label() const { return m_label; }
@@ -37,6 +37,7 @@ public:
     bool is_destroyed() const { return m_destroyed; }
     Utf16String dimension() const;
     Utf16String format() const;
+    WGPUTextureFormat native_format() const { return m_format; }
     GC::Ref<GPUTextureView> create_view(Bindings::GPUTextureViewDescriptor const&);
     void destroy()
     {
@@ -49,16 +50,18 @@ public:
     WGPUTexture handle() const { return m_handle; }
 
 private:
-    explicit GPUTexture(WGPUTexture handle, u32 usage, GC::Ptr<GPUDevice> device)
+    explicit GPUTexture(WGPUTexture handle, u32 usage, GC::Ptr<GPUDevice> device, WGPUTextureFormat format)
         : m_handle(handle)
         , m_usage(usage)
         , m_device(device)
+        , m_format(format == WGPUTextureFormat_Undefined && handle ? wgpuTextureGetFormat(handle) : format)
     {
     }
 
     WGPUTexture m_handle { nullptr };
     u32 m_usage { 0 };
     GC::Ptr<GPUDevice> m_device;
+    WGPUTextureFormat m_format { WGPUTextureFormat_Undefined };
     bool m_destroyed { false };
     Utf16String m_label;
 };

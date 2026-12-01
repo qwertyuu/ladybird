@@ -715,7 +715,7 @@ GC::Ref<GPUTexture> GPUDevice::create_texture(Bindings::GPUTextureDescriptor con
         report_error_or_capture(WGPUErrorType_Validation, "Invalid GPUTexture format"sv);
         return GPUTexture::create(nullptr, descriptor.usage, *this);
     }
-    return GPUTexture::create(wgpuDeviceCreateTexture(m_handle, &backend_descriptor), descriptor.usage, *this);
+    return GPUTexture::create(wgpuDeviceCreateTexture(m_handle, &backend_descriptor), descriptor.usage, *this, backend_descriptor.format);
 }
 
 // The native WebGPU backend used by Ladybird does not expose Dawn's

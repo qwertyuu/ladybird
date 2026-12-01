@@ -6,6 +6,7 @@
 
 #include <LibWeb/WebGPU/GPUCommandEncoder.h>
 #include <LibWeb/WebGPU/GPUDevice.h>
+#include <LibWeb/WebGPU/Formats.h>
 
 namespace Web::WebGPU {
 
@@ -265,6 +266,12 @@ void GPUCommandEncoder::write_timestamp(GC::Ref<GPUQuerySet> query_set, u32 quer
 
 void GPUCommandEncoder::copy_texture_to_texture(Bindings::GPUImageCopyTexture const& source, Bindings::GPUImageCopyTexture const& destination, Variant<Vector<WebIDL::UnsignedLong>, Bindings::GPUCopyExtent3DDict> const& copy_size)
 {
+    if (!source.texture->handle() || source.texture->is_destroyed() || !destination.texture->handle() || destination.texture->is_destroyed()) {
+        m_has_validation_error = true;
+        if (m_device)
+            m_device->report_validation_error("copyTextureToTexture uses an invalid texture"sv);
+        return;
+    }
     WGPUOrigin3D source_origin = {};
     source.origin.visit(
         [&](Vector<WebIDL::UnsignedLong> const& values) {
@@ -289,6 +296,15 @@ void GPUCommandEncoder::copy_texture_to_texture(Bindings::GPUImageCopyTexture co
             if (values.size() > 2) extent.depthOrArrayLayers = values[2];
         },
         [&](Bindings::GPUCopyExtent3DDict const& value) { extent = { value.width, value.height, value.depth_or_array_layers }; });
+
+    if (!texture_copy_size_is_block_aligned(source.texture->native_format(), extent.width, extent.height)
+        || !texture_copy_size_is_block_aligned(destination.texture->native_format(), extent.width, extent.height)) {
+        m_has_validation_error = true;
+        m_pending_validation_error_message = "copyTextureToTexture copy size is not aligned to the texture format block size";
+        return;
+    }
+    if (!extent.width || !extent.height || !extent.depthOrArrayLayers)
+        return;
     WGPUTexelCopyTextureInfo source_info = {};
     source_info.texture = source.texture->handle();
     source_info.mipLevel = source.mip_level;
@@ -302,13 +318,12 @@ void GPUCommandEncoder::copy_texture_to_texture(Bindings::GPUImageCopyTexture co
 
 void GPUCommandEncoder::copy_texture_to_buffer(Bindings::GPUImageCopyTexture const& source, Bindings::GPUImageCopyBuffer const& destination, Variant<Vector<WebIDL::UnsignedLong>, Bindings::GPUCopyExtent3DDict> const& copy_size)
 {
-    if (!source.texture->handle() || source.texture->is_destroyed() || !destination.buffer->handle() || (destination.bytes_per_row.has_value() && *destination.bytes_per_row == 0) || (destination.rows_per_image.has_value() && *destination.rows_per_image == 0)) {
+    if (!source.texture->handle() || source.texture->is_destroyed() || !destination.buffer->handle()) {
         m_has_validation_error = true;
         if (m_device)
             m_device->report_validation_error("copyTextureToBuffer uses an invalid or mapped buffer"sv);
         return;
     }
-    m_used_buffers.append(destination.buffer);
     WGPUOrigin3D origin = {};
     source.origin.visit(
         [&](Vector<WebIDL::UnsignedLong> const& values) {
@@ -326,6 +341,21 @@ void GPUCommandEncoder::copy_texture_to_buffer(Bindings::GPUImageCopyTexture con
         },
         [&](Bindings::GPUCopyExtent3DDict const& value) { extent = { value.width, value.height, value.depth_or_array_layers }; });
 
+    if (!texture_copy_size_is_block_aligned(source.texture->native_format(), extent.width, extent.height)) {
+        m_has_validation_error = true;
+        m_pending_validation_error_message = "copyTextureToBuffer copy size is not aligned to the texture format block size";
+        return;
+    }
+    if (!extent.width || !extent.height || !extent.depthOrArrayLayers)
+        return;
+    m_used_buffers.append(destination.buffer);
+    if ((destination.bytes_per_row.has_value() && *destination.bytes_per_row == 0) || (destination.rows_per_image.has_value() && *destination.rows_per_image == 0)) {
+        m_has_validation_error = true;
+        if (m_device)
+            m_device->report_validation_error("copyTextureToBuffer has a zero copy stride"sv);
+        return;
+    }
+
     WGPUTexelCopyTextureInfo source_info = {};
     source_info.texture = source.texture->handle();
     source_info.mipLevel = source.mip_level;
@@ -341,13 +371,12 @@ void GPUCommandEncoder::copy_texture_to_buffer(Bindings::GPUImageCopyTexture con
 
 void GPUCommandEncoder::copy_buffer_to_texture(Bindings::GPUImageCopyBuffer const& source, Bindings::GPUImageCopyTexture const& destination, Variant<Vector<WebIDL::UnsignedLong>, Bindings::GPUCopyExtent3DDict> const& copy_size)
 {
-    if (!source.buffer->handle() || !destination.texture->handle() || destination.texture->is_destroyed() || (source.bytes_per_row.has_value() && *source.bytes_per_row == 0) || (source.rows_per_image.has_value() && *source.rows_per_image == 0)) {
+    if (!source.buffer->handle() || !destination.texture->handle() || destination.texture->is_destroyed()) {
         m_has_validation_error = true;
         if (m_device)
             m_device->report_validation_error("copyBufferToTexture uses an invalid buffer"sv);
         return;
     }
-    m_used_buffers.append(source.buffer);
     WGPUOrigin3D origin = {};
     destination.origin.visit(
         [&](Vector<WebIDL::UnsignedLong> const& values) {
@@ -364,6 +393,21 @@ void GPUCommandEncoder::copy_buffer_to_texture(Bindings::GPUImageCopyBuffer cons
             if (values.size() > 2) extent.depthOrArrayLayers = values[2];
         },
         [&](Bindings::GPUCopyExtent3DDict const& value) { extent = { value.width, value.height, value.depth_or_array_layers }; });
+
+    if (!texture_copy_size_is_block_aligned(destination.texture->native_format(), extent.width, extent.height)) {
+        m_has_validation_error = true;
+        m_pending_validation_error_message = "copyBufferToTexture copy size is not aligned to the texture format block size";
+        return;
+    }
+    if (!extent.width || !extent.height || !extent.depthOrArrayLayers)
+        return;
+    m_used_buffers.append(source.buffer);
+    if ((source.bytes_per_row.has_value() && *source.bytes_per_row == 0) || (source.rows_per_image.has_value() && *source.rows_per_image == 0)) {
+        m_has_validation_error = true;
+        if (m_device)
+            m_device->report_validation_error("copyBufferToTexture has a zero copy stride"sv);
+        return;
+    }
 
     WGPUTexelCopyBufferInfo source_info = {};
     source_info.buffer = source.buffer->handle();
@@ -386,6 +430,8 @@ GC::Ref<GPUCommandBuffer> GPUCommandEncoder::finish(GPUCommandBufferDescriptor c
         if (m_device)
             m_device->report_validation_error("Command encoder has unclosed debug groups"sv);
     }
+    if (m_pending_validation_error_message.has_value() && m_device)
+        m_device->report_validation_error(m_pending_validation_error_message.release_value());
     if (m_has_validation_error)
         return GPUCommandBuffer::create(nullptr, *m_device);
     WGPUCommandBufferDescriptor backend_descriptor = {};

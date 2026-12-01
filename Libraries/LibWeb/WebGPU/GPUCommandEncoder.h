@@ -65,6 +65,7 @@ private:
     WGPUCommandEncoder m_handle { nullptr };
     GC::Ptr<GPUDevice> m_device;
     bool m_has_validation_error { false };
+    Optional<ByteString> m_pending_validation_error_message;
     u32 m_debug_group_depth { 0 };
     Vector<GC::Ptr<GPUTextureView>> m_attachment_views;
     Vector<GC::Ptr<GPUTexture>> m_attachment_textures;

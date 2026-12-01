@@ -27,9 +27,9 @@ static WGPUTextureViewDimension view_dimension(Utf16String const& dimension)
 
 GC_DEFINE_ALLOCATOR(GPUTexture);
 
-GC::Ref<GPUTexture> GPUTexture::create(WGPUTexture handle, u32 usage, GC::Ptr<GPUDevice> device)
+GC::Ref<GPUTexture> GPUTexture::create(WGPUTexture handle, u32 usage, GC::Ptr<GPUDevice> device, WGPUTextureFormat format)
 {
-    return GC::Heap::the().allocate<GPUTexture>(handle, usage, device);
+    return GC::Heap::the().allocate<GPUTexture>(handle, usage, device, format);
 }
 
 GPUTexture::~GPUTexture()

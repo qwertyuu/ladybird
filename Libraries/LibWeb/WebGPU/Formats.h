@@ -121,6 +121,31 @@ inline WGPUTextureFormat texture_format(Utf16String const& string)
     return WGPUTextureFormat_Undefined;
 }
 
+// Compressed texture formats use 4x4 texel blocks. Keep copy-size validation
+// here so queue writes and encoder copies enforce the same WebGPU rule.
+inline bool texture_copy_size_is_block_aligned(WGPUTextureFormat format, u32 width, u32 height)
+{
+    switch (format) {
+    case WGPUTextureFormat_BC1RGBAUnorm:
+    case WGPUTextureFormat_BC1RGBAUnormSrgb:
+    case WGPUTextureFormat_BC2RGBAUnorm:
+    case WGPUTextureFormat_BC2RGBAUnormSrgb:
+    case WGPUTextureFormat_BC3RGBAUnorm:
+    case WGPUTextureFormat_BC3RGBAUnormSrgb:
+    case WGPUTextureFormat_BC4RUnorm:
+    case WGPUTextureFormat_BC4RSnorm:
+    case WGPUTextureFormat_BC5RGUnorm:
+    case WGPUTextureFormat_BC5RGSnorm:
+    case WGPUTextureFormat_BC6HRGBUfloat:
+    case WGPUTextureFormat_BC6HRGBFloat:
+    case WGPUTextureFormat_BC7RGBAUnorm:
+    case WGPUTextureFormat_BC7RGBAUnormSrgb:
+        return width % 4 == 0 && height % 4 == 0;
+    default:
+        return true;
+    }
+}
+
 inline WGPUVertexFormat vertex_format(Utf16String const& string)
 {
     WEBGPU_MAP("uint8", WGPUVertexFormat_Uint8)
