@@ -1003,7 +1003,7 @@ def union_to_idl_value(
         return to_idl_value_from_type(
             member_type.clone_with_nullable(False),
             identifier,
-            {**member_type.extended_attributes, **extended_attributes},
+            extended_attributes,
             name,
             includes,
             context,
@@ -1459,6 +1459,7 @@ def to_idl_value_from_type(
     return_cpp_type: Optional[str] = None,
     value_cpp_type_name: Optional[str] = None,
 ) -> str:
+    extended_attributes = {**idl_type.extended_attributes, **extended_attributes}
     type_name = idl_type.name
     return_cpp_type = return_cpp_type or cpp_type_for_idl_type(
         idl_type, context, extended_attributes=extended_attributes

@@ -8,6 +8,6 @@ interface GPUComputePassEncoder {
     undefined setPipeline(GPUComputePipeline pipeline);
     undefined setBindGroup(unsigned long index, GPUBindGroup? bindGroup, optional sequence<unsigned long> dynamicOffsets = []);
     undefined dispatchWorkgroups(unsigned long workgroupCountX, optional unsigned long workgroupCountY = 1, optional unsigned long workgroupCountZ = 1);
-    undefined dispatchWorkgroupsIndirect(GPUBuffer indirectBuffer, [EnforceRange] unsigned long long indirectOffset);
+    undefined dispatchWorkgroupsIndirect(GPUBuffer indirectBuffer, GPUSize64 indirectOffset);
     undefined end();
 };

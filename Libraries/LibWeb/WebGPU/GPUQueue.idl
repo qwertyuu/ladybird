@@ -24,7 +24,7 @@ dictionary GPUExternalImageCopySize {
 typedef (sequence<unsigned long> or GPUExternalImageCopySize) GPUExternalImageCopyExtent;
 
 dictionary GPUImageDataLayout {
-    [EnforceRange] unsigned long long offset = 0;
+    GPUSize64 offset = 0;
     unsigned long bytesPerRow;
     unsigned long rowsPerImage;
 };
@@ -33,7 +33,7 @@ dictionary GPUImageDataLayout {
 interface GPUQueue {
     attribute USVString label;
     undefined submit(sequence<GPUCommandBuffer> commandBuffers);
-    undefined writeBuffer(GPUBuffer buffer, [EnforceRange] unsigned long long bufferOffset, BufferSource data, optional [EnforceRange] unsigned long long dataOffset = 0, optional [EnforceRange] unsigned long long size);
+    undefined writeBuffer(GPUBuffer buffer, GPUSize64 bufferOffset, BufferSource data, optional GPUSize64 dataOffset = 0, optional GPUSize64 size);
     undefined writeTexture(GPUImageCopyTexture destination, BufferSource data, GPUImageDataLayout dataLayout, GPUCopyExtent3D size);
     undefined copyExternalImageToTexture(GPUExternalImageSource source, GPUExternalImageDestination destination, GPUExternalImageCopyExtent copySize);
     [NewObject, CreatesPromise] Promise<undefined> onSubmittedWorkDone();

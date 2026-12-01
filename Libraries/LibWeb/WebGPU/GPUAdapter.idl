@@ -3,7 +3,7 @@ typedef [EnforceRange] unsigned long long GPUSize64;
 dictionary GPUDeviceDescriptor {
     DOMString label = "";
     sequence<DOMString> requiredFeatures = [];
-    record<DOMString, ([EnforceRange] unsigned long long or undefined)> requiredLimits;
+    record<DOMString, (GPUSize64 or undefined)> requiredLimits;
 };
 
 [Exposed=(Window,Worker), SecureContext]

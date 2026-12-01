@@ -7,12 +7,12 @@ interface GPURenderPassEncoder {
     undefined insertDebugMarker(USVString markerLabel);
     undefined setPipeline(GPURenderPipeline pipeline);
     undefined setBindGroup(unsigned long index, GPUBindGroup? bindGroup, optional sequence<unsigned long> dynamicOffsets = []);
-    undefined setVertexBuffer(unsigned long slot, GPUBuffer buffer, optional [EnforceRange] unsigned long long offset = 0, optional [EnforceRange] unsigned long long size);
-    undefined setIndexBuffer(GPUBuffer buffer, DOMString indexFormat, optional [EnforceRange] unsigned long long offset = 0, optional [EnforceRange] unsigned long long size);
+    undefined setVertexBuffer(unsigned long slot, GPUBuffer buffer, optional GPUSize64 offset = 0, optional GPUSize64 size);
+    undefined setIndexBuffer(GPUBuffer buffer, DOMString indexFormat, optional GPUSize64 offset = 0, optional GPUSize64 size);
     undefined draw(unsigned long vertexCount, optional unsigned long instanceCount = 1, optional unsigned long firstVertex = 0, optional unsigned long firstInstance = 0);
-    undefined drawIndirect(GPUBuffer indirectBuffer, [EnforceRange] unsigned long long indirectOffset);
+    undefined drawIndirect(GPUBuffer indirectBuffer, GPUSize64 indirectOffset);
     undefined drawIndexed(unsigned long indexCount, optional unsigned long instanceCount = 1, optional unsigned long firstIndex = 0, optional long baseVertex = 0, optional unsigned long firstInstance = 0);
-    undefined drawIndexedIndirect(GPUBuffer indirectBuffer, [EnforceRange] unsigned long long indirectOffset);
+    undefined drawIndexedIndirect(GPUBuffer indirectBuffer, GPUSize64 indirectOffset);
     undefined setViewport(float x, float y, float width, float height, float minDepth, float maxDepth);
     undefined setScissorRect(unsigned long x, unsigned long y, unsigned long width, unsigned long height);
     undefined setBlendConstant((sequence<double> or GPUColorDict) color);

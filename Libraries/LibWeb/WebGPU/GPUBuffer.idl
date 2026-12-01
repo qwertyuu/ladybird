@@ -1,7 +1,7 @@
 // https://www.w3.org/TR/webgpu/#gpubuffer
 dictionary GPUBufferDescriptor {
     USVString label = "";
-    required [EnforceRange] unsigned long long size;
+    required GPUSize64 size;
     required unsigned long usage;
     boolean mappedAtCreation = false;
 };
@@ -12,8 +12,8 @@ interface GPUBuffer {
     readonly attribute unsigned long long size;
     readonly attribute unsigned long usage;
     readonly attribute DOMString mapState;
-    [NewObject, CreatesPromise] Promise<undefined> mapAsync(unsigned long mode, optional [EnforceRange] unsigned long long offset = 0, optional [EnforceRange] unsigned long long size);
-    ArrayBuffer getMappedRange(optional [EnforceRange] unsigned long long offset = 0, optional [EnforceRange] unsigned long long size);
+    [NewObject, CreatesPromise] Promise<undefined> mapAsync(unsigned long mode, optional GPUSize64 offset = 0, optional GPUSize64 size);
+    ArrayBuffer getMappedRange(optional GPUSize64 offset = 0, optional GPUSize64 size);
     undefined unmap();
     undefined destroy();
 };
