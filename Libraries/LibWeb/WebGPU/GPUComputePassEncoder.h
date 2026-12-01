@@ -49,6 +49,7 @@ private:
 
     WGPUComputePassEncoder m_handle { nullptr };
     GC::Ptr<GPUCommandEncoder> m_parent;
+    Vector<GC::Ptr<GPUBindGroup>> m_bound_bind_groups;
     bool m_ended { false };
     Utf16String m_label;
 };

@@ -87,7 +87,8 @@ GC::Ref<GPUTextureView> GPUTexture::create_view(Bindings::GPUTextureViewDescript
     auto const resolved_mip_level_count = descriptor.mip_level_count.value_or(descriptor.base_mip_level < total_mip_levels ? total_mip_levels - descriptor.base_mip_level : 0);
     auto const resolved_format = descriptor.format.value_or(format());
     auto const resolved_dimension = descriptor.dimension.value_or(dimension());
-    return GPUTextureView::create(wgpuTextureCreateView(m_handle, &backend_descriptor), resolved_mip_level_count, sample_count(), resolved_format, resolved_dimension, false, *this);
+    auto resolved_layer_count = descriptor.array_layer_count.value_or(descriptor.base_array_layer < depth_or_array_layers() ? depth_or_array_layers() - descriptor.base_array_layer : 0);
+    return GPUTextureView::create(wgpuTextureCreateView(m_handle, &backend_descriptor), resolved_mip_level_count, sample_count(), resolved_format, resolved_dimension, false, *this, descriptor.base_mip_level, descriptor.base_array_layer, resolved_layer_count, descriptor.aspect, descriptor.usage ? descriptor.usage : m_usage);
 }
 
 bool GPUTexture::is_valid_copy_region(u32 mip_level, WGPUOrigin3D origin, WGPUExtent3D extent, u32 required_usage) const

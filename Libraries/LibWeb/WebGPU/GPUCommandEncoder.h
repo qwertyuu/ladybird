@@ -55,6 +55,12 @@ public:
     void track_texture(GC::Ptr<GPUTexture> texture) { if (texture) m_attachment_textures.append(texture); }
     void track_texture_view(GC::Ptr<GPUTextureView> view) { if (view) m_attachment_views.append(view); }
     void track_bind_group(GPUBindGroup const&);
+    void mark_validation_error(ByteString message)
+    {
+        m_has_validation_error = true;
+        if (!m_pending_validation_error_message.has_value())
+            m_pending_validation_error_message = move(message);
+    }
 
     WGPUCommandEncoder handle() const { return m_handle; }
     GC::Ptr<GPUDevice> device() const { return m_device; }

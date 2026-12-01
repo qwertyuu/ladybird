@@ -4,10 +4,10 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <LibWeb/WebGPU/Formats.h>
+#include <LibWeb/WebGPU/GPUBindGroup.h>
 #include <LibWeb/WebGPU/GPUCommandEncoder.h>
 #include <LibWeb/WebGPU/GPUDevice.h>
-#include <LibWeb/WebGPU/GPUBindGroup.h>
-#include <LibWeb/WebGPU/Formats.h>
 
 namespace Web::WebGPU {
 
@@ -130,11 +130,11 @@ static WGPUTextureView view_of(ViewOrTexture const& value, Vector<WGPUTextureVie
 }
 
 template<typename ViewOrTexture>
-static bool is_invalid_attachment(ViewOrTexture const& value)
+static bool is_invalid_attachment(ViewOrTexture const& value, u32 required_usage)
 {
     return value.visit(
-        [](GC::Ref<GPUTextureView> const& view) { return !view->handle() || view->is_from_destroyed_texture(); },
-        [](GC::Ref<GPUTexture> const& texture) { return !texture->handle() || texture->is_destroyed(); });
+        [&](GC::Ref<GPUTextureView> const& view) { return !view->handle() || view->is_from_destroyed_texture() || (view->usage() & required_usage) == 0; },
+        [&](GC::Ref<GPUTexture> const& texture) { return !texture->handle() || texture->is_destroyed() || (texture->usage() & required_usage) == 0; });
 }
 
 // https://www.w3.org/TR/webgpu/#dom-gpucommandencoder-beginrenderpass
@@ -203,12 +203,12 @@ GC::Ref<GPURenderPassEncoder> GPUCommandEncoder::begin_render_pass(Bindings::GPU
 
     bool has_invalid_attachment = false;
     for (auto const& attachment : descriptor.color_attachments) {
-        has_invalid_attachment |= is_invalid_attachment(attachment.view);
+        has_invalid_attachment |= is_invalid_attachment(attachment.view, WGPUTextureUsage_RenderAttachment);
         if (attachment.resolve_target.has_value())
-            has_invalid_attachment |= is_invalid_attachment(*attachment.resolve_target);
+            has_invalid_attachment |= is_invalid_attachment(*attachment.resolve_target, WGPUTextureUsage_RenderAttachment);
     }
     if (descriptor.depth_stencil_attachment.has_value())
-        has_invalid_attachment |= is_invalid_attachment(descriptor.depth_stencil_attachment->view);
+        has_invalid_attachment |= is_invalid_attachment(descriptor.depth_stencil_attachment->view, WGPUTextureUsage_RenderAttachment);
 
     auto retain_attachment = [&](auto const& value) {
         value.visit(
@@ -224,7 +224,7 @@ GC::Ref<GPURenderPassEncoder> GPUCommandEncoder::begin_render_pass(Bindings::GPU
         retain_attachment(descriptor.depth_stencil_attachment->view);
 
     if (has_invalid_attachment) {
-        m_has_validation_error = true;
+        mark_validation_error("Render pass attachment views must have RENDER_ATTACHMENT usage"sv);
         for (auto* view : temporary_views)
             wgpuTextureViewRelease(view);
         return GPURenderPassEncoder::create(nullptr, *this);
@@ -290,25 +290,34 @@ void GPUCommandEncoder::copy_texture_to_texture(Bindings::GPUImageCopyTexture co
     WGPUOrigin3D source_origin = {};
     source.origin.visit(
         [&](Vector<WebIDL::UnsignedLong> const& values) {
-            if (values.size() > 0) source_origin.x = values[0];
-            if (values.size() > 1) source_origin.y = values[1];
-            if (values.size() > 2) source_origin.z = values[2];
+            if (values.size() > 0)
+                source_origin.x = values[0];
+            if (values.size() > 1)
+                source_origin.y = values[1];
+            if (values.size() > 2)
+                source_origin.z = values[2];
         },
         [&](Bindings::GPUOrigin3DDict const& value) { source_origin = { value.x, value.y, value.z }; });
     WGPUOrigin3D destination_origin = {};
     destination.origin.visit(
         [&](Vector<WebIDL::UnsignedLong> const& values) {
-            if (values.size() > 0) destination_origin.x = values[0];
-            if (values.size() > 1) destination_origin.y = values[1];
-            if (values.size() > 2) destination_origin.z = values[2];
+            if (values.size() > 0)
+                destination_origin.x = values[0];
+            if (values.size() > 1)
+                destination_origin.y = values[1];
+            if (values.size() > 2)
+                destination_origin.z = values[2];
         },
         [&](Bindings::GPUOrigin3DDict const& value) { destination_origin = { value.x, value.y, value.z }; });
     WGPUExtent3D extent = { 1, 1, 1 };
     copy_size.visit(
         [&](Vector<WebIDL::UnsignedLong> const& values) {
-            if (values.size() > 0) extent.width = values[0];
-            if (values.size() > 1) extent.height = values[1];
-            if (values.size() > 2) extent.depthOrArrayLayers = values[2];
+            if (values.size() > 0)
+                extent.width = values[0];
+            if (values.size() > 1)
+                extent.height = values[1];
+            if (values.size() > 2)
+                extent.depthOrArrayLayers = values[2];
         },
         [&](Bindings::GPUCopyExtent3DDict const& value) { extent = { value.width, value.height, value.depth_or_array_layers }; });
 
@@ -349,17 +358,23 @@ void GPUCommandEncoder::copy_texture_to_buffer(Bindings::GPUImageCopyTexture con
     WGPUOrigin3D origin = {};
     source.origin.visit(
         [&](Vector<WebIDL::UnsignedLong> const& values) {
-            if (values.size() > 0) origin.x = values[0];
-            if (values.size() > 1) origin.y = values[1];
-            if (values.size() > 2) origin.z = values[2];
+            if (values.size() > 0)
+                origin.x = values[0];
+            if (values.size() > 1)
+                origin.y = values[1];
+            if (values.size() > 2)
+                origin.z = values[2];
         },
         [&](Bindings::GPUOrigin3DDict const& value) { origin = { value.x, value.y, value.z }; });
     WGPUExtent3D extent = { 1, 1, 1 };
     copy_size.visit(
         [&](Vector<WebIDL::UnsignedLong> const& values) {
-            if (values.size() > 0) extent.width = values[0];
-            if (values.size() > 1) extent.height = values[1];
-            if (values.size() > 2) extent.depthOrArrayLayers = values[2];
+            if (values.size() > 0)
+                extent.width = values[0];
+            if (values.size() > 1)
+                extent.height = values[1];
+            if (values.size() > 2)
+                extent.depthOrArrayLayers = values[2];
         },
         [&](Bindings::GPUCopyExtent3DDict const& value) { extent = { value.width, value.height, value.depth_or_array_layers }; });
 
@@ -425,17 +440,23 @@ void GPUCommandEncoder::copy_buffer_to_texture(Bindings::GPUImageCopyBuffer cons
     WGPUOrigin3D origin = {};
     destination.origin.visit(
         [&](Vector<WebIDL::UnsignedLong> const& values) {
-            if (values.size() > 0) origin.x = values[0];
-            if (values.size() > 1) origin.y = values[1];
-            if (values.size() > 2) origin.z = values[2];
+            if (values.size() > 0)
+                origin.x = values[0];
+            if (values.size() > 1)
+                origin.y = values[1];
+            if (values.size() > 2)
+                origin.z = values[2];
         },
         [&](Bindings::GPUOrigin3DDict const& value) { origin = { value.x, value.y, value.z }; });
     WGPUExtent3D extent = { 1, 1, 1 };
     copy_size.visit(
         [&](Vector<WebIDL::UnsignedLong> const& values) {
-            if (values.size() > 0) extent.width = values[0];
-            if (values.size() > 1) extent.height = values[1];
-            if (values.size() > 2) extent.depthOrArrayLayers = values[2];
+            if (values.size() > 0)
+                extent.width = values[0];
+            if (values.size() > 1)
+                extent.height = values[1];
+            if (values.size() > 2)
+                extent.depthOrArrayLayers = values[2];
         },
         [&](Bindings::GPUCopyExtent3DDict const& value) { extent = { value.width, value.height, value.depth_or_array_layers }; });
 

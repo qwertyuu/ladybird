@@ -409,6 +409,8 @@ GC::Ref<GPUBindGroupLayout> GPUDevice::create_bind_group_layout(Bindings::GPUBin
     auto label = descriptor.label.to_utf8();
     Vector<WGPUBindGroupLayoutEntry> entries;
     Vector<u32> external_texture_bindings;
+    Vector<u32> storage_texture_bindings;
+    Vector<u32> writable_storage_texture_bindings;
     for (auto const& entry : descriptor.entries) {
         auto binding_layout_count = entry.buffer.has_value()
             + entry.sampler.has_value()
@@ -459,12 +461,15 @@ GC::Ref<GPUBindGroupLayout> GPUDevice::create_bind_group_layout(Bindings::GPUBin
         }
         if (entry.storage_texture.has_value()) {
             auto const& access = entry.storage_texture->access;
+            storage_texture_bindings.append(entry.binding);
             if (access == "read-only"sv)
                 backend_entry.storageTexture.access = WGPUStorageTextureAccess_ReadOnly;
             else if (access == "read-write"sv)
                 backend_entry.storageTexture.access = WGPUStorageTextureAccess_ReadWrite;
             else
                 backend_entry.storageTexture.access = WGPUStorageTextureAccess_WriteOnly;
+            if (access != "read-only"sv)
+                writable_storage_texture_bindings.append(entry.binding);
             backend_entry.storageTexture.format = texture_format(entry.storage_texture->format);
             backend_entry.storageTexture.viewDimension = texture_view_dimension(entry.storage_texture->view_dimension);
         }
@@ -484,7 +489,7 @@ GC::Ref<GPUBindGroupLayout> GPUDevice::create_bind_group_layout(Bindings::GPUBin
     backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());
     backend_descriptor.entryCount = entries.size();
     backend_descriptor.entries = entries.data();
-    return GPUBindGroupLayout::create(wgpuDeviceCreateBindGroupLayout(m_handle, &backend_descriptor), move(external_texture_bindings));
+    return GPUBindGroupLayout::create(wgpuDeviceCreateBindGroupLayout(m_handle, &backend_descriptor), move(external_texture_bindings), move(storage_texture_bindings), move(writable_storage_texture_bindings));
 }
 
 // https://www.w3.org/TR/webgpu/#dom-gpudevice-createpipelinelayout
@@ -544,6 +549,7 @@ GC::Ref<GPUBindGroup> GPUDevice::create_bind_group(Bindings::GPUBindGroupDescrip
     Vector<GC::Ptr<GPUBuffer>> buffers;
     Vector<GC::Ptr<GPUTexture>> textures;
     Vector<GC::Ptr<GPUTextureView>> texture_views;
+    Vector<GC::Ptr<GPUTextureView>> writable_texture_views;
     bool has_invalid_resource = !descriptor.layout->handle();
     bool has_destroyed_resource = false;
     for (auto const& entry : descriptor.entries) {
@@ -556,6 +562,10 @@ GC::Ref<GPUBindGroup> GPUDevice::create_bind_group(Bindings::GPUBindGroupDescrip
             },
             [&](GC::Ref<GPUTextureView> const& view) {
                 texture_views.append(view);
+                auto required_usage = descriptor.layout->is_storage_texture_binding(entry.binding) ? WGPUTextureUsage_StorageBinding : WGPUTextureUsage_TextureBinding;
+                has_invalid_resource |= (view->usage() & required_usage) == 0;
+                if (descriptor.layout->is_writable_storage_texture_binding(entry.binding))
+                    writable_texture_views.append(view);
                 if (view->is_from_destroyed_texture()) {
                     has_destroyed_resource = true;
                 } else {
@@ -623,7 +633,7 @@ GC::Ref<GPUBindGroup> GPUDevice::create_bind_group(Bindings::GPUBindGroupDescrip
     backend_descriptor.layout = descriptor.layout->handle();
     backend_descriptor.entryCount = entries.size();
     backend_descriptor.entries = entries.data();
-    auto bind_group = GPUBindGroup::create(wgpuDeviceCreateBindGroup(m_handle, &backend_descriptor), move(buffers), move(textures), move(texture_views));
+    auto bind_group = GPUBindGroup::create(wgpuDeviceCreateBindGroup(m_handle, &backend_descriptor), move(buffers), move(textures), move(texture_views), move(writable_texture_views));
     for (auto* view : temporary_views)
         wgpuTextureViewRelease(view);
     return bind_group;

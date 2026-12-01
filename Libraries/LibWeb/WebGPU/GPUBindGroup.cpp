@@ -10,9 +10,9 @@ namespace Web::WebGPU {
 
 GC_DEFINE_ALLOCATOR(GPUBindGroup);
 
-GC::Ref<GPUBindGroup> GPUBindGroup::create(WGPUBindGroup handle, Vector<GC::Ptr<GPUBuffer>> buffers, Vector<GC::Ptr<GPUTexture>> textures, Vector<GC::Ptr<GPUTextureView>> texture_views)
+GC::Ref<GPUBindGroup> GPUBindGroup::create(WGPUBindGroup handle, Vector<GC::Ptr<GPUBuffer>> buffers, Vector<GC::Ptr<GPUTexture>> textures, Vector<GC::Ptr<GPUTextureView>> texture_views, Vector<GC::Ptr<GPUTextureView>> writable_texture_views)
 {
-    return GC::Heap::the().allocate<GPUBindGroup>(handle, move(buffers), move(textures), move(texture_views));
+    return GC::Heap::the().allocate<GPUBindGroup>(handle, move(buffers), move(textures), move(texture_views), move(writable_texture_views));
 }
 
 GPUBindGroup::~GPUBindGroup()
@@ -29,6 +29,8 @@ void GPUBindGroup::visit_edges(Cell::Visitor& visitor)
     for (auto& texture : m_textures)
         visitor.visit(texture);
     for (auto& texture_view : m_texture_views)
+        visitor.visit(texture_view);
+    for (auto& texture_view : m_writable_texture_views)
         visitor.visit(texture_view);
 }
 
