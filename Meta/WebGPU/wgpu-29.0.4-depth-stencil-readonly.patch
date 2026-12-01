@@ -1,0 +1,1212 @@
+diff --git a/wgpu-core/src/command/clear.rs b/wgpu-core/src/command/clear.rs
+index b8c1d9f..bfd87cc 100644
+--- a/wgpu-core/src/command/clear.rs
++++ b/wgpu-core/src/command/clear.rs
+@@ -304,7 +304,7 @@ pub(crate) fn clear_texture<T: TextureTrackerSetSingle>(
+         TextureClearMode::BufferCopy => wgt::TextureUses::COPY_DST,
+         TextureClearMode::RenderPass {
+             is_color: false, ..
+-        } => wgt::TextureUses::DEPTH_STENCIL_WRITE,
++        } => wgt::TextureUses::DEPTH_WRITE | wgt::TextureUses::STENCIL_WRITE,
+         TextureClearMode::Surface { .. } | TextureClearMode::RenderPass { is_color: true, .. } => {
+             wgt::TextureUses::COLOR_TARGET
+         }
+@@ -514,11 +514,13 @@ fn clear_texture_via_render_passes(
+                                 mip_level,
+                                 depth_or_layer,
+                             ),
+-                            usage: wgt::TextureUses::DEPTH_STENCIL_WRITE,
++                            usage: wgt::TextureUses::DEPTH_WRITE | wgt::TextureUses::STENCIL_WRITE,
+                         },
+                         depth_ops: hal::AttachmentOps::STORE | hal::AttachmentOps::LOAD_CLEAR,
+                         stencil_ops: hal::AttachmentOps::STORE | hal::AttachmentOps::LOAD_CLEAR,
+                         clear_value: (0.0, 0),
++                        depth_read_only: false,
++                        stencil_read_only: false,
+                     }),
+                 )
+             };
+diff --git a/wgpu-core/src/command/render.rs b/wgpu-core/src/command/render.rs
+index b9a2fa4..0af7634 100644
+--- a/wgpu-core/src/command/render.rs
++++ b/wgpu-core/src/command/render.rs
+@@ -1182,16 +1182,30 @@ impl RenderPassInfo {
+             is_depth_read_only = at.depth.is_readonly();
+             is_stencil_read_only = at.stencil.is_readonly();
+ 
+-            let usage = if is_depth_read_only
+-                && is_stencil_read_only
+-                && device
+-                    .downlevel
+-                    .flags
+-                    .contains(wgt::DownlevelFlags::READ_ONLY_DEPTH_STENCIL)
++            let usage = if device
++                .downlevel
++                .flags
++                .contains(wgt::DownlevelFlags::READ_ONLY_DEPTH_STENCIL)
+             {
+-                wgt::TextureUses::DEPTH_STENCIL_READ | wgt::TextureUses::RESOURCE
++                let depth_stencil_uses = match (is_depth_read_only, is_stencil_read_only) {
++                    (true, true) => wgt::TextureUses::DEPTH_READ | wgt::TextureUses::STENCIL_READ,
++                    (true, false) => wgt::TextureUses::DEPTH_READ | wgt::TextureUses::STENCIL_WRITE,
++                    (false, true) => wgt::TextureUses::DEPTH_WRITE | wgt::TextureUses::STENCIL_READ,
++                    (false, false) => {
++                        wgt::TextureUses::DEPTH_WRITE | wgt::TextureUses::STENCIL_WRITE
++                    }
++                };
++                // If the texture supports TEXTURE_BINDING, it can be used as a shader
++                // resource and a read-only depth attachment simultaneously. But if it
++                // doesn't support TEXTURE_BINDING, don't attempt to transition it to a
++                // shader resource state, because DX12 will raise an error.
++                if view.desc.usage.contains(TextureUsages::TEXTURE_BINDING) {
++                    depth_stencil_uses | wgt::TextureUses::RESOURCE
++                } else {
++                    depth_stencil_uses
++                }
+             } else {
+-                wgt::TextureUses::DEPTH_STENCIL_WRITE
++                wgt::TextureUses::DEPTH_WRITE | wgt::TextureUses::STENCIL_WRITE
+             };
+             render_attachments.push(view.to_render_attachment(usage));
+ 
+@@ -1203,6 +1217,8 @@ impl RenderPassInfo {
+                 depth_ops: at.depth.hal_ops(),
+                 stencil_ops: at.stencil.hal_ops(),
+                 clear_value: (at.depth.clear_value(), at.stencil.clear_value()),
++                depth_read_only: is_depth_read_only,
++                stencil_read_only: is_stencil_read_only,
+             });
+         }
+ 
+@@ -1573,11 +1589,13 @@ impl RenderPassInfo {
+                 depth_stencil_attachment: Some(hal::DepthStencilAttachment {
+                     target: hal::Attachment {
+                         view: view.try_raw(snatch_guard)?,
+-                        usage: wgt::TextureUses::DEPTH_STENCIL_WRITE,
++                        usage: wgt::TextureUses::DEPTH_WRITE | wgt::TextureUses::STENCIL_WRITE,
+                     },
+                     depth_ops,
+                     stencil_ops,
+                     clear_value: (0.0, 0),
++                    depth_read_only: false,
++                    stencil_read_only: false,
+                 }),
+                 multiview_mask: self.multiview_mask,
+                 timestamp_writes: None,
+diff --git a/wgpu-core/src/conv.rs b/wgpu-core/src/conv.rs
+index 3039805..49ab485 100644
+--- a/wgpu-core/src/conv.rs
++++ b/wgpu-core/src/conv.rs
+@@ -122,7 +122,10 @@ pub fn map_texture_usage(
+         usage.contains(wgt::TextureUsages::RENDER_ATTACHMENT) && is_color,
+     );
+     u.set(
+-        wgt::TextureUses::DEPTH_STENCIL_READ | wgt::TextureUses::DEPTH_STENCIL_WRITE,
++        wgt::TextureUses::DEPTH_WRITE
++            | wgt::TextureUses::DEPTH_READ
++            | wgt::TextureUses::STENCIL_WRITE
++            | wgt::TextureUses::STENCIL_READ,
+         usage.contains(wgt::TextureUsages::RENDER_ATTACHMENT) && !is_color,
+     );
+     u.set(
+@@ -140,11 +143,11 @@ pub fn map_texture_usage_for_texture(
+     desc: &TextureDescriptor,
+     format_features: &TextureFormatFeatures,
+ ) -> wgt::TextureUses {
+-    // Enforce having COPY_DST/DEPTH_STENCIL_WRITE/COLOR_TARGET otherwise we
++    // Enforce having COPY_DST/DEPTH_WRITE/STENCIL_WRITE/COLOR_TARGET otherwise we
+     // wouldn't be able to initialize the texture.
+     map_texture_usage(desc.usage, desc.format.into(), format_features.flags)
+         | if desc.format.is_depth_stencil_format() {
+-            wgt::TextureUses::DEPTH_STENCIL_WRITE
++            wgt::TextureUses::DEPTH_WRITE | wgt::TextureUses::STENCIL_WRITE
+         } else if desc.usage.contains(wgt::TextureUsages::COPY_DST) {
+             wgt::TextureUses::COPY_DST // (set already)
+         } else {
+diff --git a/wgpu-core/src/device/resource.rs b/wgpu-core/src/device/resource.rs
+index 73043f2..e6f0a92 100644
+--- a/wgpu-core/src/device/resource.rs
++++ b/wgpu-core/src/device/resource.rs
+@@ -1629,11 +1629,15 @@ impl Device {
+             .map_err(|e| self.handle_hal_error_with_nonfatal_oom(e))?;
+ 
+         let clear_mode = if hal_usage
+-            .intersects(wgt::TextureUses::DEPTH_STENCIL_WRITE | wgt::TextureUses::COLOR_TARGET)
+-            && desc.dimension == wgt::TextureDimension::D2
++            .contains(wgt::TextureUses::DEPTH_WRITE | wgt::TextureUses::STENCIL_WRITE)
++            || hal_usage.contains(wgt::TextureUses::COLOR_TARGET)
++                && desc.dimension == wgt::TextureDimension::D2
+         {
+             let (is_color, usage) = if desc.format.is_depth_stencil_format() {
+-                (false, wgt::TextureUses::DEPTH_STENCIL_WRITE)
++                (
++                    false,
++                    wgt::TextureUses::DEPTH_WRITE | wgt::TextureUses::STENCIL_WRITE,
++                )
+             } else {
+                 (true, wgt::TextureUses::COLOR_TARGET)
+             };
+@@ -3578,7 +3582,14 @@ impl Device {
+                     });
+                 }
+                 view.check_usage(wgt::TextureUsages::TEXTURE_BINDING)?;
+-                Ok(wgt::TextureUses::RESOURCE)
++                let depth_stencil_uses = if view.desc.aspects() == hal::FormatAspects::DEPTH {
++                    wgt::TextureUses::DEPTH_SAMPLED
++                } else if view.desc.aspects() == hal::FormatAspects::STENCIL {
++                    wgt::TextureUses::STENCIL_SAMPLED
++                } else {
++                    wgt::TextureUses::empty()
++                };
++                Ok(wgt::TextureUses::RESOURCE | depth_stencil_uses)
+             }
+             wgt::BindingType::StorageTexture {
+                 access,
+diff --git a/wgpu-core/src/track/buffer.rs b/wgpu-core/src/track/buffer.rs
+index afa389a..fedb840 100644
+--- a/wgpu-core/src/track/buffer.rs
++++ b/wgpu-core/src/track/buffer.rs
+@@ -17,8 +17,8 @@ use crate::{
+     resource::{Buffer, Trackable},
+     snatch::SnatchGuard,
+     track::{
+-        invalid_resource_state, skip_barrier, ResourceMetadata, ResourceMetadataProvider,
+-        ResourceUsageCompatibilityError, ResourceUses,
++        skip_barrier, ResourceMetadata, ResourceMetadataProvider, ResourceUsageCompatibilityError,
++        ResourceUses,
+     },
+ };
+ 
+@@ -27,8 +27,8 @@ impl ResourceUses for BufferUses {
+ 
+     type Selector = ();
+ 
+-    fn bits(self) -> u16 {
+-        Self::bits(&self)
++    fn bits(self) -> u32 {
++        Self::bits(&self).into()
+     }
+ 
+     fn any_exclusive(self) -> bool {
+@@ -737,8 +737,8 @@ unsafe fn insert<T: Clone>(
+ 
+     // This should only ever happen with a wgpu bug, but let's just double
+     // check that resource states don't have any conflicts.
+-    strict_assert_eq!(invalid_resource_state(new_start_state), false);
+-    strict_assert_eq!(invalid_resource_state(new_end_state), false);
++    strict_assert_eq!(new_start_state.is_invalid(), false);
++    strict_assert_eq!(new_end_state.is_invalid(), false);
+ 
+     unsafe {
+         if let Some(&mut ref mut start_state) = start_states {
+@@ -764,7 +764,7 @@ unsafe fn merge(
+ 
+     let merged_state = *current_state | new_state;
+ 
+-    if invalid_resource_state(merged_state) {
++    if merged_state.is_invalid() {
+         return Err(ResourceUsageCompatibilityError::from_buffer(
+             unsafe { metadata_provider.get(index) },
+             *current_state,
+diff --git a/wgpu-core/src/track/mod.rs b/wgpu-core/src/track/mod.rs
+index 7abb8e1..8a161f6 100644
+--- a/wgpu-core/src/track/mod.rs
++++ b/wgpu-core/src/track/mod.rs
+@@ -321,17 +321,17 @@ pub(crate) trait ResourceUses:
+     type Selector: fmt::Debug;
+ 
+     /// Turn the resource into a pile of bits.
+-    fn bits(self) -> u16;
++    fn bits(self) -> u32;
+     /// Returns true if any of the uses are exclusive.
+     fn any_exclusive(self) -> bool;
+-}
+ 
+-/// Returns true if the given states violates the usage scope rule
+-/// of any(inclusive) XOR one(exclusive)
+-fn invalid_resource_state<T: ResourceUses>(state: T) -> bool {
+-    // Is power of two also means "is one bit set". We check for this as if
+-    // we're in any exclusive state, we must only be in a single state.
+-    state.any_exclusive() && !state.bits().is_power_of_two()
++    /// Returns true if the given states violates the usage scope rule
++    /// of any(inclusive) XOR one(exclusive)
++    fn is_invalid(self) -> bool {
++        // Is power of two also means "is one bit set". We check for this as if
++        // we're in any exclusive state, we must only be in a single state.
++        self.any_exclusive() && !self.bits().is_power_of_two()
++    }
+ }
+ 
+ /// Returns true if the transition from one state to another does not require
+diff --git a/wgpu-core/src/track/texture.rs b/wgpu-core/src/track/texture.rs
+index aede042..8738cae 100644
+--- a/wgpu-core/src/track/texture.rs
++++ b/wgpu-core/src/track/texture.rs
+@@ -23,8 +23,8 @@ use crate::{
+     resource::{RawResourceAccess, Texture, TextureInner, TextureView, Trackable},
+     snatch::SnatchGuard,
+     track::{
+-        invalid_resource_state, skip_barrier, ResourceMetadata, ResourceMetadataProvider,
+-        ResourceUsageCompatibilityError, ResourceUses,
++        skip_barrier, ResourceMetadata, ResourceMetadataProvider, ResourceUsageCompatibilityError,
++        ResourceUses,
+     },
+ };
+ use hal::TextureBarrier;
+@@ -45,13 +45,20 @@ impl ResourceUses for TextureUses {
+ 
+     type Selector = TextureSelector;
+ 
+-    fn bits(self) -> u16 {
++    fn bits(self) -> u32 {
+         Self::bits(&self)
+     }
+ 
+     fn any_exclusive(self) -> bool {
+         self.intersects(Self::EXCLUSIVE)
+     }
++
++    fn is_invalid(self) -> bool {
++        // Besides exclusive uses, depth/stencil can't be sampled if it's not readonly.
++        self.any_exclusive() && !self.bits().is_power_of_two()
++            || self.contains(Self::DEPTH_WRITE | Self::DEPTH_SAMPLED)
++            || self.contains(Self::STENCIL_WRITE | Self::STENCIL_SAMPLED)
++    }
+ }
+ 
+ /// Represents the complex state of textures where every subresource is potentially
+@@ -102,7 +109,7 @@ impl ComplexTextureState {
+ 
+             // This should only ever happen with a wgpu bug, but let's just double
+             // check that resource states don't have any conflicts.
+-            strict_assert_eq!(invalid_resource_state(desired_state), false);
++            strict_assert_eq!(desired_state.is_invalid(), false);
+ 
+             let mips = selector.mips.start as usize..selector.mips.end as usize;
+             for mip in unsafe { complex.mips.get_unchecked_mut(mips) } {
+@@ -1107,7 +1114,7 @@ unsafe fn insert<T: Clone>(
+         SingleOrManyStates::Single(state) => {
+             // This should only ever happen with a wgpu bug, but let's just double
+             // check that resource states don't have any conflicts.
+-            strict_assert_eq!(invalid_resource_state(state), false);
++            strict_assert_eq!(state.is_invalid(), false);
+ 
+             if let Some(start_state) = start_state {
+                 unsafe { start_state.insert_simple_unchecked(index, state) };
+@@ -1140,7 +1147,7 @@ unsafe fn insert<T: Clone>(
+             SingleOrManyStates::Single(state) => {
+                 // This should only ever happen with a wgpu bug, but let's just double
+                 // check that resource states don't have any conflicts.
+-                strict_assert_eq!(invalid_resource_state(state), false);
++                strict_assert_eq!(state.is_invalid(), false);
+ 
+                 // We only need to insert into the end, as there is guaranteed to be
+                 // a start state provider.
+@@ -1182,7 +1189,7 @@ unsafe fn merge(
+         (SingleOrManyStates::Single(current_simple), SingleOrManyStates::Single(new_simple)) => {
+             let merged_state = *current_simple | new_simple;
+ 
+-            if invalid_resource_state(merged_state) {
++            if merged_state.is_invalid() {
+                 return Err(ResourceUsageCompatibilityError::from_texture(
+                     unsafe { metadata_provider.get(index) },
+                     texture_selector.clone(),
+@@ -1207,7 +1214,7 @@ unsafe fn merge(
+             for (selector, new_state) in new_many {
+                 let merged_state = *current_simple | new_state;
+ 
+-                if invalid_resource_state(merged_state) {
++                if merged_state.is_invalid() {
+                     return Err(ResourceUsageCompatibilityError::from_texture(
+                         unsafe { metadata_provider.get(index) },
+                         selector,
+@@ -1242,7 +1249,7 @@ unsafe fn merge(
+                     // simple states are never unknown.
+                     let merged_state = merged_state - TextureUses::UNKNOWN;
+ 
+-                    if invalid_resource_state(merged_state) {
++                    if merged_state.is_invalid() {
+                         return Err(ResourceUsageCompatibilityError::from_texture(
+                             unsafe { metadata_provider.get(index) },
+                             TextureSelector {
+@@ -1278,7 +1285,7 @@ unsafe fn merge(
+                             continue;
+                         }
+ 
+-                        if invalid_resource_state(merged_state) {
++                        if merged_state.is_invalid() {
+                             return Err(ResourceUsageCompatibilityError::from_texture(
+                                 unsafe { metadata_provider.get(index) },
+                                 TextureSelector {
+diff --git a/wgpu-hal/src/dx12/adapter.rs b/wgpu-hal/src/dx12/adapter.rs
+index a86c337..1e54cec 100644
+--- a/wgpu-hal/src/dx12/adapter.rs
++++ b/wgpu-hal/src/dx12/adapter.rs
+@@ -1323,7 +1323,8 @@ impl crate::Adapter for super::Adapter {
+     fn get_ordered_texture_usages(&self) -> wgt::TextureUses {
+         wgt::TextureUses::INCLUSIVE
+             | wgt::TextureUses::COLOR_TARGET
+-            | wgt::TextureUses::DEPTH_STENCIL_WRITE
++            | wgt::TextureUses::DEPTH_WRITE
++            | wgt::TextureUses::STENCIL_WRITE
+     }
+ }
+ 
+diff --git a/wgpu-hal/src/dx12/command.rs b/wgpu-hal/src/dx12/command.rs
+index 5f7d5ba..78f24ee 100644
+--- a/wgpu-hal/src/dx12/command.rs
++++ b/wgpu-hal/src/dx12/command.rs
+@@ -509,8 +509,60 @@ impl crate::CommandEncoder for super::CommandEncoder {
+         T: Iterator<Item = crate::TextureBarrier<'a, super::Texture>>,
+     {
+         self.temp.barriers.clear();
++        self.temp.texture_barriers.clear();
++
++        let mut barriers_ds_split = mem::take(&mut self.temp.texture_barriers)
++            .into_iter()
++            .map(|_| -> crate::TextureBarrier<'a, super::Texture> { unreachable!() })
++            .collect::<Vec<_>>();
+ 
+         for barrier in barriers {
++            // For depth stencil textures, we generate one `TextureBarrier` with `TextureAspect::All`,
++            // but in DX12 depth and stencil are subresources and need to be transitioned separately
++            // to separate their read-only states.
++            if barrier.usage.from.intersects(
++                wgt::TextureUses::DEPTH_READ
++                    | wgt::TextureUses::DEPTH_WRITE
++                    | wgt::TextureUses::STENCIL_READ
++                    | wgt::TextureUses::STENCIL_WRITE,
++            ) || barrier.usage.to.intersects(
++                wgt::TextureUses::DEPTH_READ
++                    | wgt::TextureUses::DEPTH_WRITE
++                    | wgt::TextureUses::STENCIL_READ
++                    | wgt::TextureUses::STENCIL_WRITE,
++            ) {
++                let mut barrier_stencil = crate::TextureBarrier {
++                    texture: barrier.texture,
++                    range: barrier.range,
++                    usage: barrier.usage.clone(),
++                };
++                let mut barrier_depth = barrier;
++
++                barrier_depth.range.aspect = wgt::TextureAspect::DepthOnly;
++                barrier_depth
++                    .usage
++                    .from
++                    .remove(wgt::TextureUses::STENCIL_READ | wgt::TextureUses::STENCIL_WRITE);
++                barrier_depth
++                    .usage
++                    .to
++                    .remove(wgt::TextureUses::STENCIL_READ | wgt::TextureUses::STENCIL_WRITE);
++
++                barrier_stencil.range.aspect = wgt::TextureAspect::StencilOnly;
++                barrier_stencil
++                    .usage
++                    .from
++                    .remove(wgt::TextureUses::DEPTH_READ | wgt::TextureUses::DEPTH_WRITE);
++                barrier_stencil
++                    .usage
++                    .to
++                    .remove(wgt::TextureUses::DEPTH_READ | wgt::TextureUses::DEPTH_WRITE);
++            } else {
++                barriers_ds_split.push(barrier);
++            }
++        }
++
++        for barrier in &barriers_ds_split {
+             let s0 = conv::map_texture_usage_to_state(barrier.usage.from);
+             let s1 = conv::map_texture_usage_to_state(barrier.usage.to);
+             if s0 != s1 {
+@@ -601,6 +653,12 @@ impl crate::CommandEncoder for super::CommandEncoder {
+                     .ResourceBarrier(&self.temp.barriers)
+             };
+         }
++
++        barriers_ds_split.clear();
++        self.temp.texture_barriers = barriers_ds_split
++            .into_iter()
++            .map(|_| -> crate::TextureBarrier<'static, super::Texture> { unreachable!() })
++            .collect();
+     }
+ 
+     unsafe fn clear_buffer(&mut self, buffer: &super::Buffer, range: crate::MemoryRange) {
+@@ -943,10 +1001,26 @@ impl crate::CommandEncoder for super::CommandEncoder {
+         drop(rtv_pool);
+ 
+         let ds_view = desc.depth_stencil_attachment.as_ref().map(|ds| {
+-            if ds.target.usage == wgt::TextureUses::DEPTH_STENCIL_WRITE {
++            if ds
++                .target
++                .usage
++                .contains(wgt::TextureUses::DEPTH_WRITE | wgt::TextureUses::STENCIL_READ)
++            {
++                ds.target.view.handle_dsv_wr.as_ref().unwrap().raw
++            } else if ds
++                .target
++                .usage
++                .contains(wgt::TextureUses::DEPTH_READ | wgt::TextureUses::STENCIL_WRITE)
++            {
+                 ds.target.view.handle_dsv_rw.as_ref().unwrap().raw
++            } else if ds
++                .target
++                .usage
++                .intersects(wgt::TextureUses::DEPTH_WRITE | wgt::TextureUses::STENCIL_WRITE)
++            {
++                ds.target.view.handle_dsv_ww.as_ref().unwrap().raw
+             } else {
+-                ds.target.view.handle_dsv_ro.as_ref().unwrap().raw
++                ds.target.view.handle_dsv_rr.as_ref().unwrap().raw
+             }
+         });
+ 
+diff --git a/wgpu-hal/src/dx12/conv.rs b/wgpu-hal/src/dx12/conv.rs
+index 064700b..5a76c22 100644
+--- a/wgpu-hal/src/dx12/conv.rs
++++ b/wgpu-hal/src/dx12/conv.rs
+@@ -48,9 +48,12 @@ pub fn map_texture_usage_to_resource_flags(
+     if usage.contains(wgt::TextureUses::COLOR_TARGET) {
+         flags |= Direct3D12::D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+     }
+-    if usage
+-        .intersects(wgt::TextureUses::DEPTH_STENCIL_READ | wgt::TextureUses::DEPTH_STENCIL_WRITE)
+-    {
++    if usage.intersects(
++        wgt::TextureUses::DEPTH_READ
++            | wgt::TextureUses::DEPTH_WRITE
++            | wgt::TextureUses::STENCIL_READ
++            | wgt::TextureUses::STENCIL_WRITE,
++    ) {
+         flags |= Direct3D12::D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+         if !usage.contains(wgt::TextureUses::RESOURCE) {
+             flags |= Direct3D12::D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
+@@ -202,10 +205,10 @@ pub fn map_texture_usage_to_state(usage: wgt::TextureUses) -> Direct3D12::D3D12_
+     if usage.intersects(Tu::COLOR_TARGET) {
+         state |= Direct3D12::D3D12_RESOURCE_STATE_RENDER_TARGET;
+     }
+-    if usage.intersects(Tu::DEPTH_STENCIL_READ) {
++    if usage.intersects(Tu::DEPTH_READ | Tu::STENCIL_READ) {
+         state |= Direct3D12::D3D12_RESOURCE_STATE_DEPTH_READ;
+     }
+-    if usage.intersects(Tu::DEPTH_STENCIL_WRITE) {
++    if usage.intersects(wgt::TextureUses::DEPTH_WRITE | wgt::TextureUses::STENCIL_WRITE) {
+         state |= Direct3D12::D3D12_RESOURCE_STATE_DEPTH_WRITE;
+     }
+     if usage.intersects(Tu::STORAGE_READ_ONLY | Tu::STORAGE_WRITE_ONLY | Tu::STORAGE_READ_WRITE) {
+diff --git a/wgpu-hal/src/dx12/device.rs b/wgpu-hal/src/dx12/device.rs
+index 5571d01..dcc66c6 100644
+--- a/wgpu-hal/src/dx12/device.rs
++++ b/wgpu-hal/src/dx12/device.rs
+@@ -674,8 +674,25 @@ impl crate::Device for super::Device {
+             } else {
+                 None
+             },
+-            handle_dsv_ro: if desc.usage.intersects(wgt::TextureUses::DEPTH_STENCIL_READ) {
+-                let raw_desc = unsafe { view_desc.to_dsv(true) };
++            handle_dsv_wr: if desc
++                .usage
++                .contains(wgt::TextureUses::DEPTH_WRITE | wgt::TextureUses::STENCIL_READ)
++            {
++                let raw_desc = unsafe { view_desc.to_dsv(false, true) };
++                let handle = self.dsv_pool.lock().alloc_handle()?;
++                unsafe {
++                    self.raw
++                        .CreateDepthStencilView(&texture.resource, Some(&raw_desc), handle.raw)
++                };
++                Some(handle)
++            } else {
++                None
++            },
++            handle_dsv_rw: if desc
++                .usage
++                .contains(wgt::TextureUses::DEPTH_READ | wgt::TextureUses::STENCIL_WRITE)
++            {
++                let raw_desc = unsafe { view_desc.to_dsv(true, false) };
+                 let handle = self.dsv_pool.lock().alloc_handle()?;
+                 unsafe {
+                     self.raw
+@@ -685,8 +702,25 @@ impl crate::Device for super::Device {
+             } else {
+                 None
+             },
+-            handle_dsv_rw: if desc.usage.intersects(wgt::TextureUses::DEPTH_STENCIL_WRITE) {
+-                let raw_desc = unsafe { view_desc.to_dsv(false) };
++            handle_dsv_ww: if desc
++                .usage
++                .intersects(wgt::TextureUses::DEPTH_WRITE | wgt::TextureUses::STENCIL_WRITE)
++            {
++                let raw_desc = unsafe { view_desc.to_dsv(false, false) };
++                let handle = self.dsv_pool.lock().alloc_handle()?;
++                unsafe {
++                    self.raw
++                        .CreateDepthStencilView(&texture.resource, Some(&raw_desc), handle.raw)
++                };
++                Some(handle)
++            } else {
++                None
++            },
++            handle_dsv_rr: if desc
++                .usage
++                .intersects(wgt::TextureUses::DEPTH_READ | wgt::TextureUses::STENCIL_READ)
++            {
++                let raw_desc = unsafe { view_desc.to_dsv(true, true) };
+                 let handle = self.dsv_pool.lock().alloc_handle()?;
+                 unsafe {
+                     self.raw
+@@ -712,14 +746,24 @@ impl crate::Device for super::Device {
+         if let Some(handle) = view.handle_rtv {
+             self.rtv_pool.lock().free_handle(handle);
+         }
+-        if view.handle_dsv_ro.is_some() || view.handle_dsv_rw.is_some() {
++        if view.handle_dsv_rr.is_some()
++            || view.handle_dsv_wr.is_some()
++            || view.handle_dsv_rw.is_some()
++            || view.handle_dsv_ww.is_some()
++        {
+             let mut pool = self.dsv_pool.lock();
+-            if let Some(handle) = view.handle_dsv_ro {
++            if let Some(handle) = view.handle_dsv_rr {
++                pool.free_handle(handle);
++            }
++            if let Some(handle) = view.handle_dsv_wr {
+                 pool.free_handle(handle);
+             }
+             if let Some(handle) = view.handle_dsv_rw {
+                 pool.free_handle(handle);
+             }
++            if let Some(handle) = view.handle_dsv_ww {
++                pool.free_handle(handle);
++            }
+         }
+ 
+         self.counters.texture_views.sub(1);
+diff --git a/wgpu-hal/src/dx12/mod.rs b/wgpu-hal/src/dx12/mod.rs
+index ac520b2..8dfa91c 100644
+--- a/wgpu-hal/src/dx12/mod.rs
++++ b/wgpu-hal/src/dx12/mod.rs
+@@ -801,6 +801,7 @@ unsafe impl Sync for Queue {}
+ #[derive(Default)]
+ struct Temp {
+     marker: Vec<u16>,
++    texture_barriers: Vec<crate::TextureBarrier<'static, Texture>>,
+     barriers: Vec<Direct3D12::D3D12_RESOURCE_BARRIER>,
+ }
+ 
+@@ -808,6 +809,7 @@ impl Temp {
+     fn clear(&mut self) {
+         self.marker.clear();
+         self.barriers.clear();
++        self.texture_barriers.clear();
+     }
+ }
+ 
+@@ -1041,8 +1043,10 @@ pub struct TextureView {
+     handle_srv: Option<descriptor::Handle>,
+     handle_uav: Option<descriptor::Handle>,
+     handle_rtv: Option<descriptor::Handle>,
+-    handle_dsv_ro: Option<descriptor::Handle>,
++    handle_dsv_rr: Option<descriptor::Handle>,
++    handle_dsv_wr: Option<descriptor::Handle>,
+     handle_dsv_rw: Option<descriptor::Handle>,
++    handle_dsv_ww: Option<descriptor::Handle>,
+ }
+ 
+ impl crate::DynTextureView for TextureView {}
+diff --git a/wgpu-hal/src/dx12/view.rs b/wgpu-hal/src/dx12/view.rs
+index e541ac2..a27e9a8 100644
+--- a/wgpu-hal/src/dx12/view.rs
++++ b/wgpu-hal/src/dx12/view.rs
+@@ -262,20 +262,19 @@ impl ViewDescriptor {
+ 
+     pub(crate) unsafe fn to_dsv(
+         &self,
+-        read_only: bool,
++        depth_read_only: bool,
++        stencil_read_only: bool,
+     ) -> Direct3D12::D3D12_DEPTH_STENCIL_VIEW_DESC {
+         let mut desc = Direct3D12::D3D12_DEPTH_STENCIL_VIEW_DESC {
+             Format: self.rtv_dsv_format,
+             ViewDimension: Direct3D12::D3D12_DSV_DIMENSION_UNKNOWN,
+             Flags: {
+                 let mut flags = Direct3D12::D3D12_DSV_FLAG_NONE;
+-                if read_only {
+-                    if self.aspects.contains(crate::FormatAspects::DEPTH) {
+-                        flags |= Direct3D12::D3D12_DSV_FLAG_READ_ONLY_DEPTH;
+-                    }
+-                    if self.aspects.contains(crate::FormatAspects::STENCIL) {
+-                        flags |= Direct3D12::D3D12_DSV_FLAG_READ_ONLY_STENCIL;
+-                    }
++                if depth_read_only && self.aspects.contains(crate::FormatAspects::DEPTH) {
++                    flags |= Direct3D12::D3D12_DSV_FLAG_READ_ONLY_DEPTH;
++                }
++                if stencil_read_only && self.aspects.contains(crate::FormatAspects::STENCIL) {
++                    flags |= Direct3D12::D3D12_DSV_FLAG_READ_ONLY_STENCIL;
+                 }
+                 flags
+             },
+diff --git a/wgpu-hal/src/dynamic/command.rs b/wgpu-hal/src/dynamic/command.rs
+index 6c99970..1183962 100644
+--- a/wgpu-hal/src/dynamic/command.rs
++++ b/wgpu-hal/src/dynamic/command.rs
+@@ -756,6 +756,8 @@ impl<'a> DepthStencilAttachment<'a, dyn DynTextureView> {
+             depth_ops: self.depth_ops,
+             stencil_ops: self.stencil_ops,
+             clear_value: self.clear_value,
++            depth_read_only: self.depth_read_only,
++            stencil_read_only: self.stencil_read_only,
+         }
+     }
+ }
+diff --git a/wgpu-hal/src/gles/adapter.rs b/wgpu-hal/src/gles/adapter.rs
+index c682145..f97548a 100644
+--- a/wgpu-hal/src/gles/adapter.rs
++++ b/wgpu-hal/src/gles/adapter.rs
+@@ -1294,7 +1294,8 @@ impl crate::Adapter for super::Adapter {
+     fn get_ordered_texture_usages(&self) -> wgt::TextureUses {
+         wgt::TextureUses::INCLUSIVE
+             | wgt::TextureUses::COLOR_TARGET
+-            | wgt::TextureUses::DEPTH_STENCIL_WRITE
++            | wgt::TextureUses::DEPTH_WRITE
++            | wgt::TextureUses::STENCIL_WRITE
+     }
+ }
+ 
+diff --git a/wgpu-hal/src/gles/device.rs b/wgpu-hal/src/gles/device.rs
+index c16a2ab..e7e596d 100644
+--- a/wgpu-hal/src/gles/device.rs
++++ b/wgpu-hal/src/gles/device.rs
+@@ -758,8 +758,10 @@ impl crate::Device for super::Device {
+         let gl = &self.shared.context.lock();
+ 
+         let render_usage = wgt::TextureUses::COLOR_TARGET
+-            | wgt::TextureUses::DEPTH_STENCIL_WRITE
+-            | wgt::TextureUses::DEPTH_STENCIL_READ
++            | wgt::TextureUses::DEPTH_WRITE
++            | wgt::TextureUses::DEPTH_READ
++            | wgt::TextureUses::STENCIL_WRITE
++            | wgt::TextureUses::STENCIL_READ
+             | wgt::TextureUses::TRANSIENT;
+         let format_desc = self.shared.describe_texture_format(desc.format);
+ 
+diff --git a/wgpu-hal/src/gles/queue.rs b/wgpu-hal/src/gles/queue.rs
+index a1f09a5..7ffd124 100644
+--- a/wgpu-hal/src/gles/queue.rs
++++ b/wgpu-hal/src/gles/queue.rs
+@@ -1302,8 +1302,10 @@ impl super::Queue {
+                 }
+                 if usage.intersects(
+                     wgt::TextureUses::COLOR_TARGET
+-                        | wgt::TextureUses::DEPTH_STENCIL_READ
+-                        | wgt::TextureUses::DEPTH_STENCIL_WRITE,
++                        | wgt::TextureUses::DEPTH_READ
++                        | wgt::TextureUses::DEPTH_WRITE
++                        | wgt::TextureUses::STENCIL_READ
++                        | wgt::TextureUses::STENCIL_WRITE,
+                 ) {
+                     flags |= glow::FRAMEBUFFER_BARRIER_BIT;
+                 }
+diff --git a/wgpu-hal/src/lib.rs b/wgpu-hal/src/lib.rs
+index 3f36e67..a237875 100644
+--- a/wgpu-hal/src/lib.rs
++++ b/wgpu-hal/src/lib.rs
+@@ -2642,6 +2642,8 @@ pub struct DepthStencilAttachment<'a, T: DynTextureView + ?Sized> {
+     pub target: Attachment<'a, T>,
+     pub depth_ops: AttachmentOps,
+     pub stencil_ops: AttachmentOps,
++    pub depth_read_only: bool,
++    pub stencil_read_only: bool,
+     pub clear_value: (f32, u32),
+ }
+ 
+diff --git a/wgpu-hal/src/metal/adapter.rs b/wgpu-hal/src/metal/adapter.rs
+index 49a8e69..a549c6f 100644
+--- a/wgpu-hal/src/metal/adapter.rs
++++ b/wgpu-hal/src/metal/adapter.rs
+@@ -448,7 +448,8 @@ impl crate::Adapter for super::Adapter {
+     fn get_ordered_texture_usages(&self) -> wgt::TextureUses {
+         wgt::TextureUses::INCLUSIVE
+             | wgt::TextureUses::COLOR_TARGET
+-            | wgt::TextureUses::DEPTH_STENCIL_WRITE
++            | wgt::TextureUses::DEPTH_WRITE
++            | wgt::TextureUses::STENCIL_WRITE
+     }
+ }
+ 
+diff --git a/wgpu-hal/src/metal/conv.rs b/wgpu-hal/src/metal/conv.rs
+index 10f1b9c..1d0a3e2 100644
+--- a/wgpu-hal/src/metal/conv.rs
++++ b/wgpu-hal/src/metal/conv.rs
+@@ -20,13 +20,17 @@ pub fn map_texture_usage(format: wgt::TextureFormat, usage: wgt::TextureUses) ->
+ 
+     mtl_usage.set(
+         MTLTextureUsage::RenderTarget,
+-        usage.intersects(Tu::COLOR_TARGET | Tu::DEPTH_STENCIL_READ | Tu::DEPTH_STENCIL_WRITE),
++        usage.intersects(
++            Tu::COLOR_TARGET
++                | Tu::DEPTH_READ
++                | Tu::DEPTH_WRITE
++                | Tu::STENCIL_READ
++                | Tu::STENCIL_WRITE,
++        ),
+     );
+     mtl_usage.set(
+         MTLTextureUsage::ShaderRead,
+-        usage.intersects(
+-            Tu::RESOURCE | Tu::DEPTH_STENCIL_READ | Tu::STORAGE_READ_ONLY | Tu::STORAGE_READ_WRITE,
+-        ),
++        usage.intersects(Tu::RESOURCE | Tu::STORAGE_READ_ONLY | Tu::STORAGE_READ_WRITE),
+     );
+     mtl_usage.set(
+         MTLTextureUsage::ShaderWrite,
+diff --git a/wgpu-hal/src/noop/mod.rs b/wgpu-hal/src/noop/mod.rs
+index b624a6a..588a284 100644
+--- a/wgpu-hal/src/noop/mod.rs
++++ b/wgpu-hal/src/noop/mod.rs
+@@ -295,7 +295,8 @@ impl crate::Adapter for Context {
+     fn get_ordered_texture_usages(&self) -> wgt::TextureUses {
+         wgt::TextureUses::INCLUSIVE
+             | wgt::TextureUses::COLOR_TARGET
+-            | wgt::TextureUses::DEPTH_STENCIL_WRITE
++            | wgt::TextureUses::DEPTH_WRITE
++            | wgt::TextureUses::STENCIL_WRITE
+     }
+ }
+ 
+diff --git a/wgpu-hal/src/vulkan/adapter.rs b/wgpu-hal/src/vulkan/adapter.rs
+index 7e8182c..6e4bbf0 100644
+--- a/wgpu-hal/src/vulkan/adapter.rs
++++ b/wgpu-hal/src/vulkan/adapter.rs
+@@ -1276,6 +1276,26 @@ impl PhysicalDeviceProperties {
+             if self.supports_extension(khr::shader_integer_dot_product::NAME) {
+                 extensions.push(khr::shader_integer_dot_product::NAME);
+             }
++
++            // Optional `VK_KHR_dynamic_rendering`
++            if self.supports_extension(khr::dynamic_rendering::NAME) {
++                extensions.push(khr::dynamic_rendering::NAME);
++            }
++
++            // Optional `VK_KHR_load_store_op_none`
++            if self.supports_extension(khr::load_store_op_none::NAME) {
++                extensions.push(khr::load_store_op_none::NAME);
++            }
++
++            // Optional `VK_QCOM_render_pass_store_ops`
++            if self.supports_extension(ash::qcom::render_pass_store_ops::NAME) {
++                extensions.push(ash::qcom::render_pass_store_ops::NAME);
++            }
++
++            // Optional `VK_EXT_load_store_op_none`
++            if self.supports_extension(ext::load_store_op_none::NAME) {
++                extensions.push(ext::load_store_op_none::NAME);
++            }
+         }
+ 
+         // Optional `VK_KHR_swapchain_mutable_format`
+@@ -2328,6 +2348,14 @@ impl super::Instance {
+                 .map(|a| a.max_multiview_instance_index)
+                 .unwrap_or(0),
+             scratch_buffer_alignment: alignments.ray_tracing_scratch_buffer_alignment,
++            ray_tracing_pipeline_group_data_size: alignments.ray_tracing_pipeline_group_data_size,
++            store_op_none: phd_capabilities.device_api_version >= vk::API_VERSION_1_3,
++            store_op_none_khr: phd_capabilities.supports_extension(khr::load_store_op_none::NAME)
++                || phd_capabilities.supports_extension(khr::load_store_op_none::NAME)
++                || phd_capabilities.device_api_version >= vk::make_api_version(0, 1, 4, 0), // TODO: Use `vk::API_VERSION_1_4` after updating `ash`
++            store_op_none_qcom: phd_capabilities
++                .supports_extension(ash::qcom::render_pass_store_ops::NAME),
++            store_op_none_ext: phd_capabilities.supports_extension(ext::load_store_op_none::NAME),
+         };
+         let capabilities = crate::Capabilities {
+             limits: phd_capabilities.to_wgpu_limits(),
+diff --git a/wgpu-hal/src/vulkan/command.rs b/wgpu-hal/src/vulkan/command.rs
+index fda5ba8..d0d5ba6 100644
+--- a/wgpu-hal/src/vulkan/command.rs
++++ b/wgpu-hal/src/vulkan/command.rs
+@@ -834,7 +834,10 @@ impl crate::CommandEncoder for super::CommandEncoder {
+                 rp_key.colors.push(None);
+             }
+         }
++        let (mut depth_read_only, mut stencil_read_only) = (None, None);
+         if let Some(ref ds) = desc.depth_stencil_attachment {
++            depth_read_only = Some(ds.depth_read_only);
++            stencil_read_only = Some(ds.stencil_read_only);
+             vk_clear_values.push(vk::ClearValue {
+                 depth_stencil: vk::ClearDepthStencilValue {
+                     depth: ds.clear_value.0,
+@@ -864,7 +867,10 @@ impl crate::CommandEncoder for super::CommandEncoder {
+             max_depth: 1.0,
+         }];
+ 
+-        let raw_pass = self.device.make_render_pass(rp_key).unwrap();
++        let raw_pass = self
++            .device
++            .make_render_pass(rp_key, depth_read_only, stencil_read_only)
++            .unwrap();
+         fb_key.raw_pass = raw_pass;
+         let raw_framebuffer = self.make_framebuffer(fb_key).unwrap();
+ 
+diff --git a/wgpu-hal/src/vulkan/conv.rs b/wgpu-hal/src/vulkan/conv.rs
+index 24c3a5b..fa85d53 100644
+--- a/wgpu-hal/src/vulkan/conv.rs
++++ b/wgpu-hal/src/vulkan/conv.rs
+@@ -212,7 +212,6 @@ impl crate::ColorAttachment<'_, super::TextureView> {
+ }
+ 
+ pub fn derive_image_layout(usage: wgt::TextureUses, format: wgt::TextureFormat) -> vk::ImageLayout {
+-    // Note: depth textures are always sampled with RODS layout
+     let is_color = !format.is_depth_stencil_format();
+     match usage {
+         wgt::TextureUses::UNINITIALIZED => vk::ImageLayout::UNDEFINED,
+@@ -220,14 +219,22 @@ pub fn derive_image_layout(usage: wgt::TextureUses, format: wgt::TextureFormat)
+         wgt::TextureUses::COPY_DST => vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+         wgt::TextureUses::RESOURCE if is_color => vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+         wgt::TextureUses::COLOR_TARGET => vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+-        wgt::TextureUses::DEPTH_STENCIL_WRITE => vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+         _ => {
+             if usage == wgt::TextureUses::PRESENT {
+                 vk::ImageLayout::PRESENT_SRC_KHR
+             } else if is_color {
+                 vk::ImageLayout::GENERAL
+             } else {
+-                vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL
++                // Note: depth textures are always sampled with RODS layout
++                match (
++                    usage.contains(wgt::TextureUses::DEPTH_WRITE),
++                    usage.contains(wgt::TextureUses::STENCIL_WRITE),
++                ) {
++                    (true, true) => vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
++                    (false, true) => vk::ImageLayout::DEPTH_READ_ONLY_STENCIL_ATTACHMENT_OPTIMAL,
++                    (true, false) => vk::ImageLayout::DEPTH_ATTACHMENT_STENCIL_READ_ONLY_OPTIMAL,
++                    (false, false) => vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
++                }
+             }
+         }
+     }
+@@ -247,9 +254,12 @@ pub fn map_texture_usage(usage: wgt::TextureUses) -> vk::ImageUsageFlags {
+     if usage.contains(wgt::TextureUses::COLOR_TARGET) {
+         flags |= vk::ImageUsageFlags::COLOR_ATTACHMENT;
+     }
+-    if usage
+-        .intersects(wgt::TextureUses::DEPTH_STENCIL_READ | wgt::TextureUses::DEPTH_STENCIL_WRITE)
+-    {
++    if usage.intersects(
++        wgt::TextureUses::DEPTH_READ
++            | wgt::TextureUses::DEPTH_WRITE
++            | wgt::TextureUses::STENCIL_READ
++            | wgt::TextureUses::STENCIL_WRITE,
++    ) {
+         flags |= vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT;
+     }
+     if usage.intersects(
+@@ -291,12 +301,12 @@ pub fn map_texture_usage_to_barrier(
+         stages |= vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT;
+         access |= vk::AccessFlags::COLOR_ATTACHMENT_READ | vk::AccessFlags::COLOR_ATTACHMENT_WRITE;
+     }
+-    if usage.intersects(wgt::TextureUses::DEPTH_STENCIL_READ) {
++    if usage.intersects(wgt::TextureUses::DEPTH_READ | wgt::TextureUses::STENCIL_READ) {
+         stages |= vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS
+             | vk::PipelineStageFlags::LATE_FRAGMENT_TESTS;
+         access |= vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_READ;
+     }
+-    if usage.intersects(wgt::TextureUses::DEPTH_STENCIL_WRITE) {
++    if usage.intersects(wgt::TextureUses::DEPTH_WRITE | wgt::TextureUses::STENCIL_WRITE) {
+         stages |= vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS
+             | vk::PipelineStageFlags::LATE_FRAGMENT_TESTS;
+         access |= vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_READ
+@@ -344,7 +354,10 @@ pub fn map_vk_image_usage(usage: vk::ImageUsageFlags) -> wgt::TextureUses {
+         bits |= wgt::TextureUses::COLOR_TARGET;
+     }
+     if usage.contains(vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT) {
+-        bits |= wgt::TextureUses::DEPTH_STENCIL_READ | wgt::TextureUses::DEPTH_STENCIL_WRITE;
++        bits |= wgt::TextureUses::DEPTH_READ
++            | wgt::TextureUses::DEPTH_WRITE
++            | wgt::TextureUses::STENCIL_READ
++            | wgt::TextureUses::STENCIL_WRITE;
+     }
+     if usage.contains(vk::ImageUsageFlags::STORAGE) {
+         bits |= wgt::TextureUses::STORAGE_READ_ONLY
+diff --git a/wgpu-hal/src/vulkan/device.rs b/wgpu-hal/src/vulkan/device.rs
+index c72a986..5af3d6e 100644
+--- a/wgpu-hal/src/vulkan/device.rs
++++ b/wgpu-hal/src/vulkan/device.rs
+@@ -73,9 +73,25 @@ impl super::DeviceShared {
+         };
+     }
+ 
++    fn get_store_op_none(&self) -> vk::AttachmentStoreOp {
++        if self.private_caps.store_op_none {
++            vk::AttachmentStoreOp::NONE
++        } else if self.private_caps.store_op_none_khr {
++            vk::AttachmentStoreOp::NONE_KHR
++        } else if self.private_caps.store_op_none_qcom {
++            vk::AttachmentStoreOp::NONE_QCOM
++        } else if self.private_caps.store_op_none_ext {
++            vk::AttachmentStoreOp::NONE_EXT
++        } else {
++            vk::AttachmentStoreOp::STORE
++        }
++    }
++
+     pub fn make_render_pass(
+         &self,
+         key: super::RenderPassKey,
++        depth_read_only: Option<bool>,
++        stencil_read_only: Option<bool>,
+     ) -> Result<vk::RenderPass, crate::DeviceError> {
+         Ok(match self.render_passes.lock().entry(key) {
+             Entry::Occupied(e) => *e.get(),
+@@ -169,8 +185,19 @@ impl super::DeviceShared {
+                         attachment: vk_attachments.len() as u32,
+                         layout,
+                     });
+-                    let (load_op, store_op) = conv::map_attachment_ops(ops);
+-                    let (stencil_load_op, stencil_store_op) = conv::map_attachment_ops(stencil_ops);
++                    let (load_op, mut store_op) = conv::map_attachment_ops(ops);
++                    let (stencil_load_op, mut stencil_store_op) =
++                        conv::map_attachment_ops(stencil_ops);
++                    if let Some(depth_read_only) = depth_read_only {
++                        if depth_read_only {
++                            store_op = self.get_store_op_none();
++                        }
++                    }
++                    if let Some(stencil_read_only) = stencil_read_only {
++                        if stencil_read_only {
++                            stencil_store_op = self.get_store_op_none();
++                        }
++                    }
+                     let vk_attachment = vk::AttachmentDescription::default()
+                         .format(format)
+                         .samples(samples)
+@@ -1917,12 +1944,20 @@ impl crate::Device for super::Device {
+         }
+ 
+         let mut vk_depth_stencil = vk::PipelineDepthStencilStateCreateInfo::default();
++        let (mut depth_read_only, mut stencil_read_only) = (None, None);
+         if let Some(ref ds) = desc.depth_stencil {
++            let (_depth_read_only, _stencil_read_only) = (
++                ds.is_depth_read_only(),
++                ds.is_stencil_read_only(desc.primitive.cull_mode),
++            );
++            (depth_read_only, stencil_read_only) =
++                (Some(_depth_read_only), Some(_stencil_read_only));
+             let vk_format = self.shared.private_caps.map_texture_format(ds.format);
+-            let vk_layout = if ds.is_read_only(desc.primitive.cull_mode) {
+-                vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL
+-            } else {
+-                vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL
++            let vk_layout = match (_depth_read_only, _stencil_read_only) {
++                (true, true) => vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
++                (true, false) => vk::ImageLayout::DEPTH_READ_ONLY_STENCIL_ATTACHMENT_OPTIMAL,
++                (false, true) => vk::ImageLayout::DEPTH_ATTACHMENT_STENCIL_READ_ONLY_OPTIMAL,
++                (false, false) => vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+             };
+             compatible_rp_key.depth_stencil = Some(super::DepthStencilAttachmentKey {
+                 base: super::AttachmentKey::compatible(vk_format, vk_layout),
+@@ -2011,7 +2046,9 @@ impl crate::Device for super::Device {
+         let vk_dynamic_state =
+             vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
+ 
+-        let raw_pass = self.shared.make_render_pass(compatible_rp_key)?;
++        let raw_pass =
++            self.shared
++                .make_render_pass(compatible_rp_key, depth_read_only, stencil_read_only)?;
+ 
+         let vk_infos = [{
+             vk::GraphicsPipelineCreateInfo::default()
+diff --git a/wgpu-hal/src/vulkan/instance.rs b/wgpu-hal/src/vulkan/instance.rs
+index 8951115..05b3c5b 100644
+--- a/wgpu-hal/src/vulkan/instance.rs
++++ b/wgpu-hal/src/vulkan/instance.rs
+@@ -12,6 +12,20 @@ use arrayvec::ArrayVec;
+ use ash::{ext, khr, vk};
+ use parking_lot::RwLock;
+ 
++const SYNC_HAZARD_WRITE_AFTER_WRITE_SUPPRESS_PATTERNS: &[&str] = &[
++    "vkQueueSubmit(): WRITE_AFTER_WRITE hazard detected. \
++    vkCmdEndRenderPass (from VkCommandBuffer ", "submitted on the current VkQueue ",") writes to resource, \
++    which was previously written during an image layout transition initiated by vkCmdPipelineBarrier \
++    (from VkCommandBuffer ", "[(wgpu internal) Pre Pass] submitted on VkQueue ", "). \
++    \nThe current synchronization allows VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT accesses at \
++    VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, \
++    VK_ACCESS_2_SHADER_READ_BIT|VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT accesses at \
++    VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT accesses at \
++    VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT|VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, \
++    but to prevent this hazard, it must allow VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT \
++    accesses at VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT."
++];
++
+ unsafe extern "system" fn debug_utils_messenger_callback(
+     message_severity: vk::DebugUtilsMessageSeverityFlagsEXT,
+     message_type: vk::DebugUtilsMessageTypeFlagsEXT,
+@@ -80,6 +94,16 @@ unsafe extern "system" fn debug_utils_messenger_callback(
+         return vk::FALSE;
+     }
+ 
++    const SYNC_HAZARD_WRITE_AFTER_WRITE: i32 = 0x5c0ec5d6_u32 as i32;
++    if cd.message_id_number == SYNC_HAZARD_WRITE_AFTER_WRITE {
++        let msg = unsafe { cd.message_as_c_str() }
++            .unwrap_or(c"")
++            .to_string_lossy();
++        if sequential_match(&msg, SYNC_HAZARD_WRITE_AFTER_WRITE_SUPPRESS_PATTERNS) {
++            return vk::FALSE;
++        }
++    }
++
+     let level = match message_severity {
+         // We intentionally suppress info messages down to debug
+         // so that users are not innundated with info messages from the runtime.
+@@ -1042,3 +1066,38 @@ impl crate::Surface for super::Surface {
+         };
+     }
+ }
++
++fn sequential_match(msg: &str, patterns: &[&str]) -> bool {
++    let bytes = msg.as_bytes();
++    let mut cursor = 0;
++    let mut pat_idx = 0;
++    while cursor < bytes.len() && pat_idx < patterns.len() {
++        let pat = patterns[pat_idx];
++        if bytes[cursor..].starts_with(pat.as_bytes()) {
++            cursor += pat.len();
++            pat_idx += 1;
++        } else {
++            cursor += 1;
++        }
++    }
++    pat_idx == patterns.len()
++}
++
++#[test]
++fn test_sequential_match() {
++    assert!(sequential_match(
++    "vkQueueSubmit(): WRITE_AFTER_WRITE hazard detected. \
++    vkCmdEndRenderPass (from VkCommandBuffer 0x564b19230230 submitted on the current VkQueue 0x564b18df5520) \
++    writes to resource, which was previously written during an image layout transition \
++    initiated by vkCmdPipelineBarrier (from VkCommandBuffer 0x564b192196e0[(wgpu internal) Pre Pass] \
++    submitted on VkQueue 0x564b18df5520). \n\
++    The current synchronization allows VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT \
++    accesses at VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, \
++    VK_ACCESS_2_SHADER_READ_BIT|VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT \
++    accesses at VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT \
++    accesses at VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT|VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, \
++    but to prevent this hazard, it must allow VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT \
++    accesses at VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT.",
++        SYNC_HAZARD_WRITE_AFTER_WRITE_SUPPRESS_PATTERNS
++    ));
++}
+diff --git a/wgpu-hal/src/vulkan/mod.rs b/wgpu-hal/src/vulkan/mod.rs
+index 2fbb629..025f2d3 100644
+--- a/wgpu-hal/src/vulkan/mod.rs
++++ b/wgpu-hal/src/vulkan/mod.rs
+@@ -394,6 +394,23 @@ struct PrivateCapabilities {
+     /// these usages do not have as high of an alignment requirement using the buffer as
+     ///  a scratch buffer when building acceleration structures.
+     scratch_buffer_alignment: u32,
++
++    /// `get_raytracing_pipeline_group_data` requires both a group count and a data size.
++    /// The data size parameter is just this * the group count, so we store this to not
++    /// require an unnecessary parameter.
++    ray_tracing_pipeline_group_data_size: u32,
++
++    // `VK_ATTACHMENT_STORE_OP_NONE` provided by `VK_VERSION_1_3`.
++    store_op_none: bool,
++
++    /// `VK_ATTACHMENT_STORE_OP_NONE_KHR` provided by `VK_KHR_dynamic_rendering`, or `VK_KHR_load_store_op_none` (promoted to Vulkan 1.4).
++    store_op_none_khr: bool,
++
++    /// `VK_ATTACHMENT_STORE_OP_NONE_QCOM` provided by `VK_QCOM_render_pass_store_ops`.
++    store_op_none_qcom: bool,
++
++    /// `VK_ATTACHMENT_STORE_OP_NONE_EXT` provided by `VK_EXT_load_store_op_none`.
++    store_op_none_ext: bool,
+ }
+ 
+ bitflags::bitflags!(
+diff --git a/wgpu-types/src/render.rs b/wgpu-types/src/render.rs
+index 9256ea7..8c9d57e 100644
+--- a/wgpu-types/src/render.rs
++++ b/wgpu-types/src/render.rs
+@@ -864,12 +864,6 @@ impl DepthStencilState {
+     pub fn is_stencil_read_only(&self, cull_mode: Option<Face>) -> bool {
+         self.stencil.is_read_only(cull_mode)
+     }
+-
+-    /// Returns true if the state doesn't mutate either depth or stencil of the target.
+-    #[must_use]
+-    pub fn is_read_only(&self, cull_mode: Option<Face>) -> bool {
+-        self.is_depth_read_only() && self.is_stencil_read_only(cull_mode)
+-    }
+ }
+ 
+ /// Describes the depth/stencil attachment for render bundles.
+diff --git a/wgpu-types/src/texture.rs b/wgpu-types/src/texture.rs
+index c9440c0..f889644 100644
+--- a/wgpu-types/src/texture.rs
++++ b/wgpu-types/src/texture.rs
+@@ -212,7 +212,7 @@ bitflags::bitflags! {
+     #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+     #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+     #[cfg_attr(feature = "serde", serde(transparent))]
+-    pub struct TextureUses: u16 {
++    pub struct TextureUses: u32 {
+         /// The texture is in unknown state.
+         const UNINITIALIZED = 1 << 0;
+         /// Ready to present image to the surface.
+@@ -227,36 +227,45 @@ bitflags::bitflags! {
+         const RESOURCE = 1 << 4;
+         /// The color target of a renderpass.
+         const COLOR_TARGET = 1 << 5;
+-        /// Read-only depth stencil usage.
+-        const DEPTH_STENCIL_READ = 1 << 6;
+-        /// Read-write depth stencil usage
+-        const DEPTH_STENCIL_WRITE = 1 << 7;
++        /// Read-only depth usage.
++        const DEPTH_READ = 1 << 6;
++        /// Read-write depth usage
++        const DEPTH_WRITE = 1 << 7;
++        /// Read-only stencil usage.
++        const STENCIL_READ = 1 << 8;
++        /// Read-write stencil usage
++        const STENCIL_WRITE = 1 << 9;
+         /// Read-only storage texture usage. Corresponds to a UAV in d3d, so is exclusive, despite being read only.
+         /// cbindgen:ignore
+-        const STORAGE_READ_ONLY = 1 << 8;
++        const STORAGE_READ_ONLY = 1 << 10;
+         /// Write-only storage texture usage.
+         /// cbindgen:ignore
+-        const STORAGE_WRITE_ONLY = 1 << 9;
++        const STORAGE_WRITE_ONLY = 1 << 11;
+         /// Read-write storage texture usage.
+         /// cbindgen:ignore
+-        const STORAGE_READ_WRITE = 1 << 10;
++        const STORAGE_READ_WRITE = 1 << 12;
+         /// Image atomic enabled storage.
+         /// cbindgen:ignore
+-        const STORAGE_ATOMIC = 1 << 11;
++        const STORAGE_ATOMIC = 1 << 13;
+         /// Transient texture that may not have any backing memory. Not a resource state stored in the trackers, only used for passing down usages to create_texture.
+-        const TRANSIENT = 1 << 12;
++        const TRANSIENT = 1 << 14;
+         /// The combination of states that a texture may be in _at the same time_.
+         /// cbindgen:ignore
+-        const INCLUSIVE = Self::COPY_SRC.bits() | Self::RESOURCE.bits() | Self::DEPTH_STENCIL_READ.bits() | Self::STORAGE_READ_ONLY.bits();
++        const INCLUSIVE = Self::COPY_SRC.bits() | Self::RESOURCE.bits() | Self::DEPTH_READ.bits()| Self::STENCIL_READ.bits() | Self::STORAGE_READ_ONLY.bits();
+         /// The combination of states that a texture must exclusively be in.
+         /// cbindgen:ignore
+-        const EXCLUSIVE = Self::COPY_DST.bits() | Self::COLOR_TARGET.bits() | Self::DEPTH_STENCIL_WRITE.bits() | Self::STORAGE_WRITE_ONLY.bits() | Self::STORAGE_READ_WRITE.bits() | Self::STORAGE_ATOMIC.bits() | Self::PRESENT.bits();
++        const EXCLUSIVE = Self::COPY_DST.bits() | Self::COLOR_TARGET.bits() | Self::STORAGE_WRITE_ONLY.bits() | Self::STORAGE_READ_WRITE.bits() | Self::STORAGE_ATOMIC.bits() | Self::PRESENT.bits();
+ 
+         /// Flag used by the wgpu-core texture tracker to say a texture is in different states for every sub-resource
+-        const COMPLEX = 1 << 13;
++        const COMPLEX = 1 << 15;
+         /// Flag used by the wgpu-core texture tracker to say that the tracker does not know the state of the sub-resource.
+         /// This is different from UNINITIALIZED as that says the tracker does know, but the texture has not been initialized.
+-        const UNKNOWN = 1 << 14;
++        const UNKNOWN = 1 << 16;
++
++        /// Flag used by texture tracker to say the read-only depth aspect of texture is sampled.
++        const DEPTH_SAMPLED = 1 << 17;
++        /// Flag used by texture tracker to say the read-only stencil aspect of texture is sampled.
++        const STENCIL_SAMPLED = 1 << 18;
+     }
+ }
+ 
