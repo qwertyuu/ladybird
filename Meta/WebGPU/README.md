@@ -39,9 +39,10 @@ Apply it from the root of the matching `wgpu-native` checkout before building
 the DLL used by Ladybird. The WebGPU CTS shader parse/source cases pass with
 this patch.
 
-`naga-29.0.4-wgsl-pointer-validation.patch` backports two WGSL spec checks
-missing from Naga 29.0.4: storage pointers cannot use `write` without `read`,
-and pointers to atomic types are limited to `workgroup` or read-write
-`storage`. Apply it from the `naga/` directory of the matching wgpu 29.0.4
-source checkout before building wgpu-native. The CTS pointer validation family
-passes 198 tests, with 22 feature-dependent cases skipped.
+`naga-29.0.4-wgsl-pointer-validation.patch` backports WGSL atomic and pointer
+validation checks missing from Naga 29.0.4: storage access cannot be `write`
+only; atomics may only be instantiated in `workgroup` or read-write `storage`;
+atomic types cannot be loaded as ordinary values; and atomic pointers must use
+an allowed address space. Apply it from the `naga/` directory of the matching
+wgpu 29.0.4 source checkout before building wgpu-native. CTS passes for pointer
+validation (198 pass, 22 feature-dependent skips) and atomics (44 pass).

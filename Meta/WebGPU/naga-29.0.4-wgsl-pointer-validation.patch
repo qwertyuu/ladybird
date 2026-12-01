@@ -18,6 +18,62 @@ index 3ad1eea..d4d9e09 100644
 +                if access_mode == ir::StorageAccess::STORE {
 +                    return Err(Box::new(Error::InvalidStorageAccessMode(span)));
 +                }
+diff --git a/src/valid/expression.rs b/src/valid/expression.rs
+index 3972ca1..b0f42e6 100644
+--- a/src/valid/expression.rs
++++ b/src/valid/expression.rs
+@@ -25,0 +26,2 @@ pub enum ExpressionError {
++    #[error("Atomic values cannot be loaded or used as regular expression values")]
++    AtomicValueLoad,
+@@ -489,2 +491,5 @@ impl super::Validator {
+-                    Ti::Pointer { base, .. }
+-                        if self.types[base.index()]
++                    Ti::Pointer { base, .. } => {
++                        if matches!(module.types[base].inner, Ti::Atomic(_)) {
++                            return Err(ExpressionError::AtomicValueLoad);
++                        }
++                        if !self.types[base.index()]
+@@ -492 +497,5 @@ impl super::Validator {
+-                            .contains(TypeFlags::SIZED | TypeFlags::DATA) => {}
++                            .contains(TypeFlags::SIZED | TypeFlags::DATA)
++                        {
++                            return Err(ExpressionError::InvalidPointerType(pointer));
++                        }
++                    }
+diff --git a/src/valid/interface.rs b/src/valid/interface.rs
+index 98924cb..4817565 100644
+--- a/src/valid/interface.rs
++++ b/src/valid/interface.rs
+@@ -18,0 +19,2 @@ pub enum GlobalVariableError {
++    #[error("Atomic types may only be instantiated in `workgroup` or read-write `storage` address space, not `{0:?}`")]
++    InvalidAtomicAddressSpace(crate::AddressSpace),
+@@ -57,0 +60,13 @@ pub enum GlobalVariableError {
++fn type_contains_atomic(types: &UniqueArena<crate::Type>, handle: Handle<crate::Type>) -> bool {
++    match &types[handle].inner {
++        crate::TypeInner::Atomic(_) => true,
++        crate::TypeInner::Array { base, .. } | crate::TypeInner::BindingArray { base, .. } => {
++            type_contains_atomic(types, *base)
++        }
++        crate::TypeInner::Struct { members, .. } => members
++            .iter()
++            .any(|member| type_contains_atomic(types, member.ty)),
++        _ => false,
++    }
++}
++
+@@ -989,0 +1005,12 @@ impl super::Validator {
++        if type_contains_atomic(gctx.types, inner_ty) {
++            let valid_atomic_space = match var.space {
++                crate::AddressSpace::WorkGroup => true,
++                crate::AddressSpace::Storage { access } => {
++                    access.contains(crate::StorageAccess::LOAD | crate::StorageAccess::STORE)
++                }
++                _ => false,
++            };
++            if !valid_atomic_space {
++                return Err(GlobalVariableError::InvalidAtomicAddressSpace(var.space));
++            }
++        }
 diff --git a/src/valid/type.rs b/src/valid/type.rs
 index b78a18c..a72bbb0 100644
 --- a/src/valid/type.rs
