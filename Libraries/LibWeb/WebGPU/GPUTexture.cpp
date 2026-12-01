@@ -5,6 +5,7 @@
  */
 
 #include <LibWeb/WebGPU/GPUTexture.h>
+#include <LibWeb/WebGPU/GPUDevice.h>
 #include <LibWeb/WebGPU/Formats.h>
 
 namespace Web::WebGPU {
@@ -26,9 +27,9 @@ static WGPUTextureViewDimension view_dimension(Utf16String const& dimension)
 
 GC_DEFINE_ALLOCATOR(GPUTexture);
 
-GC::Ref<GPUTexture> GPUTexture::create(WGPUTexture handle)
+GC::Ref<GPUTexture> GPUTexture::create(WGPUTexture handle, u32 usage, GC::Ptr<GPUDevice> device)
 {
-    return GC::Heap::the().allocate<GPUTexture>(handle);
+    return GC::Heap::the().allocate<GPUTexture>(handle, usage, device);
 }
 
 GPUTexture::~GPUTexture()
@@ -39,6 +40,11 @@ GPUTexture::~GPUTexture()
 
 GC::Ref<GPUTextureView> GPUTexture::create_view(Bindings::GPUTextureViewDescriptor const& descriptor)
 {
+    if (!m_handle) {
+        if (m_device)
+            m_device->report_validation_error("Cannot create a view of an invalid texture"sv);
+        return GPUTextureView::create(nullptr);
+    }
     auto label = descriptor.label.to_utf8();
     WGPUTextureViewDescriptor backend_descriptor = {};
     backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());

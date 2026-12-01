@@ -6,4 +6,5 @@ interface GPUTextureUsage {
     const unsigned long TEXTURE_BINDING = 4;
     const unsigned long STORAGE_BINDING = 8;
     const unsigned long RENDER_ATTACHMENT = 16;
+    const unsigned long TRANSIENT_ATTACHMENT = 32;
 };

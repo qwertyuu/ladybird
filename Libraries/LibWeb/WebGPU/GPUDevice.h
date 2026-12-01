@@ -103,6 +103,7 @@ public:
     GC::Ref<GPURenderBundleEncoder> create_render_bundle_encoder(Bindings::GPURenderBundleEncoderDescriptor const&);
 
     WGPUDevice handle() const { return m_handle; }
+    void report_validation_error(ByteString message) { report_error_or_capture(WGPUErrorType_Validation, move(message)); }
 
 private:
     struct SyntheticError {

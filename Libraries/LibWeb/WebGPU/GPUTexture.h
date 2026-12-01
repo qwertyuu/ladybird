@@ -9,10 +9,13 @@
 #include <LibGC/Heap.h>
 #include <LibWeb/Bindings/GPUTexture.h>
 #include <LibWeb/Bindings/Wrappable.h>
+#include <LibGC/Ptr.h>
 #include <LibWeb/WebGPU/Backend.h>
 #include <LibWeb/WebGPU/GPUTextureView.h>
 
 namespace Web::WebGPU {
+
+class GPUDevice;
 
 // https://www.w3.org/TR/webgpu/#gputexture
 class GPUTexture final : public Bindings::GCAllocatedWrappable {
@@ -20,7 +23,7 @@ class GPUTexture final : public Bindings::GCAllocatedWrappable {
     GC_DECLARE_ALLOCATOR(GPUTexture);
 
 public:
-    static GC::Ref<GPUTexture> create(WGPUTexture);
+    static GC::Ref<GPUTexture> create(WGPUTexture, u32 usage = 0, GC::Ptr<GPUDevice> device = {});
     virtual ~GPUTexture() override;
 
     Utf16String label() const { return m_label; }
@@ -30,7 +33,7 @@ public:
     u32 depth_or_array_layers() const { return wgpuTextureGetDepthOrArrayLayers(m_handle); }
     u32 mip_level_count() const { return wgpuTextureGetMipLevelCount(m_handle); }
     u32 sample_count() const { return wgpuTextureGetSampleCount(m_handle); }
-    u32 usage() const { return wgpuTextureGetUsage(m_handle); }
+    u32 usage() const { return m_usage; }
     Utf16String dimension() const;
     Utf16String format() const;
     GC::Ref<GPUTextureView> create_view(Bindings::GPUTextureViewDescriptor const&);
@@ -43,12 +46,16 @@ public:
     WGPUTexture handle() const { return m_handle; }
 
 private:
-    explicit GPUTexture(WGPUTexture handle)
+    explicit GPUTexture(WGPUTexture handle, u32 usage, GC::Ptr<GPUDevice> device)
         : m_handle(handle)
+        , m_usage(usage)
+        , m_device(device)
     {
     }
 
     WGPUTexture m_handle { nullptr };
+    u32 m_usage { 0 };
+    GC::Ptr<GPUDevice> m_device;
     Utf16String m_label;
 };
 

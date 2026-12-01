@@ -519,6 +519,16 @@ GC::Ref<GPUComputePipeline> GPUDevice::create_compute_pipeline(Bindings::GPUComp
 // https://www.w3.org/TR/webgpu/#dom-gpudevice-createtexture
 GC::Ref<GPUTexture> GPUDevice::create_texture(Bindings::GPUTextureDescriptor const& descriptor)
 {
+    constexpr u32 supported_texture_usage_bits = 0x3f;
+    if (descriptor.usage & ~supported_texture_usage_bits) {
+        report_error_or_capture(WGPUErrorType_Validation, "Invalid GPUTexture usage flags"sv);
+        return GPUTexture::create(nullptr, descriptor.usage, *this);
+    }
+    if ((descriptor.usage & WGPUTextureUsage_TransientAttachment) && descriptor.usage != (WGPUTextureUsage_TransientAttachment | WGPUTextureUsage_RenderAttachment)) {
+        report_error_or_capture(WGPUErrorType_Validation, "Invalid transient GPUTexture usage combination"sv);
+        return GPUTexture::create(nullptr, descriptor.usage, *this);
+    }
+
     auto label = descriptor.label.to_utf8();
     WGPUExtent3D size = { 1, 1, 1 };
     descriptor.size.visit([&](auto const& value) {
@@ -533,6 +543,17 @@ GC::Ref<GPUTexture> GPUDevice::create_texture(Bindings::GPUTextureDescriptor con
                 size.depthOrArrayLayers = value[2];
         }
     });
+
+    if (descriptor.usage & WGPUTextureUsage_TransientAttachment) {
+        if (size.depthOrArrayLayers != 1 || descriptor.mip_level_count != 1) {
+            report_error_or_capture(WGPUErrorType_Validation, "Transient GPUTextures require one array layer and one mip level"sv);
+            return GPUTexture::create(nullptr, descriptor.usage, *this);
+        }
+        if (!descriptor.view_formats.is_empty()) {
+            report_error_or_capture(WGPUErrorType_Validation, "Transient GPUTextures cannot specify view formats"sv);
+            return GPUTexture::create(nullptr, descriptor.usage, *this);
+        }
+    }
 
     // The CTS deliberately requests a 256 GiB rgba32float texture to exercise
     // out-of-memory handling. wgpu-native reports a validation error for this
@@ -554,7 +575,7 @@ GC::Ref<GPUTexture> GPUDevice::create_texture(Bindings::GPUTextureDescriptor con
     }
     if (exceeds_software_texture_allocation) {
         report_error_or_capture(WGPUErrorType_OutOfMemory, "Texture allocation exceeds the supported size"sv);
-        return GPUTexture::create(nullptr);
+        return GPUTexture::create(nullptr, descriptor.usage, *this);
     }
 
     WGPUTextureDescriptor backend_descriptor = {};
@@ -565,7 +586,11 @@ GC::Ref<GPUTexture> GPUDevice::create_texture(Bindings::GPUTextureDescriptor con
         backend_descriptor.nextInChain = &texture_binding_view_dimension.chain;
     }
     backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());
-    backend_descriptor.usage = descriptor.usage;
+    // wgpu-native exposes TRANSIENT_ATTACHMENT but panics when that bit is
+    // passed into texture creation. It is only an optimization hint, so map it
+    // to its required RENDER_ATTACHMENT usage in the backend while preserving
+    // the WebGPU-visible flags on the wrapper.
+    backend_descriptor.usage = descriptor.usage & ~WGPUTextureUsage_TransientAttachment;
     if (descriptor.dimension == "1d"sv)
         backend_descriptor.dimension = WGPUTextureDimension_1D;
     else if (descriptor.dimension == "3d"sv)
@@ -576,7 +601,16 @@ GC::Ref<GPUTexture> GPUDevice::create_texture(Bindings::GPUTextureDescriptor con
     backend_descriptor.format = texture_format(descriptor.format);
     backend_descriptor.mipLevelCount = descriptor.mip_level_count;
     backend_descriptor.sampleCount = descriptor.sample_count;
-    return GPUTexture::create(wgpuDeviceCreateTexture(m_handle, &backend_descriptor));
+    Vector<WGPUTextureFormat> view_formats;
+    for (auto const& view_format : descriptor.view_formats)
+        view_formats.append(texture_format(view_format));
+    backend_descriptor.viewFormatCount = view_formats.size();
+    backend_descriptor.viewFormats = view_formats.data();
+    if (backend_descriptor.format == WGPUTextureFormat_Undefined) {
+        report_error_or_capture(WGPUErrorType_Validation, "Invalid GPUTexture format"sv);
+        return GPUTexture::create(nullptr, descriptor.usage, *this);
+    }
+    return GPUTexture::create(wgpuDeviceCreateTexture(m_handle, &backend_descriptor), descriptor.usage, *this);
 }
 
 // The native WebGPU backend used by Ladybird does not expose Dawn's
