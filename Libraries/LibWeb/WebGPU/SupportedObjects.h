@@ -101,6 +101,13 @@ inline GC::Ref<JS::Object> make_supported_limits(JS::Realm& realm, WGPULimits co
     GPU_LIMIT_U32_DEFAULT(maxStorageBuffersPerShaderStage, 8)
     GPU_LIMIT_U32_DEFAULT(maxStorageTexturesPerShaderStage, 4)
     GPU_LIMIT_U32_DEFAULT(maxUniformBuffersPerShaderStage, 12)
+    // The WebGPU specification fixes these resource limits. Some native
+    // adapters expose larger descriptor counts than WebGPU permits.
+    limits.maxSampledTexturesPerShaderStage = min<u32>(limits.maxSampledTexturesPerShaderStage, 16);
+    limits.maxSamplersPerShaderStage = min<u32>(limits.maxSamplersPerShaderStage, 16);
+    limits.maxStorageBuffersPerShaderStage = min<u32>(limits.maxStorageBuffersPerShaderStage, 8);
+    limits.maxStorageTexturesPerShaderStage = min<u32>(limits.maxStorageTexturesPerShaderStage, 4);
+    limits.maxUniformBuffersPerShaderStage = min<u32>(limits.maxUniformBuffersPerShaderStage, 12);
     GPU_LIMIT_U64_DEFAULT(maxUniformBufferBindingSize, 65536)
     GPU_LIMIT_U64_DEFAULT(maxStorageBufferBindingSize, 134217728)
     GPU_LIMIT_U32_DEFAULT(minUniformBufferOffsetAlignment, 256)

@@ -197,8 +197,19 @@ void GPUAdapter::request_device(Optional<GPUDeviceDescriptor> const& descriptor,
             if (limit.has<Empty>())
                 continue;
             auto value = limit.get<WebIDL::UnsignedLongLong>();
+            bool exceeds_webgpu_binding_limit =
+                (key == "maxSampledTexturesPerShaderStage"_utf16 && value > 16)
+                || (key == "maxSamplersPerShaderStage"_utf16 && value > 16)
+                || (key == "maxStorageBuffersPerShaderStage"_utf16 && value > 8)
+                || (key == "maxStorageBuffersInVertexStage"_utf16 && value > 8)
+                || (key == "maxStorageBuffersInFragmentStage"_utf16 && value > 8)
+                || (key == "maxStorageTexturesPerShaderStage"_utf16 && value > 4)
+                || (key == "maxStorageTexturesInVertexStage"_utf16 && value > 4)
+                || (key == "maxStorageTexturesInFragmentStage"_utf16 && value > 4)
+                || (key == "maxUniformBuffersPerShaderStage"_utf16 && value > 12);
             if (((key == "maxBufferSize"_utf16 && value > 268435456)
                     || (key == "maxStorageBufferBindingSize"_utf16 && value > 134217728))
+                || exceeds_webgpu_binding_limit
                 || !set_required_limit(required_limits, key, value)) {
                 WebIDL::reject_promise(realm, promise, WebIDL::OperationError::create(realm, Utf16String::formatted("Invalid required limit: {} ({})", key, limit.get<WebIDL::UnsignedLongLong>())));
                 return;
