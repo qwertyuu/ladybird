@@ -1,5 +1,7 @@
 // https://www.w3.org/TR/webgpu/#gpudevice
 
+enum GPUErrorFilter { "validation", "out-of-memory", "internal" };
+
 dictionary GPUShaderModuleDescriptor {
     USVString label = "";
     required USVString code;
@@ -211,7 +213,7 @@ interface GPUDevice : EventTarget {
     attribute USVString label;
     [SameObject] readonly attribute GPUQueue queue;
     undefined destroy();
-    undefined pushErrorScope(DOMString filter);
+    undefined pushErrorScope(GPUErrorFilter filter);
     [NewObject, CreatesPromise] Promise<object?> popErrorScope();
 
     [NewObject] GPUBuffer createBuffer(GPUBufferDescriptor descriptor);

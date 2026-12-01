@@ -52,7 +52,7 @@ public:
     void set_label(Utf16String label) { m_label = move(label); }
     GC::Ref<GPUQueue> queue() const { return *m_queue; }
     void destroy();
-    void push_error_scope(Utf16String const& filter);
+    void push_error_scope(Bindings::GPUErrorFilter filter);
     void pop_error_scope(GC::Ref<WebIDL::Promise>);
 
     GC::Ref<GPUBuffer> create_buffer(Bindings::GPUBufferDescriptor const&);

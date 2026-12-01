@@ -120,9 +120,20 @@ GC::Ptr<WebIDL::CallbackType> GPUDevice::onuncapturederror()
     return event_handler_attribute(Utf16FlyString::from_utf8_without_validation({ "uncapturederror", sizeof("uncapturederror") - 1 }));
 }
 
-void GPUDevice::push_error_scope(Utf16String const& filter)
+void GPUDevice::push_error_scope(Bindings::GPUErrorFilter filter)
 {
-    auto backend_filter = filter == "out-of-memory"_utf16 ? WGPUErrorFilter_OutOfMemory : filter == "internal"_utf16 ? WGPUErrorFilter_Internal : WGPUErrorFilter_Validation;
+    auto backend_filter = WGPUErrorFilter_Validation;
+    switch (filter) {
+    case Bindings::GPUErrorFilter::Validation:
+        backend_filter = WGPUErrorFilter_Validation;
+        break;
+    case Bindings::GPUErrorFilter::OutOfMemory:
+        backend_filter = WGPUErrorFilter_OutOfMemory;
+        break;
+    case Bindings::GPUErrorFilter::Internal:
+        backend_filter = WGPUErrorFilter_Internal;
+        break;
+    }
     wgpuDevicePushErrorScope(m_handle, backend_filter);
     ++m_error_scope_count;
 }
