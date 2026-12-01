@@ -372,6 +372,16 @@ GC::Ref<GPUBindGroupLayout> GPUDevice::create_bind_group_layout(Bindings::GPUBin
     Vector<WGPUBindGroupLayoutEntry> entries;
     Vector<u32> external_texture_bindings;
     for (auto const& entry : descriptor.entries) {
+        auto binding_layout_count = entry.buffer.has_value()
+            + entry.sampler.has_value()
+            + entry.texture.has_value()
+            + entry.storage_texture.has_value()
+            + entry.external_texture.has_value();
+        if (binding_layout_count != 1) {
+            report_error_or_capture(WGPUErrorType_Validation, "A GPUBindGroupLayoutEntry must specify exactly one binding layout"sv);
+            return GPUBindGroupLayout::create(nullptr);
+        }
+
         WGPUBindGroupLayoutEntry backend_entry = {};
         backend_entry.binding = entry.binding;
         backend_entry.visibility = entry.visibility;
