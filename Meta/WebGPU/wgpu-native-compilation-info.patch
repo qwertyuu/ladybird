@@ -12,7 +12,7 @@ index 2cbdd39..ea5f430 100644
  #! ### Logging & Tracing
  # --------------------------------------------------------------------
 diff --git a/src/lib.rs b/src/lib.rs
-index e725738..a74a111 100644
+index e725738..1d595a6 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -314,6 +314,8 @@ impl Drop for WGPUSamplerImpl {
@@ -39,11 +39,16 @@ index e725738..a74a111 100644
              }));
          }
      };
-@@ -2489,6 +2494,16 @@ unsafe fn create_shader_module_impl(
+@@ -2489,6 +2494,21 @@ unsafe fn create_shader_module_impl(
  
      let (shader_module_id, error) =
          context.device_create_shader_module(device_id, &desc, source, None);
-+    let compilation_message = error.as_ref().map(ToString::to_string);
++    let compilation_message = error.as_ref().and_then(|error| match error {
++        wgc::pipeline::CreateShaderModuleError::Parsing(_) | wgc::pipeline::CreateShaderModuleError::Validation(_) => {
++            Some(error.to_string())
++        }
++        _ => None,
++    });
 +    let compilation_location = error.as_ref().and_then(|error| match error {
 +        wgc::pipeline::CreateShaderModuleError::Parsing(shader_error) => {
 +            shader_error.inner.location(&shader_error.source)
@@ -56,7 +61,7 @@ index e725738..a74a111 100644
      if let Some(cause) = error {
          handle_error(error_sink, cause, desc.label, fn_ident);
      }
-@@ -2496,9 +2511,48 @@ unsafe fn create_shader_module_impl(
+@@ -2496,9 +2516,48 @@ unsafe fn create_shader_module_impl(
      Arc::into_raw(Arc::new(WGPUShaderModuleImpl {
          context: context.clone(),
          id: Some(shader_module_id),
@@ -105,7 +110,7 @@ index e725738..a74a111 100644
  #[no_mangle]
  pub unsafe extern "C" fn wgpuDeviceCreateShaderModule(
      device: native::WGPUDevice,
-@@ -4555,6 +4609,8 @@ pub unsafe extern "C" fn wgpuDeviceCreateShaderModuleSpirV(
+@@ -4555,6 +4614,8 @@ pub unsafe extern "C" fn wgpuDeviceCreateShaderModuleSpirV(
      Arc::into_raw(Arc::new(WGPUShaderModuleImpl {
          context: context.clone(),
          id: Some(shader_module_id),
