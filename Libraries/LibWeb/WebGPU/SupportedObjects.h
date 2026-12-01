@@ -15,15 +15,55 @@
 
 namespace Web::WebGPU {
 
-// No optional features are enabled on devices yet; only the core feature level is advertised.
+struct WebGPUFeature {
+    StringView name;
+    WGPUFeatureName backend_name;
+};
+
+inline constexpr WebGPUFeature webgpu_features[] = {
+    { "depth-clip-control"sv, WGPUFeatureName_DepthClipControl },
+    { "depth32float-stencil8"sv, WGPUFeatureName_Depth32FloatStencil8 },
+    { "texture-compression-bc"sv, WGPUFeatureName_TextureCompressionBC },
+    { "texture-compression-bc-sliced-3d"sv, WGPUFeatureName_TextureCompressionBCSliced3D },
+    { "texture-compression-etc2"sv, WGPUFeatureName_TextureCompressionETC2 },
+    { "texture-compression-astc"sv, WGPUFeatureName_TextureCompressionASTC },
+    { "texture-compression-astc-sliced-3d"sv, WGPUFeatureName_TextureCompressionASTCSliced3D },
+    { "timestamp-query"sv, WGPUFeatureName_TimestampQuery },
+    { "indirect-first-instance"sv, WGPUFeatureName_IndirectFirstInstance },
+    { "shader-f16"sv, WGPUFeatureName_ShaderF16 },
+    { "rg11b10ufloat-renderable"sv, WGPUFeatureName_RG11B10UfloatRenderable },
+    { "bgra8unorm-storage"sv, WGPUFeatureName_BGRA8UnormStorage },
+    { "float32-filterable"sv, WGPUFeatureName_Float32Filterable },
+    { "float32-blendable"sv, WGPUFeatureName_Float32Blendable },
+    { "clip-distances"sv, WGPUFeatureName_ClipDistances },
+    { "dual-source-blending"sv, WGPUFeatureName_DualSourceBlending },
+    { "subgroups"sv, WGPUFeatureName_Subgroups },
+    { "texture-formats-tier1"sv, WGPUFeatureName_TextureFormatsTier1 },
+    { "texture-formats-tier2"sv, WGPUFeatureName_TextureFormatsTier2 },
+    { "primitive-index"sv, WGPUFeatureName_PrimitiveIndex },
+    { "texture-component-swizzle"sv, WGPUFeatureName_TextureComponentSwizzle },
+};
+
+inline Optional<WGPUFeatureName> backend_feature_name(Utf16String const& name)
+{
+    auto utf8_name = name.to_utf8();
+    for (auto const& feature : webgpu_features) {
+        if (utf8_name.bytes_as_string_view() == feature.name)
+            return feature.backend_name;
+    }
+    return {};
+}
+
+// The core feature level is always enabled. Optional features are exposed only
+// when the native adapter or device reports support for them.
 inline GC::Ref<JS::Object> make_supported_features(JS::Realm& realm, WGPUAdapter adapter)
 {
     auto set = JS::Set::create(realm);
     set->set_add(JS::PrimitiveString::create(realm.vm(), "core-features-and-limits"_utf16));
-    if (wgpuAdapterHasFeature(adapter, WGPUFeatureName_TimestampQuery))
-        set->set_add(JS::PrimitiveString::create(realm.vm(), "timestamp-query"_utf16));
-    if (wgpuAdapterHasFeature(adapter, WGPUFeatureName_PrimitiveIndex))
-        set->set_add(JS::PrimitiveString::create(realm.vm(), "primitive-index"_utf16));
+    for (auto const& feature : webgpu_features) {
+        if (wgpuAdapterHasFeature(adapter, feature.backend_name))
+            set->set_add(JS::PrimitiveString::create(realm.vm(), Utf16String::from_utf8(feature.name)));
+    }
     return set;
 }
 
@@ -31,10 +71,10 @@ inline GC::Ref<JS::Object> make_supported_features(JS::Realm& realm, WGPUDevice 
 {
     auto set = JS::Set::create(realm);
     set->set_add(JS::PrimitiveString::create(realm.vm(), "core-features-and-limits"_utf16));
-    if (wgpuDeviceHasFeature(device, WGPUFeatureName_TimestampQuery))
-        set->set_add(JS::PrimitiveString::create(realm.vm(), "timestamp-query"_utf16));
-    if (wgpuDeviceHasFeature(device, WGPUFeatureName_PrimitiveIndex))
-        set->set_add(JS::PrimitiveString::create(realm.vm(), "primitive-index"_utf16));
+    for (auto const& feature : webgpu_features) {
+        if (wgpuDeviceHasFeature(device, feature.backend_name))
+            set->set_add(JS::PrimitiveString::create(realm.vm(), Utf16String::from_utf8(feature.name)));
+    }
     return set;
 }
 

@@ -71,13 +71,9 @@ void GPUAdapter::request_device(Optional<GPUDeviceDescriptor> const& descriptor,
     Vector<WGPUFeatureName> required_features;
     if (descriptor.has_value()) {
         for (auto const& feature : descriptor->required_features) {
-            Optional<WGPUFeatureName> backend_feature;
-            if (feature == "timestamp-query"_utf16)
-                backend_feature = WGPUFeatureName_TimestampQuery;
-            else if (feature == "primitive-index"_utf16)
-                backend_feature = WGPUFeatureName_PrimitiveIndex;
-            else if (feature == "core-features-and-limits"_utf16)
+            if (feature == "core-features-and-limits"_utf16)
                 continue;
+            auto backend_feature = backend_feature_name(feature);
 
             // WebGPU rejects a device request when it asks for a feature that
             // the adapter does not advertise. Silently dropping unknown or
