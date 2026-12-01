@@ -2,57 +2,30 @@ diff --git a/src/front/wgsl/error.rs b/src/front/wgsl/error.rs
 index ec7de54..b099aa3 100644
 --- a/src/front/wgsl/error.rs
 +++ b/src/front/wgsl/error.rs
-@@ -186,6 +186,7 @@ pub(crate) enum Error<'a> {
-     BadNumber(Span, NumberError),
-     BadMatrixScalarKind(Span, Scalar),
-     BadAccessor(Span),
+@@ -188,0 +189 @@ pub(crate) enum Error<'a> {
 +    InvalidStorageAccessMode(Span),
-     BadTexture(Span),
-     BadTypeCast {
-         span: Span,
-@@ -586,6 +587,11 @@ impl<'a> Error<'a> {
-                 labels: vec![(accessor_span, "invalid accessor".into())],
-                 notes: vec![],
-             },
+@@ -588,0 +590,5 @@ impl<'a> Error<'a> {
 +            Error::InvalidStorageAccessMode(span) => ParseError {
 +                message: "storage access mode must be `read` or `read_write`".into(),
 +                labels: vec![(span, "`write` is not a valid storage access mode".into())],
 +                notes: vec![],
 +            },
-             Error::UnknownIdent(ident_span, ident) => ParseError {
-                 message: format!("no definition in scope for identifier: `{ident}`"),
-                 labels: vec![(ident_span, "unknown identifier".into())],
 diff --git a/src/front/wgsl/lower/template_list.rs b/src/front/wgsl/lower/template_list.rs
 index 3ad1eea..d4d9e09 100644
 --- a/src/front/wgsl/lower/template_list.rs
 +++ b/src/front/wgsl/lower/template_list.rs
-@@ -157,6 +157,9 @@ impl<'iter, 'source> TemplateListIter<'iter, 'source> {
-             if let Some(expr) = self.template_list.next() {
-                 let (enumerant, span) = ctx.enumerant(*expr)?;
-                 let access_mode = conv::map_access_mode(enumerant, span)?;
+@@ -159,0 +160,3 @@ impl<'iter, 'source> TemplateListIter<'iter, 'source> {
 +                if access_mode == ir::StorageAccess::STORE {
 +                    return Err(Box::new(Error::InvalidStorageAccessMode(span)));
 +                }
-                 *access = access_mode;
-             } else {
-                 // defaulting to `read`
 diff --git a/src/valid/type.rs b/src/valid/type.rs
 index b78a18c..a72bbb0 100644
 --- a/src/valid/type.rs
 +++ b/src/valid/type.rs
-@@ -118,6 +118,8 @@ pub enum TypeError {
-         base: Handle<crate::Type>,
-         space: crate::AddressSpace,
-     },
+@@ -120,0 +121,2 @@ pub enum TypeError {
 +    #[error("Atomic types may only be pointed to in the `workgroup` or read-write `storage` address space, not `{0:?}`")]
 +    InvalidAtomicPointerAddressSpace(crate::AddressSpace),
-     #[error("Expected data type, found {0:?}")]
-     InvalidData(Handle<crate::Type>),
-     #[error("Base type {0:?} for the array is invalid")]
-@@ -491,6 +493,19 @@ impl super::Validator {
-             Ti::Pointer { base, space } => {
-                 use crate::AddressSpace as As;
- 
+@@ -493,0 +496,13 @@ impl super::Validator {
 +                if matches!(gctx.types[base].inner, Ti::Atomic(_)) {
 +                    let valid_atomic_space = match space {
 +                        As::WorkGroup => true,
@@ -66,6 +39,3 @@ index b78a18c..a72bbb0 100644
 +                    }
 +                }
 +
-                 let base_info = &self.types[base.index()];
-                 if !base_info.flags.contains(TypeFlags::DATA) {
-                     return Err(TypeError::InvalidPointerBase(base));
