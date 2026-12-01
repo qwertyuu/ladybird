@@ -104,6 +104,11 @@ public:
     WGPUDevice handle() const { return m_handle; }
 
 private:
+    struct SyntheticError {
+        WGPUErrorType type;
+        ByteString message;
+    };
+
     GPUDevice(JS::Realm&, WGPUDevice, std::shared_ptr<GPUDeviceErrorContext>);
     virtual void visit_edges(Cell::Visitor&) override;
 
@@ -116,7 +121,7 @@ private:
     GC::Ptr<GPUDeviceLostInfo> m_lost_info;
     size_t m_error_scope_count { 0 };
     Vector<Bindings::GPUErrorFilter> m_error_scope_filters;
-    Vector<Optional<ByteString>> m_error_scope_validation_errors;
+    Vector<Optional<SyntheticError>> m_synthetic_error_scope_errors;
     bool m_is_destroyed { false };
     GC::Ptr<JS::Object> m_features;
     GC::Ptr<JS::Object> m_limits;

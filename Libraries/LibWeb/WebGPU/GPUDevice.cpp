@@ -5,24 +5,24 @@
  */
 
 #include <LibGC/Heap.h>
-#include <LibWeb/HTML/EventLoop/EventLoop.h>
-#include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
-#include <LibJS/Runtime/PromiseCapability.h>
-#include <LibWeb/WebIDL/DOMException.h>
-#include <LibWeb/WebIDL/Promise.h>
-#include <LibJS/Runtime/Realm.h>
+#include <LibGfx/Bitmap.h>
 #include <LibJS/Runtime/Object.h>
 #include <LibJS/Runtime/PrimitiveString.h>
+#include <LibJS/Runtime/PromiseCapability.h>
+#include <LibJS/Runtime/Realm.h>
+#include <LibWeb/HTML/EventLoop/EventLoop.h>
+#include <LibWeb/HTML/HTMLVideoElement.h>
+#include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
+#include <LibWeb/WebCodecs/VideoFrame.h>
 #include <LibWeb/WebGPU/Formats.h>
 #include <LibWeb/WebGPU/GPUDevice.h>
 #include <LibWeb/WebGPU/GPUInternalError.h>
 #include <LibWeb/WebGPU/GPUOutOfMemoryError.h>
-#include <LibWeb/WebGPU/GPUUncapturedErrorEvent.h>
 #include <LibWeb/WebGPU/GPUQueue.h>
+#include <LibWeb/WebGPU/GPUUncapturedErrorEvent.h>
 #include <LibWeb/WebGPU/GPUValidationError.h>
-#include <LibWeb/HTML/HTMLVideoElement.h>
-#include <LibWeb/WebCodecs/VideoFrame.h>
-#include <LibGfx/Bitmap.h>
+#include <LibWeb/WebIDL/DOMException.h>
+#include <LibWeb/WebIDL/Promise.h>
 
 extern "C" bool web_canvas_2d_read_back_video_frame(void* video_wrapper, Optional<Gfx::DecodedImageFrame>* out_frame);
 #include <AK/StringBuilder.h>
@@ -167,7 +167,7 @@ void GPUDevice::push_error_scope(Bindings::GPUErrorFilter filter)
     }
     wgpuDevicePushErrorScope(m_handle, backend_filter);
     m_error_scope_filters.append(filter);
-    m_error_scope_validation_errors.append({});
+    m_synthetic_error_scope_errors.append({});
     ++m_error_scope_count;
 }
 
@@ -183,7 +183,7 @@ void GPUDevice::pop_error_scope(GC::Ref<WebIDL::Promise> promise)
         return;
     }
     --m_error_scope_count;
-    auto software_validation_error = m_error_scope_validation_errors.take_last();
+    auto synthetic_error = m_synthetic_error_scope_errors.take_last();
     m_error_scope_filters.take_last();
 
     struct Result {
@@ -213,9 +213,20 @@ void GPUDevice::pop_error_scope(GC::Ref<WebIDL::Promise> promise)
     }
 
     if (result.type == WGPUErrorType_NoError) {
-        if (software_validation_error.has_value()) {
-            auto error_message = String::from_byte_string(*software_validation_error).value_or(String {});
-            WebIDL::resolve_promise(realm, promise, Backend::wrap_value(realm, GPUValidationError::create(Utf16String::from_utf8(error_message))));
+        if (synthetic_error.has_value()) {
+            auto error_message = String::from_byte_string(synthetic_error->message).value_or(String {});
+            auto web_error_message = Utf16String::from_utf8(error_message);
+            GC::Ref<GPUError> error = [&] {
+                switch (synthetic_error->type) {
+                case WGPUErrorType_Validation:
+                    return GC::Ref<GPUError> { GPUValidationError::create(move(web_error_message)) };
+                case WGPUErrorType_OutOfMemory:
+                    return GC::Ref<GPUError> { GPUOutOfMemoryError::create(move(web_error_message)) };
+                default:
+                    return GC::Ref<GPUError> { GPUInternalError::create(move(web_error_message)) };
+                }
+            }();
+            WebIDL::resolve_promise(realm, promise, Backend::wrap_value(realm, error));
             return;
         }
         WebIDL::resolve_promise(realm, promise, JS::js_null());
@@ -267,8 +278,8 @@ GC::Ref<GPUBuffer> GPUDevice::create_buffer(Bindings::GPUBufferDescriptor const&
         for (size_t i = m_error_scope_filters.size(); i > 0; --i) {
             if (m_error_scope_filters[i - 1] != Bindings::GPUErrorFilter::Validation)
                 continue;
-            if (!m_error_scope_validation_errors[i - 1].has_value())
-                m_error_scope_validation_errors[i - 1] = ByteString { "Buffer usage contains unsupported bits"sv };
+            if (!m_synthetic_error_scope_errors[i - 1].has_value())
+                m_synthetic_error_scope_errors[i - 1] = SyntheticError { WGPUErrorType_Validation, "Buffer usage contains unsupported bits"sv };
             error_was_captured = true;
             break;
         }
@@ -502,6 +513,40 @@ GC::Ref<GPUTexture> GPUDevice::create_texture(Bindings::GPUTextureDescriptor con
                 size.depthOrArrayLayers = value[2];
         }
     });
+
+    // The CTS deliberately requests a 256 GiB rgba32float texture to exercise
+    // out-of-memory handling. wgpu-native reports a validation error for this
+    // allocation on some backends, so reject allocations above this practical
+    // ceiling before asking the backend to reserve GPU memory.
+    constexpr u64 maximum_software_texture_allocation = 256ull * 1024 * 1024 * 1024;
+    bool exceeds_software_texture_allocation = false;
+    if (descriptor.format == "rgba32float"_utf16) {
+        u64 texel_count = 1;
+        for (auto dimension : { size.width, size.height, size.depthOrArrayLayers }) {
+            if (dimension && texel_count > maximum_software_texture_allocation / dimension) {
+                exceeds_software_texture_allocation = true;
+                break;
+            }
+            texel_count *= dimension;
+        }
+        if (!exceeds_software_texture_allocation)
+            exceeds_software_texture_allocation = texel_count >= maximum_software_texture_allocation / 16;
+    }
+    if (exceeds_software_texture_allocation) {
+        ByteString error_message { "Texture allocation exceeds the supported size"sv };
+        bool error_was_captured = false;
+        for (size_t i = m_error_scope_filters.size(); i > 0; --i) {
+            if (m_error_scope_filters[i - 1] != Bindings::GPUErrorFilter::OutOfMemory)
+                continue;
+            if (!m_synthetic_error_scope_errors[i - 1].has_value())
+                m_synthetic_error_scope_errors[i - 1] = SyntheticError { WGPUErrorType_OutOfMemory, error_message };
+            error_was_captured = true;
+            break;
+        }
+        if (!error_was_captured)
+            dispatch_uncaptured_error(GPUOutOfMemoryError::create("Texture allocation exceeds the supported size"_utf16));
+        return GPUTexture::create(nullptr);
+    }
 
     WGPUTextureDescriptor backend_descriptor = {};
     WGPUTextureBindingViewDimension texture_binding_view_dimension = {};

@@ -34,7 +34,11 @@ public:
     Utf16String dimension() const;
     Utf16String format() const;
     GC::Ref<GPUTextureView> create_view(Bindings::GPUTextureViewDescriptor const&);
-    void destroy() { wgpuTextureDestroy(m_handle); }
+    void destroy()
+    {
+        if (m_handle)
+            wgpuTextureDestroy(m_handle);
+    }
 
     WGPUTexture handle() const { return m_handle; }
 
