@@ -111,6 +111,9 @@ inline GC::Ref<JS::Object> make_supported_limits(JS::Realm& realm, WGPULimits co
     // fails buffer creation at that limit with a validation error. Expose and
     // request the WebGPU default instead, which the backend can reliably honor.
     limits.maxBufferSize = min<u64>(limits.maxBufferSize, 268435456);
+    // Keep storage binding ranges within the default-sized buffer this backend
+    // can create reliably, even when it advertises larger adapter limits.
+    limits.maxStorageBufferBindingSize = min<u64>(limits.maxStorageBufferBindingSize, 134217728);
     GPU_LIMIT_U32_DEFAULT(maxVertexAttributes, 16)
     GPU_LIMIT_U32_DEFAULT(maxVertexBufferArrayStride, 2048)
     GPU_LIMIT_U32_DEFAULT(maxInterStageShaderVariables, 16)

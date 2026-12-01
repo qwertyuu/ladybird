@@ -34,6 +34,7 @@ public:
     void set_label(Utf16String label) { m_label = move(label); }
     u64 size() const { return m_size; }
     u32 usage() const { return m_usage; }
+    bool is_destroyed() const { return m_destroyed; }
     String map_state() const;
     void map_async(u32 mode, u64 offset, Optional<u64> size, GC::Ref<WebIDL::Promise>);
     WebIDL::ExceptionOr<GC::Ref<JS::ArrayBuffer>> get_mapped_range(u64 offset, Optional<u64> size);
@@ -64,6 +65,7 @@ private:
     WGPUBuffer m_handle { nullptr };
     u64 m_size { 0 };
     u32 m_usage { 0 };
+    bool m_destroyed { false };
     MapState m_map_state { MapState::Unmapped };
     bool m_mapped_for_write { false };
     Vector<ExposedRange> m_ranges;

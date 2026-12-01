@@ -29,6 +29,8 @@ dictionary GPUStorageTextureBindingLayout {
     DOMString viewDimension = "2d";
 };
 
+dictionary GPUExternalTextureBindingLayout {};
+
 dictionary GPUBindGroupLayoutEntry {
     required GPUIndex32 binding;
     required GPUShaderStageFlags visibility;
@@ -36,6 +38,7 @@ dictionary GPUBindGroupLayoutEntry {
     GPUSamplerBindingLayout sampler;
     GPUTextureBindingLayout texture;
     GPUStorageTextureBindingLayout storageTexture;
+    GPUExternalTextureBindingLayout externalTexture;
 };
 
 dictionary GPUBindGroupLayoutDescriptor {

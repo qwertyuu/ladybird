@@ -12,6 +12,41 @@
 
 namespace Web::WebGPU {
 
-WEBGPU_HANDLE_CLASS(GPUTextureView, WGPUTextureView, );
+class GPUTextureView final : public Bindings::GCAllocatedWrappable {
+    WEB_WRAPPABLE(GPUTextureView, Bindings::GCAllocatedWrappable);
+    GC_DECLARE_ALLOCATOR(GPUTextureView);
+
+public:
+    static GC::Ref<GPUTextureView> create(WGPUTextureView, u32 mip_level_count = 0, u32 sample_count = 0, Utf16String format = {}, Utf16String dimension = {}, bool from_destroyed_texture = false);
+    virtual ~GPUTextureView() override;
+
+    Utf16String label() const { return m_label; }
+    void set_label(Utf16String label) { m_label = move(label); }
+    WGPUTextureView handle() const { return m_handle; }
+    u32 mip_level_count() const { return m_mip_level_count; }
+    u32 sample_count() const { return m_sample_count; }
+    Utf16String format() const { return m_format; }
+    Utf16String dimension() const { return m_dimension; }
+    bool is_from_destroyed_texture() const { return m_from_destroyed_texture; }
+
+private:
+    explicit GPUTextureView(WGPUTextureView handle, u32 mip_level_count, u32 sample_count, Utf16String format, Utf16String dimension, bool from_destroyed_texture)
+        : m_handle(handle)
+        , m_mip_level_count(mip_level_count)
+        , m_sample_count(sample_count)
+        , m_format(move(format))
+        , m_dimension(move(dimension))
+        , m_from_destroyed_texture(from_destroyed_texture)
+    {
+    }
+
+    WGPUTextureView m_handle { nullptr };
+    u32 m_mip_level_count { 0 };
+    u32 m_sample_count { 0 };
+    Utf16String m_format;
+    Utf16String m_dimension;
+    bool m_from_destroyed_texture { false };
+    Utf16String m_label;
+};
 
 }

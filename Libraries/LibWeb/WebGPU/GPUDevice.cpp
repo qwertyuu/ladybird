@@ -370,6 +370,7 @@ GC::Ref<GPUBindGroupLayout> GPUDevice::create_bind_group_layout(Bindings::GPUBin
 {
     auto label = descriptor.label.to_utf8();
     Vector<WGPUBindGroupLayoutEntry> entries;
+    Vector<u32> external_texture_bindings;
     for (auto const& entry : descriptor.entries) {
         WGPUBindGroupLayoutEntry backend_entry = {};
         backend_entry.binding = entry.binding;
@@ -419,6 +420,15 @@ GC::Ref<GPUBindGroupLayout> GPUDevice::create_bind_group_layout(Bindings::GPUBin
             backend_entry.storageTexture.format = texture_format(entry.storage_texture->format);
             backend_entry.storageTexture.viewDimension = texture_view_dimension(entry.storage_texture->view_dimension);
         }
+        if (entry.external_texture.has_value()) {
+            // This backend does not yet translate ExternalTextureBindingLayout.
+            // Ladybird imports external textures as ordinary 2D texture views,
+            // so map the layout to the corresponding sampled-texture binding.
+            backend_entry.texture.sampleType = WGPUTextureSampleType_Float;
+            backend_entry.texture.viewDimension = WGPUTextureViewDimension_2D;
+            backend_entry.texture.multisampled = false;
+            external_texture_bindings.append(entry.binding);
+        }
         entries.append(backend_entry);
     }
 
@@ -426,7 +436,7 @@ GC::Ref<GPUBindGroupLayout> GPUDevice::create_bind_group_layout(Bindings::GPUBin
     backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());
     backend_descriptor.entryCount = entries.size();
     backend_descriptor.entries = entries.data();
-    return GPUBindGroupLayout::create(wgpuDeviceCreateBindGroupLayout(m_handle, &backend_descriptor));
+    return GPUBindGroupLayout::create(wgpuDeviceCreateBindGroupLayout(m_handle, &backend_descriptor), move(external_texture_bindings));
 }
 
 // https://www.w3.org/TR/webgpu/#dom-gpudevice-createpipelinelayout
@@ -450,26 +460,74 @@ GC::Ref<GPUBindGroup> GPUDevice::create_bind_group(Bindings::GPUBindGroupDescrip
     auto label = descriptor.label.to_utf8();
     Vector<WGPUBindGroupEntry> entries;
     Vector<WGPUTextureView> temporary_views;
+    bool has_invalid_resource = !descriptor.layout->handle();
+    bool has_destroyed_resource = false;
     for (auto const& entry : descriptor.entries) {
         WGPUBindGroupEntry backend_entry = {};
         backend_entry.binding = entry.binding;
         entry.resource.visit(
-            [&](GC::Ref<GPUSampler> const& sampler) { backend_entry.sampler = sampler->handle(); },
-            [&](GC::Ref<GPUTextureView> const& view) { backend_entry.textureView = view->handle(); },
+            [&](GC::Ref<GPUSampler> const& sampler) {
+                backend_entry.sampler = sampler->handle();
+                has_invalid_resource |= !backend_entry.sampler;
+            },
+            [&](GC::Ref<GPUTextureView> const& view) {
+                if (view->is_from_destroyed_texture()) {
+                    has_destroyed_resource = true;
+                } else {
+                    backend_entry.textureView = view->handle();
+                    has_invalid_resource |= !backend_entry.textureView;
+                }
+                if (!view->is_from_destroyed_texture() && descriptor.layout->is_external_texture_binding(entry.binding)) {
+                    auto const& format = view->format();
+                    has_invalid_resource |= view->mip_level_count() != 1
+                        || view->sample_count() != 1
+                        || view->dimension() != "2d"_utf16
+                        || (format != "rgba8unorm"_utf16 && format != "bgra8unorm"_utf16 && format != "rgba16float"_utf16);
+                }
+            },
             [&](GC::Ref<GPUTexture> const& texture) {
-                temporary_views.append(wgpuTextureCreateView(texture->handle(), nullptr));
-                backend_entry.textureView = temporary_views.last();
+                if (texture->is_destroyed()) {
+                    has_destroyed_resource = true;
+                } else if (!texture->handle()) {
+                    has_invalid_resource = true;
+                } else {
+                    temporary_views.append(wgpuTextureCreateView(texture->handle(), nullptr));
+                    backend_entry.textureView = temporary_views.last();
+                    has_invalid_resource |= !backend_entry.textureView;
+                }
             },
             [&](GC::Ref<GPUBuffer> const& buffer) {
-                backend_entry.buffer = buffer->handle();
-                backend_entry.size = WGPU_WHOLE_SIZE;
+                if (buffer->is_destroyed()) {
+                    has_destroyed_resource = true;
+                } else {
+                    backend_entry.buffer = buffer->handle();
+                    backend_entry.size = WGPU_WHOLE_SIZE;
+                    has_invalid_resource |= !backend_entry.buffer;
+                }
             },
             [&](Bindings::GPUBufferBinding const& binding) {
-                backend_entry.buffer = binding.buffer->handle();
-                backend_entry.offset = binding.offset;
-                backend_entry.size = binding.size.has_value() ? *binding.size : WGPU_WHOLE_SIZE;
+                if (binding.buffer->is_destroyed()) {
+                    has_destroyed_resource = true;
+                } else {
+                    backend_entry.buffer = binding.buffer->handle();
+                    backend_entry.offset = binding.offset;
+                    backend_entry.size = binding.size.has_value() ? *binding.size : WGPU_WHOLE_SIZE;
+                    has_invalid_resource |= !backend_entry.buffer || (binding.size.has_value() && *binding.size == 0);
+                }
             });
         entries.append(backend_entry);
+    }
+
+    if (has_invalid_resource) {
+        report_error_or_capture(WGPUErrorType_Validation, "Bind group contains an invalid resource or layout"sv);
+        for (auto* view : temporary_views)
+            wgpuTextureViewRelease(view);
+        return GPUBindGroup::create(nullptr);
+    }
+    if (has_destroyed_resource) {
+        for (auto* view : temporary_views)
+            wgpuTextureViewRelease(view);
+        return GPUBindGroup::create(nullptr);
     }
 
     WGPUBindGroupDescriptor backend_descriptor = {};

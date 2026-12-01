@@ -40,13 +40,13 @@ GPUTexture::~GPUTexture()
 
 GC::Ref<GPUTextureView> GPUTexture::create_view(Bindings::GPUTextureViewDescriptor const& descriptor)
 {
+    if (m_destroyed)
+        return GPUTextureView::create(nullptr, 0, 0, {}, {}, true);
     if (!m_handle) {
         if (m_device)
             m_device->report_validation_error("Cannot create a view of an invalid texture"sv);
         return GPUTextureView::create(nullptr);
     }
-    if (m_destroyed)
-        return GPUTextureView::create(nullptr);
     if (descriptor.usage & ~m_usage) {
         if (m_device)
             m_device->report_validation_error("GPUTextureView usage must be a subset of the texture usage"sv);
@@ -83,7 +83,11 @@ GC::Ref<GPUTextureView> GPUTexture::create_view(Bindings::GPUTextureViewDescript
         backend_descriptor.aspect = WGPUTextureAspect_StencilOnly;
     else
         backend_descriptor.aspect = WGPUTextureAspect_All;
-    return GPUTextureView::create(wgpuTextureCreateView(m_handle, &backend_descriptor));
+    auto const total_mip_levels = mip_level_count();
+    auto const resolved_mip_level_count = descriptor.mip_level_count.value_or(descriptor.base_mip_level < total_mip_levels ? total_mip_levels - descriptor.base_mip_level : 0);
+    auto const resolved_format = descriptor.format.value_or(format());
+    auto const resolved_dimension = descriptor.dimension.value_or(dimension());
+    return GPUTextureView::create(wgpuTextureCreateView(m_handle, &backend_descriptor), resolved_mip_level_count, sample_count(), resolved_format, resolved_dimension);
 }
 
 Utf16String GPUTexture::format() const

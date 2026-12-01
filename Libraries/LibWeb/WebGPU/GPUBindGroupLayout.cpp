@@ -8,6 +8,17 @@
 
 namespace Web::WebGPU {
 
-WEBGPU_HANDLE_CLASS_IMPL(GPUBindGroupLayout, wgpuBindGroupLayoutRelease)
+GC_DEFINE_ALLOCATOR(GPUBindGroupLayout);
+
+GC::Ref<GPUBindGroupLayout> GPUBindGroupLayout::create(WGPUBindGroupLayout handle, Vector<u32> external_texture_bindings)
+{
+    return GC::Heap::the().allocate<GPUBindGroupLayout>(handle, move(external_texture_bindings));
+}
+
+GPUBindGroupLayout::~GPUBindGroupLayout()
+{
+    if (m_handle)
+        wgpuBindGroupLayoutRelease(m_handle);
+}
 
 }

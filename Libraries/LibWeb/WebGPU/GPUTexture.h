@@ -34,6 +34,7 @@ public:
     u32 mip_level_count() const { return wgpuTextureGetMipLevelCount(m_handle); }
     u32 sample_count() const { return wgpuTextureGetSampleCount(m_handle); }
     u32 usage() const { return m_usage; }
+    bool is_destroyed() const { return m_destroyed; }
     Utf16String dimension() const;
     Utf16String format() const;
     GC::Ref<GPUTextureView> create_view(Bindings::GPUTextureViewDescriptor const&);

@@ -170,6 +170,7 @@ void GPUBuffer::destroy()
     if (m_map_state == MapState::Mapped)
         unmap();
     wgpuBufferDestroy(m_handle);
+    m_destroyed = true;
 }
 
 }
