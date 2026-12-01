@@ -7,6 +7,8 @@
 #pragma once
 
 #include <AK/Utf16String.h>
+#include <AK/Optional.h>
+#include <LibWeb/Bindings/GPUCommandEncoder.h>
 #include <webgpu/webgpu.h>
 
 namespace Web::WebGPU {
@@ -121,6 +123,40 @@ inline WGPUTextureFormat texture_format(Utf16String const& string)
     return WGPUTextureFormat_Undefined;
 }
 
+inline WGPUTextureAspect texture_copy_aspect(Bindings::GPUTextureAspect aspect)
+{
+    switch (aspect) {
+    case Bindings::GPUTextureAspect::DepthOnly:
+        return WGPUTextureAspect_DepthOnly;
+    case Bindings::GPUTextureAspect::StencilOnly:
+        return WGPUTextureAspect_StencilOnly;
+    case Bindings::GPUTextureAspect::All:
+        return WGPUTextureAspect_All;
+    }
+    return WGPUTextureAspect_All;
+}
+
+inline bool texture_copy_aspect_is_valid(WGPUTextureFormat format, Bindings::GPUTextureAspect aspect, bool to_texture)
+{
+    using Aspect = Bindings::GPUTextureAspect;
+    switch (format) {
+    case WGPUTextureFormat_Depth24Plus:
+        return false;
+    case WGPUTextureFormat_Depth24PlusStencil8:
+        return aspect == Aspect::StencilOnly;
+    case WGPUTextureFormat_Depth16Unorm:
+        return aspect == Aspect::All || aspect == Aspect::DepthOnly;
+    case WGPUTextureFormat_Depth32Float:
+        return !to_texture && (aspect == Aspect::All || aspect == Aspect::DepthOnly);
+    case WGPUTextureFormat_Depth32FloatStencil8:
+        return to_texture ? aspect == Aspect::StencilOnly : (aspect == Aspect::DepthOnly || aspect == Aspect::StencilOnly);
+    case WGPUTextureFormat_Stencil8:
+        return aspect == Aspect::All || aspect == Aspect::StencilOnly;
+    default:
+        return aspect == Aspect::All;
+    }
+}
+
 // Keep block-based copy validation common to queue writes and encoder copies.
 inline void texture_copy_block_dimensions(WGPUTextureFormat format, u32& width, u32& height)
 {
@@ -141,8 +177,88 @@ inline void texture_copy_block_dimensions(WGPUTextureFormat format, u32& width, 
     case WGPUTextureFormat_BC6HRGBFloat:
     case WGPUTextureFormat_BC7RGBAUnorm:
     case WGPUTextureFormat_BC7RGBAUnormSrgb:
+    case WGPUTextureFormat_ETC2RGB8Unorm:
+    case WGPUTextureFormat_ETC2RGB8UnormSrgb:
+    case WGPUTextureFormat_ETC2RGB8A1Unorm:
+    case WGPUTextureFormat_ETC2RGB8A1UnormSrgb:
+    case WGPUTextureFormat_ETC2RGBA8Unorm:
+    case WGPUTextureFormat_ETC2RGBA8UnormSrgb:
+    case WGPUTextureFormat_EACR11Unorm:
+    case WGPUTextureFormat_EACR11Snorm:
+    case WGPUTextureFormat_EACRG11Unorm:
+    case WGPUTextureFormat_EACRG11Snorm:
         width = 4;
         height = 4;
+        break;
+    case WGPUTextureFormat_ASTC4x4Unorm:
+    case WGPUTextureFormat_ASTC4x4UnormSrgb:
+        width = 4;
+        height = 4;
+        break;
+    case WGPUTextureFormat_ASTC5x4Unorm:
+    case WGPUTextureFormat_ASTC5x4UnormSrgb:
+        width = 5;
+        height = 4;
+        break;
+    case WGPUTextureFormat_ASTC5x5Unorm:
+    case WGPUTextureFormat_ASTC5x5UnormSrgb:
+        width = 5;
+        height = 5;
+        break;
+    case WGPUTextureFormat_ASTC6x5Unorm:
+    case WGPUTextureFormat_ASTC6x5UnormSrgb:
+        width = 6;
+        height = 5;
+        break;
+    case WGPUTextureFormat_ASTC6x6Unorm:
+    case WGPUTextureFormat_ASTC6x6UnormSrgb:
+        width = 6;
+        height = 6;
+        break;
+    case WGPUTextureFormat_ASTC8x5Unorm:
+    case WGPUTextureFormat_ASTC8x5UnormSrgb:
+        width = 8;
+        height = 5;
+        break;
+    case WGPUTextureFormat_ASTC8x6Unorm:
+    case WGPUTextureFormat_ASTC8x6UnormSrgb:
+        width = 8;
+        height = 6;
+        break;
+    case WGPUTextureFormat_ASTC8x8Unorm:
+    case WGPUTextureFormat_ASTC8x8UnormSrgb:
+        width = 8;
+        height = 8;
+        break;
+    case WGPUTextureFormat_ASTC10x5Unorm:
+    case WGPUTextureFormat_ASTC10x5UnormSrgb:
+        width = 10;
+        height = 5;
+        break;
+    case WGPUTextureFormat_ASTC10x6Unorm:
+    case WGPUTextureFormat_ASTC10x6UnormSrgb:
+        width = 10;
+        height = 6;
+        break;
+    case WGPUTextureFormat_ASTC10x8Unorm:
+    case WGPUTextureFormat_ASTC10x8UnormSrgb:
+        width = 10;
+        height = 8;
+        break;
+    case WGPUTextureFormat_ASTC10x10Unorm:
+    case WGPUTextureFormat_ASTC10x10UnormSrgb:
+        width = 10;
+        height = 10;
+        break;
+    case WGPUTextureFormat_ASTC12x10Unorm:
+    case WGPUTextureFormat_ASTC12x10UnormSrgb:
+        width = 12;
+        height = 10;
+        break;
+    case WGPUTextureFormat_ASTC12x12Unorm:
+    case WGPUTextureFormat_ASTC12x12UnormSrgb:
+        width = 12;
+        height = 12;
         break;
     default:
         break;
@@ -163,6 +279,148 @@ inline bool texture_copy_origin_is_block_aligned(WGPUTextureFormat format, u32 x
     u32 block_height = 1;
     texture_copy_block_dimensions(format, block_width, block_height);
     return x % block_width == 0 && y % block_height == 0;
+}
+
+inline u32 texture_copy_bytes_per_block(WGPUTextureFormat format, Bindings::GPUTextureAspect aspect = Bindings::GPUTextureAspect::All)
+{
+    switch (format) {
+    case WGPUTextureFormat_Depth24PlusStencil8:
+    case WGPUTextureFormat_Depth32FloatStencil8:
+        if (aspect == Bindings::GPUTextureAspect::StencilOnly)
+            return 1;
+        if (format == WGPUTextureFormat_Depth32FloatStencil8 && aspect == Bindings::GPUTextureAspect::DepthOnly)
+            return 4;
+        return 8;
+    case WGPUTextureFormat_R8Unorm:
+    case WGPUTextureFormat_R8Snorm:
+    case WGPUTextureFormat_R8Uint:
+    case WGPUTextureFormat_R8Sint:
+    case WGPUTextureFormat_Stencil8:
+        return 1;
+    case WGPUTextureFormat_R16Unorm:
+    case WGPUTextureFormat_R16Snorm:
+    case WGPUTextureFormat_R16Uint:
+    case WGPUTextureFormat_R16Sint:
+    case WGPUTextureFormat_R16Float:
+    case WGPUTextureFormat_RG8Unorm:
+    case WGPUTextureFormat_RG8Snorm:
+    case WGPUTextureFormat_RG8Uint:
+    case WGPUTextureFormat_RG8Sint:
+    case WGPUTextureFormat_Depth16Unorm:
+        return 2;
+    case WGPUTextureFormat_RG16Unorm:
+    case WGPUTextureFormat_RG16Snorm:
+    case WGPUTextureFormat_RG16Uint:
+    case WGPUTextureFormat_RG16Sint:
+    case WGPUTextureFormat_RG16Float:
+    case WGPUTextureFormat_RGBA8Unorm:
+    case WGPUTextureFormat_RGBA8UnormSrgb:
+    case WGPUTextureFormat_RGBA8Snorm:
+    case WGPUTextureFormat_RGBA8Uint:
+    case WGPUTextureFormat_RGBA8Sint:
+    case WGPUTextureFormat_BGRA8Unorm:
+    case WGPUTextureFormat_BGRA8UnormSrgb:
+    case WGPUTextureFormat_RGB10A2Uint:
+    case WGPUTextureFormat_RGB10A2Unorm:
+    case WGPUTextureFormat_RG11B10Ufloat:
+    case WGPUTextureFormat_RGB9E5Ufloat:
+    case WGPUTextureFormat_R32Uint:
+    case WGPUTextureFormat_R32Sint:
+    case WGPUTextureFormat_R32Float:
+    case WGPUTextureFormat_Depth24Plus:
+    case WGPUTextureFormat_Depth32Float:
+        return 4;
+    case WGPUTextureFormat_RGBA16Unorm:
+    case WGPUTextureFormat_RGBA16Snorm:
+    case WGPUTextureFormat_RGBA16Uint:
+    case WGPUTextureFormat_RGBA16Sint:
+    case WGPUTextureFormat_RGBA16Float:
+    case WGPUTextureFormat_RG32Uint:
+    case WGPUTextureFormat_RG32Sint:
+    case WGPUTextureFormat_RG32Float:
+        return 8;
+    case WGPUTextureFormat_RGBA32Uint:
+    case WGPUTextureFormat_RGBA32Sint:
+    case WGPUTextureFormat_RGBA32Float:
+        return 16;
+    case WGPUTextureFormat_BC1RGBAUnorm:
+    case WGPUTextureFormat_BC1RGBAUnormSrgb:
+    case WGPUTextureFormat_BC4RUnorm:
+    case WGPUTextureFormat_BC4RSnorm:
+    case WGPUTextureFormat_ETC2RGB8Unorm:
+    case WGPUTextureFormat_ETC2RGB8UnormSrgb:
+    case WGPUTextureFormat_ETC2RGB8A1Unorm:
+    case WGPUTextureFormat_ETC2RGB8A1UnormSrgb:
+    case WGPUTextureFormat_EACR11Unorm:
+    case WGPUTextureFormat_EACR11Snorm:
+        return 8;
+    case WGPUTextureFormat_ETC2RGBA8Unorm:
+    case WGPUTextureFormat_ETC2RGBA8UnormSrgb:
+    case WGPUTextureFormat_EACRG11Unorm:
+    case WGPUTextureFormat_EACRG11Snorm:
+        return 16;
+    default:
+        return 16;
+    }
+}
+
+inline bool texture_copy_layout_is_valid(WGPUTextureFormat format, Optional<u32> bytes_per_row, Optional<u32> rows_per_image, WGPUExtent3D extent, bool require_256_byte_alignment = true, Bindings::GPUTextureAspect aspect = Bindings::GPUTextureAspect::All)
+{
+    u32 block_width = 1;
+    u32 block_height = 1;
+    texture_copy_block_dimensions(format, block_width, block_height);
+    auto height_in_blocks = (static_cast<u64>(extent.height) + block_height - 1) / block_height;
+    auto needs_bytes_per_row = height_in_blocks > 1 || extent.depthOrArrayLayers > 1;
+    if (needs_bytes_per_row && !bytes_per_row.has_value())
+        return false;
+    if (require_256_byte_alignment && bytes_per_row.has_value() && *bytes_per_row % 256 != 0)
+        return false;
+    auto bytes_in_last_row = ((static_cast<u64>(extent.width) + block_width - 1) / block_width) * texture_copy_bytes_per_block(format, aspect);
+    if (bytes_per_row.has_value() && *bytes_per_row < bytes_in_last_row)
+        return false;
+    if (extent.depthOrArrayLayers > 1 && !rows_per_image.has_value())
+        return false;
+    if (rows_per_image.has_value() && *rows_per_image < height_in_blocks)
+        return false;
+    (void)block_width;
+    return true;
+}
+
+inline u64 texture_copy_required_bytes(WGPUTextureFormat format, Optional<u32> bytes_per_row, Optional<u32> rows_per_image, WGPUExtent3D extent, u64 offset, Bindings::GPUTextureAspect aspect = Bindings::GPUTextureAspect::All)
+{
+    u32 block_width = 1;
+    u32 block_height = 1;
+    texture_copy_block_dimensions(format, block_width, block_height);
+    auto width_in_blocks = (static_cast<u64>(extent.width) + block_width - 1) / block_width;
+    auto height_in_blocks = (static_cast<u64>(extent.height) + block_height - 1) / block_height;
+    auto bytes_in_last_row = width_in_blocks * texture_copy_bytes_per_block(format, aspect);
+    auto resolved_bytes_per_row = bytes_per_row.value_or(0);
+    auto resolved_rows_per_image = rows_per_image.value_or(0);
+    auto multiply_saturating = [](u64 a, u64 b) {
+        constexpr u64 max_value = ~u64 { 0 };
+        if (b && a > max_value / b)
+            return max_value;
+        return a * b;
+    };
+    auto add_saturating = [](u64 a, u64 b) {
+        constexpr u64 max_value = ~u64 { 0 };
+        if (a > max_value - b)
+            return max_value;
+        return a + b;
+    };
+    u64 required_bytes = offset;
+    if (extent.depthOrArrayLayers > 1) {
+        auto bytes_before_last_image = multiply_saturating(resolved_bytes_per_row, resolved_rows_per_image);
+        bytes_before_last_image = multiply_saturating(bytes_before_last_image, extent.depthOrArrayLayers - 1);
+        required_bytes = add_saturating(required_bytes, bytes_before_last_image);
+    }
+    if (extent.depthOrArrayLayers > 0) {
+        if (height_in_blocks > 1)
+            required_bytes = add_saturating(required_bytes, multiply_saturating(resolved_bytes_per_row, height_in_blocks - 1));
+        if (height_in_blocks > 0)
+            required_bytes = add_saturating(required_bytes, bytes_in_last_row);
+    }
+    return required_bytes;
 }
 
 inline WGPUVertexFormat vertex_format(Utf16String const& string)

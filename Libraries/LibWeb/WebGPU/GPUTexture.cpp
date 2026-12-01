@@ -107,6 +107,11 @@ bool GPUTexture::is_valid_copy_region(u32 mip_level, WGPUOrigin3D origin, WGPUEx
     auto width_at_mip = mip_dimension(width());
     auto height_at_mip = dimension() == "1d"_utf16 ? 1u : mip_dimension(height());
     auto depth_at_mip = dimension() == "3d"_utf16 ? mip_dimension(depth_or_array_layers()) : depth_or_array_layers();
+    u32 block_width = 1;
+    u32 block_height = 1;
+    texture_copy_block_dimensions(m_format, block_width, block_height);
+    width_at_mip = static_cast<u32>(((static_cast<u64>(width_at_mip) + block_width - 1) / block_width) * block_width);
+    height_at_mip = static_cast<u32>(((static_cast<u64>(height_at_mip) + block_height - 1) / block_height) * block_height);
 
     return origin.x <= width_at_mip && extent.width <= width_at_mip - origin.x
         && origin.y <= height_at_mip && extent.height <= height_at_mip - origin.y

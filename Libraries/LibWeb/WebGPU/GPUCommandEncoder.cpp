@@ -6,6 +6,7 @@
 
 #include <LibWeb/WebGPU/GPUCommandEncoder.h>
 #include <LibWeb/WebGPU/GPUDevice.h>
+#include <LibWeb/WebGPU/Formats.h>
 
 namespace Web::WebGPU {
 
@@ -300,7 +301,9 @@ void GPUCommandEncoder::copy_texture_to_texture(Bindings::GPUImageCopyTexture co
         },
         [&](Bindings::GPUCopyExtent3DDict const& value) { extent = { value.width, value.height, value.depth_or_array_layers }; });
 
-    if (!source.texture->is_valid_copy_region(source.mip_level, source_origin, extent, WGPUTextureUsage_CopySrc)
+    if (!texture_copy_aspect_is_valid(source.texture->native_format(), source.aspect, false)
+        || !texture_copy_aspect_is_valid(destination.texture->native_format(), destination.aspect, true)
+        || !source.texture->is_valid_copy_region(source.mip_level, source_origin, extent, WGPUTextureUsage_CopySrc)
         || !destination.texture->is_valid_copy_region(destination.mip_level, destination_origin, extent, WGPUTextureUsage_CopyDst)) {
         m_has_validation_error = true;
         m_pending_validation_error_message = "copyTextureToTexture uses an invalid copy region or texture usage";
@@ -312,16 +315,18 @@ void GPUCommandEncoder::copy_texture_to_texture(Bindings::GPUImageCopyTexture co
     source_info.texture = source.texture->handle();
     source_info.mipLevel = source.mip_level;
     source_info.origin = source_origin;
+    source_info.aspect = texture_copy_aspect(source.aspect);
     WGPUTexelCopyTextureInfo destination_info = {};
     destination_info.texture = destination.texture->handle();
     destination_info.mipLevel = destination.mip_level;
     destination_info.origin = destination_origin;
+    destination_info.aspect = texture_copy_aspect(destination.aspect);
     wgpuCommandEncoderCopyTextureToTexture(m_handle, &source_info, &destination_info, &extent);
 }
 
 void GPUCommandEncoder::copy_texture_to_buffer(Bindings::GPUImageCopyTexture const& source, Bindings::GPUImageCopyBuffer const& destination, Variant<Vector<WebIDL::UnsignedLong>, Bindings::GPUCopyExtent3DDict> const& copy_size)
 {
-    if (!source.texture->handle() || source.texture->device() != m_device.ptr() || !destination.buffer->handle()) {
+    if (!source.texture->handle() || source.texture->device() != m_device.ptr() || !destination.buffer->handle() || destination.buffer->device() != m_device.ptr()) {
         m_has_validation_error = true;
         m_pending_validation_error_message = "copyTextureToBuffer uses an invalid or incompatible resource";
         return;
@@ -329,6 +334,7 @@ void GPUCommandEncoder::copy_texture_to_buffer(Bindings::GPUImageCopyTexture con
     m_attachment_textures.append(source.texture);
     if (source.texture->is_destroyed())
         return;
+    m_used_buffers.append(destination.buffer);
     WGPUOrigin3D origin = {};
     source.origin.visit(
         [&](Vector<WebIDL::UnsignedLong> const& values) {
@@ -346,14 +352,34 @@ void GPUCommandEncoder::copy_texture_to_buffer(Bindings::GPUImageCopyTexture con
         },
         [&](Bindings::GPUCopyExtent3DDict const& value) { extent = { value.width, value.height, value.depth_or_array_layers }; });
 
-    if (!source.texture->is_valid_copy_region(source.mip_level, origin, extent, WGPUTextureUsage_CopySrc)) {
+    if (!texture_copy_aspect_is_valid(source.texture->native_format(), source.aspect, false)
+        || !source.texture->is_valid_copy_region(source.mip_level, origin, extent, WGPUTextureUsage_CopySrc)) {
         m_has_validation_error = true;
         m_pending_validation_error_message = "copyTextureToBuffer uses an invalid copy region or texture usage";
         return;
     }
+    if (!(destination.buffer->usage() & WGPUBufferUsage_CopyDst)) {
+        m_has_validation_error = true;
+        m_pending_validation_error_message = "copyTextureToBuffer destination buffer lacks COPY_DST usage";
+        return;
+    }
+    if (destination.offset > destination.buffer->size()) {
+        m_has_validation_error = true;
+        m_pending_validation_error_message = "copyTextureToBuffer offset exceeds the destination buffer size";
+        return;
+    }
+    if (!texture_copy_layout_is_valid(source.texture->native_format(), destination.bytes_per_row, destination.rows_per_image, extent, true, source.aspect)) {
+        m_has_validation_error = true;
+        m_pending_validation_error_message = "copyTextureToBuffer has an invalid bytesPerRow or rowsPerImage layout";
+        return;
+    }
+    if (texture_copy_required_bytes(source.texture->native_format(), destination.bytes_per_row, destination.rows_per_image, extent, destination.offset, source.aspect) > destination.buffer->size()) {
+        m_has_validation_error = true;
+        m_pending_validation_error_message = "copyTextureToBuffer destination buffer is too small for the copy";
+        return;
+    }
     if (!extent.width || !extent.height || !extent.depthOrArrayLayers)
         return;
-    m_used_buffers.append(destination.buffer);
     if ((destination.bytes_per_row.has_value() && *destination.bytes_per_row == 0) || (destination.rows_per_image.has_value() && *destination.rows_per_image == 0)) {
         m_has_validation_error = true;
         if (m_device)
@@ -365,7 +391,7 @@ void GPUCommandEncoder::copy_texture_to_buffer(Bindings::GPUImageCopyTexture con
     source_info.texture = source.texture->handle();
     source_info.mipLevel = source.mip_level;
     source_info.origin = origin;
-    source_info.aspect = WGPUTextureAspect_All;
+    source_info.aspect = texture_copy_aspect(source.aspect);
     WGPUTexelCopyBufferInfo destination_info = {};
     destination_info.buffer = destination.buffer->handle();
     destination_info.layout.offset = destination.offset;
@@ -376,7 +402,7 @@ void GPUCommandEncoder::copy_texture_to_buffer(Bindings::GPUImageCopyTexture con
 
 void GPUCommandEncoder::copy_buffer_to_texture(Bindings::GPUImageCopyBuffer const& source, Bindings::GPUImageCopyTexture const& destination, Variant<Vector<WebIDL::UnsignedLong>, Bindings::GPUCopyExtent3DDict> const& copy_size)
 {
-    if (!source.buffer->handle() || !destination.texture->handle() || destination.texture->device() != m_device.ptr()) {
+    if (!source.buffer->handle() || source.buffer->device() != m_device.ptr() || !destination.texture->handle() || destination.texture->device() != m_device.ptr()) {
         m_has_validation_error = true;
         m_pending_validation_error_message = "copyBufferToTexture uses an invalid or incompatible resource";
         return;
@@ -384,6 +410,7 @@ void GPUCommandEncoder::copy_buffer_to_texture(Bindings::GPUImageCopyBuffer cons
     m_attachment_textures.append(destination.texture);
     if (destination.texture->is_destroyed())
         return;
+    m_used_buffers.append(source.buffer);
     WGPUOrigin3D origin = {};
     destination.origin.visit(
         [&](Vector<WebIDL::UnsignedLong> const& values) {
@@ -401,14 +428,35 @@ void GPUCommandEncoder::copy_buffer_to_texture(Bindings::GPUImageCopyBuffer cons
         },
         [&](Bindings::GPUCopyExtent3DDict const& value) { extent = { value.width, value.height, value.depth_or_array_layers }; });
 
-    if (!destination.texture->is_valid_copy_region(destination.mip_level, origin, extent, WGPUTextureUsage_CopyDst)) {
+    if (!texture_copy_aspect_is_valid(destination.texture->native_format(), destination.aspect, true)
+        || !destination.texture->is_valid_copy_region(destination.mip_level, origin, extent, WGPUTextureUsage_CopyDst)) {
         m_has_validation_error = true;
         m_pending_validation_error_message = "copyBufferToTexture uses an invalid copy region or texture usage";
         return;
     }
+    if (!(source.buffer->usage() & WGPUBufferUsage_CopySrc)) {
+        m_has_validation_error = true;
+        m_pending_validation_error_message = "copyBufferToTexture source buffer lacks COPY_SRC usage";
+        return;
+    }
+    if (source.offset > source.buffer->size()) {
+        m_has_validation_error = true;
+        m_pending_validation_error_message = "copyBufferToTexture offset exceeds the source buffer size";
+        return;
+    }
+    if (!texture_copy_layout_is_valid(destination.texture->native_format(), source.bytes_per_row, source.rows_per_image, extent, true, destination.aspect)) {
+        m_has_validation_error = true;
+        m_pending_validation_error_message = "copyBufferToTexture has an invalid bytesPerRow or rowsPerImage layout";
+        return;
+    }
+    auto required_copy_bytes = texture_copy_required_bytes(destination.texture->native_format(), source.bytes_per_row, source.rows_per_image, extent, source.offset, destination.aspect);
+    if (required_copy_bytes > source.buffer->size()) {
+        m_has_validation_error = true;
+        m_pending_validation_error_message = "copyBufferToTexture source buffer is too small for the copy";
+        return;
+    }
     if (!extent.width || !extent.height || !extent.depthOrArrayLayers)
         return;
-    m_used_buffers.append(source.buffer);
     if ((source.bytes_per_row.has_value() && *source.bytes_per_row == 0) || (source.rows_per_image.has_value() && *source.rows_per_image == 0)) {
         m_has_validation_error = true;
         if (m_device)
@@ -425,7 +473,7 @@ void GPUCommandEncoder::copy_buffer_to_texture(Bindings::GPUImageCopyBuffer cons
     destination_info.texture = destination.texture->handle();
     destination_info.mipLevel = destination.mip_level;
     destination_info.origin = origin;
-    destination_info.aspect = WGPUTextureAspect_All;
+    destination_info.aspect = texture_copy_aspect(destination.aspect);
     wgpuCommandEncoderCopyBufferToTexture(m_handle, &source_info, &destination_info, &extent);
 }
 

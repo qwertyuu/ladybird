@@ -16,6 +16,8 @@ dictionary GPUComputePassDescriptor {
     GPUComputePassTimestampWrites timestampWrites;
 };
 
+enum GPUTextureAspect { "all", "depth-only", "stencil-only" };
+
 dictionary GPUOrigin3DDict {
     GPUIntegerCoordinate x = 0;
     GPUIntegerCoordinate y = 0;
@@ -28,6 +30,7 @@ dictionary GPUImageCopyTexture {
     required GPUTexture texture;
     GPUIntegerCoordinate mipLevel = 0;
     GPUOrigin3D origin = {};
+    GPUTextureAspect aspect = "all";
 };
 
 dictionary GPUImageCopyBuffer {

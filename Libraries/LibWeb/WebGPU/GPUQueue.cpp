@@ -12,6 +12,7 @@
 #include <LibWeb/WebIDL/AbstractOperations.h>
 #include <LibWeb/WebGPU/GPUQueue.h>
 #include <LibWeb/WebGPU/GPUDevice.h>
+#include <LibWeb/WebGPU/Formats.h>
 #include <LibWeb/WebGPU/GPUTexture.h>
 
 namespace Web::WebGPU {
@@ -86,6 +87,11 @@ void GPUQueue::write_texture(Bindings::GPUImageCopyTexture const& destination, W
     auto bytes = WebIDL::get_buffer_source_copy(data);
     if (bytes.is_error())
         return;
+    if (data_layout.offset > bytes.value().bytes().size()) {
+        if (m_device_object)
+            m_device_object->report_validation_error("writeTexture data offset exceeds the source data size"sv);
+        return;
+    }
 
     WGPUOrigin3D origin = {};
     destination.origin.visit(
@@ -113,6 +119,21 @@ void GPUQueue::write_texture(Bindings::GPUImageCopyTexture const& destination, W
             m_device_object->report_validation_error("writeTexture uses an invalid texture copy region or usage"sv);
         return;
     }
+    if (!texture_copy_aspect_is_valid(destination.texture->native_format(), destination.aspect, true)) {
+        if (m_device_object)
+            m_device_object->report_validation_error("writeTexture uses an unsupported texture aspect"sv);
+        return;
+    }
+    if (!texture_copy_layout_is_valid(destination.texture->native_format(), data_layout.bytes_per_row, data_layout.rows_per_image, extent, false, destination.aspect)) {
+        if (m_device_object)
+            m_device_object->report_validation_error("writeTexture has an invalid bytesPerRow or rowsPerImage layout"sv);
+        return;
+    }
+    if (texture_copy_required_bytes(destination.texture->native_format(), data_layout.bytes_per_row, data_layout.rows_per_image, extent, data_layout.offset, destination.aspect) > bytes.value().bytes().size()) {
+        if (m_device_object)
+            m_device_object->report_validation_error("writeTexture source data is too small for the copy"sv);
+        return;
+    }
     if (!extent.width || !extent.height || !extent.depthOrArrayLayers)
         return;
 
@@ -126,7 +147,7 @@ void GPUQueue::write_texture(Bindings::GPUImageCopyTexture const& destination, W
     destination_info.texture = destination.texture->handle();
     destination_info.mipLevel = destination.mip_level;
     destination_info.origin = origin;
-    destination_info.aspect = WGPUTextureAspect_All;
+    destination_info.aspect = texture_copy_aspect(destination.aspect);
 
     WGPUTexelCopyBufferLayout layout = {};
     layout.offset = data_layout.offset;
