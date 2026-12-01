@@ -45,8 +45,15 @@ void GPUCanvasContext::visit_edges(Cell::Visitor& visitor)
 
 void GPUCanvasContext::configure(Bindings::GPUCanvasConfiguration const& configuration)
 {
+    auto format = texture_format(configuration.format);
+    if (format == WGPUTextureFormat_BGRA8Unorm
+        && (configuration.usage & WGPUTextureUsage_StorageBinding)
+        && !wgpuDeviceHasFeature(configuration.device->handle(), WGPUFeatureName_BGRA8UnormStorage)) {
+        configuration.device->report_validation_error("bgra8unorm storage usage requires the bgra8unorm-storage feature"sv);
+        return;
+    }
     m_device = configuration.device;
-    m_format = texture_format(configuration.format);
+    m_format = format;
     m_view_formats.clear();
     for (auto const& format : configuration.view_formats)
         m_view_formats.append(texture_format(format));
