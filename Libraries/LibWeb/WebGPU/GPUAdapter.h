@@ -42,6 +42,8 @@ private:
 
     WGPUAdapter m_handle { nullptr };
     GC::Ptr<GPUAdapterInfo> m_info;
+    bool m_device_request_pending { false };
+    bool m_is_consumed { false };
     bool m_is_fallback { false };
     GC::Ptr<JS::Object> m_features;
     GC::Ptr<JS::Object> m_limits;

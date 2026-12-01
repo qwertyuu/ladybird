@@ -94,12 +94,12 @@ static bool set_required_limit(WGPULimits& limits, Utf16String const& key, u64 v
         limits.name = max<u64>(value, default_value);                             \
         return true;                                                              \
     }
-#define GPU_ALIGNMENT_LIMIT(name, default_value)                                  \
-    if (key == Utf16String::from_utf8(StringView { #name, sizeof(#name) - 1 })) { \
-        if (value >= NumericLimits<u32>::max())                                   \
-            return false;                                                         \
-        limits.name = static_cast<u32>(min<u64>(value, default_value));           \
-        return true;                                                              \
+#define GPU_ALIGNMENT_LIMIT(name, default_value)                                            \
+    if (key == Utf16String::from_utf8(StringView { #name, sizeof(#name) - 1 })) {           \
+        if (value >= NumericLimits<u32>::max() || value == 0 || (value & (value - 1)) != 0) \
+            return false;                                                                   \
+        limits.name = static_cast<u32>(min<u64>(value, default_value));                     \
+        return true;                                                                        \
     }
 #define GPU_STAGE_LIMIT(name, backend_name, default_value)                        \
     if (key == Utf16String::from_utf8(StringView { #name, sizeof(#name) - 1 })) { \
@@ -198,6 +198,12 @@ void GPUAdapter::request_device(Optional<GPUDeviceDescriptor> const& descriptor,
         }
     }
 
+    if (m_is_consumed || m_device_request_pending) {
+        WebIDL::reject_promise(realm, promise, WebIDL::OperationError::create(realm, "Adapter has already been used to create a device"_utf16));
+        return;
+    }
+    m_device_request_pending = true;
+
     auto adapter = m_handle;
     wgpuAdapterAddRef(adapter);
     auto error_context = std::make_shared<GPUDeviceErrorContext>(Core::EventLoop::current_weak());
@@ -239,7 +245,10 @@ void GPUAdapter::request_device(Optional<GPUDeviceDescriptor> const& descriptor,
             if (!result.done)
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
-        return result; }, [promise](DeviceRequestResult result) mutable {
+        return result; }, [promise, adapter_object = GC::Ref { *this }](DeviceRequestResult result) mutable {
+        adapter_object->m_device_request_pending = false;
+        if (result.device)
+            adapter_object->m_is_consumed = true;
         auto& realm = WebIDL::promise_realm(promise);
         HTML::TemporaryExecutionContext context { realm };
         GC::Ptr<GPUDevice> device;
