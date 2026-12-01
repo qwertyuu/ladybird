@@ -67,6 +67,11 @@ void GPUBuffer::map_async(u32 mode, u64 offset, Optional<u64> size, GC::Ref<WebI
 {
     auto& realm = WebIDL::promise_realm(promise);
 
+    if (!m_handle) {
+        WebIDL::reject_promise(realm, promise, WebIDL::OperationError::create(realm, "Buffer is invalid"_utf16));
+        return;
+    }
+
     if (m_map_state != MapState::Unmapped) {
         WebIDL::reject_promise(realm, promise, WebIDL::OperationError::create(realm, "Buffer is already mapped or pending"_utf16));
         return;
@@ -158,6 +163,8 @@ void GPUBuffer::unmap()
 // https://www.w3.org/TR/webgpu/#dom-gpubuffer-destroy
 void GPUBuffer::destroy()
 {
+    if (!m_handle)
+        return;
     if (m_map_state == MapState::Mapped)
         unmap();
     wgpuBufferDestroy(m_handle);

@@ -911,6 +911,7 @@ set(SOURCES
     WebGPU/GPUValidationError.cpp
     WebGPU/GPUOutOfMemoryError.cpp
     WebGPU/GPUInternalError.cpp
+    WebGPU/GPUUncapturedErrorEvent.cpp
     WebGPU/WGSLLanguageFeatures.cpp
     WebGPU/GPUQueue.cpp
     WebGPU/GPUComputePassEncoder.cpp

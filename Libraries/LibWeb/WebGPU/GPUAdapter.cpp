@@ -57,6 +57,7 @@ struct DeviceRequestResult {
     bool done { false };
     WGPUDevice device { nullptr };
     ByteString message;
+    std::shared_ptr<GPUDeviceErrorContext> error_context;
 
     DeviceRequestResult() = default;
     DeviceRequestResult(DeviceRequestResult const&) = delete;
@@ -65,6 +66,7 @@ struct DeviceRequestResult {
         : done(other.done)
         , device(exchange(other.device, nullptr))
         , message(move(other.message))
+        , error_context(move(other.error_context))
     {
     }
     ~DeviceRequestResult()
@@ -198,7 +200,8 @@ void GPUAdapter::request_device(Optional<GPUDeviceDescriptor> const& descriptor,
 
     auto adapter = m_handle;
     wgpuAdapterAddRef(adapter);
-    Platform::run_on_thread_pool<DeviceRequestResult>([adapter, label = move(label), required_features = move(required_features), required_limits]() mutable {
+    auto error_context = std::make_shared<GPUDeviceErrorContext>(Core::EventLoop::current_weak());
+    Platform::run_on_thread_pool<DeviceRequestResult>([adapter, label = move(label), required_features = move(required_features), required_limits, error_context]() mutable {
         ScopeGuard release_adapter = [&] { wgpuAdapterRelease(adapter); };
         WGPUDeviceDescriptor backend_descriptor = {};
         if (!label.is_empty())
@@ -206,11 +209,14 @@ void GPUAdapter::request_device(Optional<GPUDeviceDescriptor> const& descriptor,
         backend_descriptor.requiredFeatureCount = required_features.size();
         backend_descriptor.requiredFeatures = required_features.data();
         backend_descriptor.requiredLimits = &required_limits;
-        backend_descriptor.uncapturedErrorCallbackInfo.callback = [](WGPUDevice const*, WGPUErrorType, WGPUStringView message, void*, void*) {
-            warnln("WebGPU error: {}", Backend::to_byte_string(message));
+        backend_descriptor.uncapturedErrorCallbackInfo.callback = [](WGPUDevice const*, WGPUErrorType type, WGPUStringView message, void* userdata1, void*) {
+            auto& context = *static_cast<GPUDeviceErrorContext*>(userdata1);
+            context.report(type, Backend::to_byte_string(message));
         };
+        backend_descriptor.uncapturedErrorCallbackInfo.userdata1 = error_context.get();
 
         DeviceRequestResult result;
+        result.error_context = error_context;
         WGPURequestDeviceCallbackInfo callback_info = {};
         callback_info.mode = WGPUCallbackMode_AllowProcessEvents;
         callback_info.callback = [](WGPURequestDeviceStatus status, WGPUDevice device, WGPUStringView message, void* userdata1, void*) {
@@ -233,13 +239,12 @@ void GPUAdapter::request_device(Optional<GPUDeviceDescriptor> const& descriptor,
             if (!result.done)
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
-        return result;
-    }, [promise](DeviceRequestResult result) mutable {
+        return result; }, [promise](DeviceRequestResult result) mutable {
         auto& realm = WebIDL::promise_realm(promise);
         HTML::TemporaryExecutionContext context { realm };
         GC::Ptr<GPUDevice> device;
         if (result.device)
-            device = GPUDevice::create(realm, result.take_device());
+            device = GPUDevice::create(realm, result.take_device(), move(result.error_context));
         auto error_message = move(result.message);
         auto& global_object = realm.global_object();
         HTML::queue_global_task(HTML::Task::Source::WebGPU, global_object,
@@ -252,8 +257,7 @@ void GPUAdapter::request_device(Optional<GPUDeviceDescriptor> const& descriptor,
                     return;
                 }
                 WebIDL::resolve_promise(realm, promise, Backend::wrap_value(realm, GC::Ref { *device }));
-            }));
-    });
+            })); });
 }
 
 JS::Value GPUAdapter::features(JS::Realm& realm)

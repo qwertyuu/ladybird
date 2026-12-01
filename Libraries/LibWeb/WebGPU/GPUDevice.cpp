@@ -17,6 +17,7 @@
 #include <LibWeb/WebGPU/GPUDevice.h>
 #include <LibWeb/WebGPU/GPUInternalError.h>
 #include <LibWeb/WebGPU/GPUOutOfMemoryError.h>
+#include <LibWeb/WebGPU/GPUUncapturedErrorEvent.h>
 #include <LibWeb/WebGPU/GPUQueue.h>
 #include <LibWeb/WebGPU/GPUValidationError.h>
 #include <LibWeb/HTML/HTMLVideoElement.h>
@@ -61,14 +62,18 @@ static WGPUAddressMode address_mode(Utf16String const& mode)
 
 GC_DEFINE_ALLOCATOR(GPUDevice);
 
-GC::Ref<GPUDevice> GPUDevice::create(JS::Realm& realm, WGPUDevice handle)
+GC::Ref<GPUDevice> GPUDevice::create(JS::Realm& realm, WGPUDevice handle, std::shared_ptr<GPUDeviceErrorContext> error_context)
 {
-    return GC::Heap::the().allocate<GPUDevice>(realm, handle);
+    auto device = GC::Heap::the().allocate<GPUDevice>(realm, handle, move(error_context));
+    if (device->m_error_context)
+        device->m_error_context->set_device(*device);
+    return device;
 }
 
-GPUDevice::GPUDevice(JS::Realm& realm, WGPUDevice handle)
+GPUDevice::GPUDevice(JS::Realm& realm, WGPUDevice handle, std::shared_ptr<GPUDeviceErrorContext> error_context)
     : DOM::EventTarget()
     , m_realm(realm)
+    , m_error_context(move(error_context))
     , m_handle(handle)
 {
     m_queue = GPUQueue::create(wgpuDeviceGetQueue(handle), handle);
@@ -90,6 +95,29 @@ void GPUDevice::visit_edges(Cell::Visitor& visitor)
     visitor.visit(m_limits);
     visitor.visit(m_queue);
     visitor.visit(m_realm);
+}
+
+void GPUDeviceErrorContext::set_device(GPUDevice& device)
+{
+    m_device = device;
+    for (auto& error : m_pending_errors)
+        device.report_uncaptured_error(error.type, move(error.message));
+    m_pending_errors.clear();
+}
+
+void GPUDeviceErrorContext::report(WGPUErrorType type, ByteString message)
+{
+    auto event_loop = m_event_loop->take();
+    if (!event_loop)
+        return;
+
+    auto self = shared_from_this();
+    event_loop->deferred_invoke([self = move(self), type, message = move(message)]() mutable {
+        if (auto device = self->m_device.ptr())
+            device->report_uncaptured_error(type, move(message));
+        else
+            self->m_pending_errors.append({ type, move(message) });
+    });
 }
 
 // https://www.w3.org/TR/webgpu/#dom-gpudevice-destroy
@@ -138,6 +166,8 @@ void GPUDevice::push_error_scope(Bindings::GPUErrorFilter filter)
         break;
     }
     wgpuDevicePushErrorScope(m_handle, backend_filter);
+    m_error_scope_filters.append(filter);
+    m_error_scope_validation_errors.append({});
     ++m_error_scope_count;
 }
 
@@ -153,6 +183,8 @@ void GPUDevice::pop_error_scope(GC::Ref<WebIDL::Promise> promise)
         return;
     }
     --m_error_scope_count;
+    auto software_validation_error = m_error_scope_validation_errors.take_last();
+    m_error_scope_filters.take_last();
 
     struct Result {
         bool done { false };
@@ -181,6 +213,11 @@ void GPUDevice::pop_error_scope(GC::Ref<WebIDL::Promise> promise)
     }
 
     if (result.type == WGPUErrorType_NoError) {
+        if (software_validation_error.has_value()) {
+            auto error_message = String::from_byte_string(*software_validation_error).value_or(String {});
+            WebIDL::resolve_promise(realm, promise, Backend::wrap_value(realm, GPUValidationError::create(Utf16String::from_utf8(error_message))));
+            return;
+        }
         WebIDL::resolve_promise(realm, promise, JS::js_null());
         return;
     }
@@ -195,10 +232,52 @@ void GPUDevice::pop_error_scope(GC::Ref<WebIDL::Promise> promise)
         WebIDL::resolve_promise(realm, promise, Backend::wrap_value(realm, GPUInternalError::create(move(error_message))));
 }
 
+void GPUDevice::dispatch_uncaptured_error(GC::Ref<GPUError> error)
+{
+    auto& global_object = m_realm->global_object();
+    HTML::queue_global_task(HTML::Task::Source::WebGPU, global_object,
+        GC::create_function(GC::Heap::the(), GC::captures(GC::Ref { *this }, error), [](auto& device, auto& error) {
+            auto& realm = *device->m_realm;
+            HTML::TemporaryExecutionContext context { realm };
+            auto time_stamp = HighResolutionTime::current_high_resolution_time(realm.global_object());
+            auto event = GPUUncapturedErrorEvent::create("uncapturederror"_utf16_fly_string, error, time_stamp);
+            device->dispatch_event(*event);
+        }));
+}
+
+void GPUDevice::report_uncaptured_error(WGPUErrorType type, ByteString message)
+{
+    auto text = String::from_byte_string(message).value_or(String {});
+    auto error_message = Utf16String::from_utf8(text);
+    if (type == WGPUErrorType_Validation)
+        dispatch_uncaptured_error(GPUValidationError::create(move(error_message)));
+    else if (type == WGPUErrorType_OutOfMemory)
+        dispatch_uncaptured_error(GPUOutOfMemoryError::create(move(error_message)));
+    else
+        dispatch_uncaptured_error(GPUInternalError::create(move(error_message)));
+}
+
 // https://www.w3.org/TR/webgpu/#dom-gpudevice-createbuffer
 GC::Ref<GPUBuffer> GPUDevice::create_buffer(Bindings::GPUBufferDescriptor const& descriptor)
 {
     auto label = descriptor.label.to_utf8();
+    constexpr u32 supported_buffer_usage_bits = 0x3ff;
+    if (descriptor.usage & ~supported_buffer_usage_bits) {
+        bool error_was_captured = false;
+        for (size_t i = m_error_scope_filters.size(); i > 0; --i) {
+            if (m_error_scope_filters[i - 1] != Bindings::GPUErrorFilter::Validation)
+                continue;
+            if (!m_error_scope_validation_errors[i - 1].has_value())
+                m_error_scope_validation_errors[i - 1] = ByteString { "Buffer usage contains unsupported bits"sv };
+            error_was_captured = true;
+            break;
+        }
+        if (!error_was_captured)
+            dispatch_uncaptured_error(GPUValidationError::create("Buffer usage contains unsupported bits"_utf16));
+        // wgpu-native can block while validating unknown usage bits. The invalid handle preserves
+        // WebGPU's invalid-object behavior; popErrorScope() returns the recorded validation error.
+        return GPUBuffer::create(*m_realm, nullptr, descriptor.size, descriptor.usage, false);
+    }
     WGPUBufferDescriptor backend_descriptor = {};
     backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());
     backend_descriptor.usage = descriptor.usage;

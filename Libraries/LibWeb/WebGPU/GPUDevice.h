@@ -6,8 +6,12 @@
 
 #pragma once
 
+#include <AK/NonnullRefPtr.h>
 #include <AK/String.h>
+#include <AK/Vector.h>
+#include <LibCore/EventLoop.h>
 #include <LibGC/Ptr.h>
+#include <LibGC/Weak.h>
 #include <LibWeb/Bindings/GPUDevice.h>
 #include <LibWeb/Bindings/Wrappable.h>
 #include <LibWeb/DOM/EventTarget.h>
@@ -17,20 +21,44 @@
 #include <LibWeb/WebGPU/GPUBuffer.h>
 #include <LibWeb/WebGPU/GPUCommandEncoder.h>
 #include <LibWeb/WebGPU/GPUComputePipeline.h>
-#include <LibWeb/WebGPU/GPUPipelineLayout.h>
-#include <LibWeb/WebGPU/GPURenderPipeline.h>
-#include <LibWeb/WebGPU/GPUTexture.h>
 #include <LibWeb/WebGPU/GPUDeviceLostInfo.h>
-#include <LibWeb/WebGPU/GPUSampler.h>
-#include <LibWeb/WebGPU/GPUShaderModule.h>
-#include <LibWeb/WebGPU/GPUTextureView.h>
+#include <LibWeb/WebGPU/GPUPipelineLayout.h>
 #include <LibWeb/WebGPU/GPUQuerySet.h>
 #include <LibWeb/WebGPU/GPURenderBundleEncoder.h>
+#include <LibWeb/WebGPU/GPURenderPipeline.h>
+#include <LibWeb/WebGPU/GPUSampler.h>
+#include <LibWeb/WebGPU/GPUShaderModule.h>
+#include <LibWeb/WebGPU/GPUTexture.h>
+#include <LibWeb/WebGPU/GPUTextureView.h>
 #include <LibWeb/WebIDL/Promise.h>
+#include <memory>
 
 namespace Web::WebGPU {
 
 class GPUQueue;
+class GPUError;
+class GPUDevice;
+
+class GPUDeviceErrorContext final : public std::enable_shared_from_this<GPUDeviceErrorContext> {
+public:
+    explicit GPUDeviceErrorContext(NonnullRefPtr<Core::WeakEventLoopReference> event_loop)
+        : m_event_loop(move(event_loop))
+    {
+    }
+
+    void set_device(GPUDevice&);
+    void report(WGPUErrorType, ByteString);
+
+private:
+    struct PendingError {
+        WGPUErrorType type;
+        ByteString message;
+    };
+
+    NonnullRefPtr<Core::WeakEventLoopReference> m_event_loop;
+    GC::Weak<GPUDevice> m_device;
+    Vector<PendingError> m_pending_errors;
+};
 
 // https://www.w3.org/TR/webgpu/#gpudevice
 class GPUDevice final : public DOM::EventTarget {
@@ -45,7 +73,7 @@ public:
     JS::Value features(JS::Realm&);
     JS::Value limits(JS::Realm&);
 
-    static GC::Ref<GPUDevice> create(JS::Realm&, WGPUDevice);
+    static GC::Ref<GPUDevice> create(JS::Realm&, WGPUDevice, std::shared_ptr<GPUDeviceErrorContext>);
     virtual ~GPUDevice() override;
 
     Utf16String label() const { return m_label; }
@@ -54,6 +82,8 @@ public:
     void destroy();
     void push_error_scope(Bindings::GPUErrorFilter filter);
     void pop_error_scope(GC::Ref<WebIDL::Promise>);
+    void dispatch_uncaptured_error(GC::Ref<GPUError>);
+    void report_uncaptured_error(WGPUErrorType, ByteString);
 
     GC::Ref<GPUBuffer> create_buffer(Bindings::GPUBufferDescriptor const&);
     GC::Ref<GPUShaderModule> create_shader_module(Bindings::GPUShaderModuleDescriptor const&);
@@ -74,16 +104,19 @@ public:
     WGPUDevice handle() const { return m_handle; }
 
 private:
-    GPUDevice(JS::Realm&, WGPUDevice);
+    GPUDevice(JS::Realm&, WGPUDevice, std::shared_ptr<GPUDeviceErrorContext>);
     virtual void visit_edges(Cell::Visitor&) override;
 
     GC::Ptr<JS::Realm> m_realm;
+    std::shared_ptr<GPUDeviceErrorContext> m_error_context;
     WGPUDevice m_handle { nullptr };
     Utf16String m_label;
     GC::Ptr<GPUQueue> m_queue;
     GC::Ptr<WebIDL::Promise> m_lost_promise_capability;
     GC::Ptr<GPUDeviceLostInfo> m_lost_info;
     size_t m_error_scope_count { 0 };
+    Vector<Bindings::GPUErrorFilter> m_error_scope_filters;
+    Vector<Optional<ByteString>> m_error_scope_validation_errors;
     bool m_is_destroyed { false };
     GC::Ptr<JS::Object> m_features;
     GC::Ptr<JS::Object> m_limits;
