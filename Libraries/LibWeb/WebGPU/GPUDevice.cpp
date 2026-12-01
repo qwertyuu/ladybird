@@ -18,6 +18,7 @@
 #include <LibWeb/WebGPU/GPUDevice.h>
 #include <LibWeb/WebGPU/GPUInternalError.h>
 #include <LibWeb/WebGPU/GPUOutOfMemoryError.h>
+#include <LibWeb/WebGPU/GPUPipelineError.h>
 #include <LibWeb/WebGPU/GPUQueue.h>
 #include <LibWeb/WebGPU/GPUUncapturedErrorEvent.h>
 #include <LibWeb/WebGPU/GPUValidationError.h>
@@ -281,6 +282,8 @@ void GPUDevice::report_uncaptured_error(WGPUErrorType type, ByteString message)
 
 void GPUDevice::report_error_or_capture(WGPUErrorType type, ByteString message)
 {
+    if (m_is_creating_async_pipeline)
+        return;
     auto filter = type == WGPUErrorType_Validation ? Bindings::GPUErrorFilter::Validation : type == WGPUErrorType_OutOfMemory ? Bindings::GPUErrorFilter::OutOfMemory
                                                                                                                               : Bindings::GPUErrorFilter::Internal;
     for (size_t i = m_error_scope_filters.size(); i > 0; --i) {
@@ -362,7 +365,8 @@ GC::Ref<GPUShaderModule> GPUDevice::create_shader_module(Bindings::GPUShaderModu
     WGPUShaderModuleDescriptor backend_descriptor = {};
     backend_descriptor.nextInChain = &wgsl.chain;
     backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());
-    return GPUShaderModule::create(wgpuDeviceCreateShaderModule(m_handle, &backend_descriptor));
+    auto immediate_data_size = GPUShaderModule::immediate_data_size_from_wgsl(code.bytes_as_string_view());
+    return GPUShaderModule::create(wgpuDeviceCreateShaderModule(m_handle, &backend_descriptor), immediate_data_size);
 }
 
 // https://www.w3.org/TR/webgpu/#dom-gpudevice-createbindgrouplayout
@@ -494,7 +498,7 @@ GC::Ref<GPUPipelineLayout> GPUDevice::create_pipeline_layout(Bindings::GPUPipeli
     auto pipeline_layout = wgpuDeviceCreatePipelineLayout(m_handle, &backend_descriptor);
     for (auto handle : empty_layouts)
         wgpuBindGroupLayoutRelease(handle);
-    return GPUPipelineLayout::create(pipeline_layout);
+    return GPUPipelineLayout::create(pipeline_layout, descriptor.immediate_size);
 }
 
 // https://www.w3.org/TR/webgpu/#dom-gpudevice-createbindgroup
@@ -594,6 +598,18 @@ GC::Ref<GPUBindGroup> GPUDevice::create_bind_group(Bindings::GPUBindGroupDescrip
 // https://www.w3.org/TR/webgpu/#dom-gpudevice-createcomputepipeline
 GC::Ref<GPUComputePipeline> GPUDevice::create_compute_pipeline(Bindings::GPUComputePipelineDescriptor const& descriptor)
 {
+    auto immediate_size = descriptor.layout.visit(
+        [&](GC::Ref<GPUPipelineLayout> const& layout) { return layout->immediate_size(); },
+        [&](auto const&) {
+            WGPULimits limits = WGPU_LIMITS_INIT;
+            wgpuDeviceGetLimits(m_handle, &limits);
+            return max<u32>(limits.maxImmediateSize, 64);
+        });
+    if (descriptor.compute.module->immediate_data_size() > immediate_size) {
+        report_error_or_capture(WGPUErrorType_Validation, "Compute entry point uses more immediate data than the pipeline layout allows"sv);
+        return GPUComputePipeline::create(nullptr);
+    }
+
     auto label = descriptor.label.to_utf8();
     Optional<String> entry_point;
     if (descriptor.compute.entry_point.has_value())
@@ -804,6 +820,18 @@ GC::Ref<GPUSampler> GPUDevice::create_sampler(Bindings::GPUSamplerDescriptor con
 // https://www.w3.org/TR/webgpu/#dom-gpudevice-createrenderpipeline
 GC::Ref<GPURenderPipeline> GPUDevice::create_render_pipeline(Bindings::GPURenderPipelineDescriptor const& descriptor)
 {
+    auto immediate_size = descriptor.layout.visit(
+        [&](GC::Ref<GPUPipelineLayout> const& layout) { return layout->immediate_size(); },
+        [&](auto const&) {
+            WGPULimits limits = WGPU_LIMITS_INIT;
+            wgpuDeviceGetLimits(m_handle, &limits);
+            return max<u32>(limits.maxImmediateSize, 64);
+        });
+    if (max(descriptor.vertex.module->immediate_data_size(), descriptor.fragment.has_value() ? descriptor.fragment->module->immediate_data_size() : 0u) > immediate_size) {
+        report_error_or_capture(WGPUErrorType_Validation, "Render pipeline entry point uses more immediate data than the pipeline layout allows"sv);
+        return GPURenderPipeline::create(nullptr);
+    }
+
     auto label = descriptor.label.to_utf8();
     Optional<String> vertex_entry_point;
     if (descriptor.vertex.entry_point.has_value())
@@ -931,13 +959,25 @@ GC::Ref<GPURenderPipeline> GPUDevice::create_render_pipeline(Bindings::GPURender
 
 void GPUDevice::create_render_pipeline_async(Bindings::GPURenderPipelineDescriptor const& descriptor, GC::Ref<WebIDL::Promise> promise)
 {
+    m_is_creating_async_pipeline = true;
     auto pipeline = create_render_pipeline(descriptor);
+    m_is_creating_async_pipeline = false;
+    if (!pipeline->handle()) {
+        WebIDL::reject_promise(*m_realm, promise, Backend::wrap_value(*m_realm, GPUPipelineError::create(Bindings::GPUPipelineErrorReason::Validation, "Failed to create render pipeline"_utf16)));
+        return;
+    }
     WebIDL::resolve_promise(*m_realm, promise, Backend::wrap_value(*m_realm, pipeline));
 }
 
 void GPUDevice::create_compute_pipeline_async(Bindings::GPUComputePipelineDescriptor const& descriptor, GC::Ref<WebIDL::Promise> promise)
 {
+    m_is_creating_async_pipeline = true;
     auto pipeline = create_compute_pipeline(descriptor);
+    m_is_creating_async_pipeline = false;
+    if (!pipeline->handle()) {
+        WebIDL::reject_promise(*m_realm, promise, Backend::wrap_value(*m_realm, GPUPipelineError::create(Bindings::GPUPipelineErrorReason::Validation, "Failed to create compute pipeline"_utf16)));
+        return;
+    }
     WebIDL::resolve_promise(*m_realm, promise, Backend::wrap_value(*m_realm, pipeline));
 }
 

@@ -129,6 +129,7 @@ private:
     Vector<bool> m_error_scope_uses_backend;
     Vector<Optional<SyntheticError>> m_synthetic_error_scope_errors;
     bool m_is_destroyed { false };
+    bool m_is_creating_async_pipeline { false };
     GC::Ptr<JS::Object> m_features;
     GC::Ptr<GPUSupportedLimits> m_limits;
 };

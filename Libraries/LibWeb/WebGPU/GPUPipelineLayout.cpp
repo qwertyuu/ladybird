@@ -8,6 +8,17 @@
 
 namespace Web::WebGPU {
 
-WEBGPU_HANDLE_CLASS_IMPL(GPUPipelineLayout, wgpuPipelineLayoutRelease)
+GC_DEFINE_ALLOCATOR(GPUPipelineLayout);
+
+GC::Ref<GPUPipelineLayout> GPUPipelineLayout::create(WGPUPipelineLayout handle, u32 immediate_size)
+{
+    return GC::Heap::the().allocate<GPUPipelineLayout>(handle, immediate_size);
+}
+
+GPUPipelineLayout::~GPUPipelineLayout()
+{
+    if (m_handle)
+        wgpuPipelineLayoutRelease(m_handle);
+}
 
 }
