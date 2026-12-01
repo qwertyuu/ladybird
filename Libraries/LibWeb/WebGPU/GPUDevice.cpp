@@ -453,15 +453,48 @@ GC::Ref<GPUBindGroupLayout> GPUDevice::create_bind_group_layout(Bindings::GPUBin
 GC::Ref<GPUPipelineLayout> GPUDevice::create_pipeline_layout(Bindings::GPUPipelineLayoutDescriptor const& descriptor)
 {
     auto label = descriptor.label.to_utf8();
+    WGPULimits device_limits = WGPU_LIMITS_INIT;
+    wgpuDeviceGetLimits(m_handle, &device_limits);
+    auto maximum_immediate_size = max<u32>(64, device_limits.maxImmediateSize);
+    if (descriptor.immediate_size % 4 != 0 || descriptor.immediate_size > maximum_immediate_size) {
+        report_error_or_capture(WGPUErrorType_Validation, "GPUPipelineLayout immediateSize must be a multiple of 4 and within maxImmediateSize"sv);
+        return GPUPipelineLayout::create(nullptr);
+    }
+
     Vector<WGPUBindGroupLayout> layouts;
-    for (auto const& layout : descriptor.bind_group_layouts)
-        layouts.append(layout->handle());
+    Vector<WGPUBindGroupLayout> empty_layouts;
+    WGPUBindGroupLayoutDescriptor empty_layout_descriptor = {};
+    for (auto const& layout : descriptor.bind_group_layouts) {
+        if (layout) {
+            if (!layout->handle()) {
+                for (auto handle : empty_layouts)
+                    wgpuBindGroupLayoutRelease(handle);
+                report_error_or_capture(WGPUErrorType_Validation, "GPUPipelineLayout cannot use an invalid GPUBindGroupLayout"sv);
+                return GPUPipelineLayout::create(nullptr);
+            }
+            layouts.append(layout->handle());
+            continue;
+        }
+        auto empty_layout = wgpuDeviceCreateBindGroupLayout(m_handle, &empty_layout_descriptor);
+        if (!empty_layout) {
+            for (auto handle : empty_layouts)
+                wgpuBindGroupLayoutRelease(handle);
+            report_error_or_capture(WGPUErrorType_Validation, "Failed to create an empty GPUBindGroupLayout"sv);
+            return GPUPipelineLayout::create(nullptr);
+        }
+        empty_layouts.append(empty_layout);
+        layouts.append(empty_layout);
+    }
 
     WGPUPipelineLayoutDescriptor backend_descriptor = {};
     backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());
     backend_descriptor.bindGroupLayoutCount = layouts.size();
     backend_descriptor.bindGroupLayouts = layouts.data();
-    return GPUPipelineLayout::create(wgpuDeviceCreatePipelineLayout(m_handle, &backend_descriptor));
+    backend_descriptor.immediateSize = descriptor.immediate_size;
+    auto pipeline_layout = wgpuDeviceCreatePipelineLayout(m_handle, &backend_descriptor);
+    for (auto handle : empty_layouts)
+        wgpuBindGroupLayoutRelease(handle);
+    return GPUPipelineLayout::create(pipeline_layout);
 }
 
 // https://www.w3.org/TR/webgpu/#dom-gpudevice-createbindgroup
@@ -940,14 +973,14 @@ JS::Value GPUDevice::features(JS::Realm& realm)
     return m_features.ptr();
 }
 
-JS::Value GPUDevice::limits(JS::Realm& realm)
+GC::Ref<GPUSupportedLimits> GPUDevice::limits(JS::Realm& realm)
 {
     if (!m_limits) {
         WGPULimits backend_limits = WGPU_LIMITS_INIT;
         wgpuDeviceGetLimits(m_handle, &backend_limits);
         m_limits = make_supported_limits(realm, backend_limits);
     }
-    return m_limits.ptr();
+    return *m_limits;
 }
 
 }

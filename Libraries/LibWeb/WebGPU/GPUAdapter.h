@@ -12,6 +12,7 @@
 #include <LibWeb/Bindings/Wrappable.h>
 #include <LibWeb/WebGPU/Backend.h>
 #include <LibWeb/WebGPU/GPUAdapterInfo.h>
+#include <LibWeb/WebGPU/GPUSupportedLimits.h>
 #include <LibWeb/WebIDL/Promise.h>
 
 namespace Web::WebGPU {
@@ -25,7 +26,7 @@ class GPUAdapter final : public Bindings::GCAllocatedWrappable {
 
 public:
     JS::Value features(JS::Realm&);
-    JS::Value limits(JS::Realm&);
+    GC::Ref<GPUSupportedLimits> limits(JS::Realm&);
 
     static GC::Ref<GPUAdapter> create(WGPUAdapter);
     virtual ~GPUAdapter() override;
@@ -46,7 +47,7 @@ private:
     bool m_is_consumed { false };
     bool m_is_fallback { false };
     GC::Ptr<JS::Object> m_features;
-    GC::Ptr<JS::Object> m_limits;
+    GC::Ptr<GPUSupportedLimits> m_limits;
 };
 
 }

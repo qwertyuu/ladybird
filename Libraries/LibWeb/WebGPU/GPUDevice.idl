@@ -48,7 +48,8 @@ dictionary GPUBindGroupLayoutDescriptor {
 
 dictionary GPUPipelineLayoutDescriptor {
     USVString label = "";
-    required sequence<GPUBindGroupLayout> bindGroupLayouts;
+    required sequence<GPUBindGroupLayout?> bindGroupLayouts;
+    GPUSize32 immediateSize = 0;
 };
 
 dictionary GPUBufferBinding {
@@ -213,7 +214,7 @@ interface GPUDevice : EventTarget {
     [SameObject] readonly attribute Promise<GPUDeviceLostInfo> lost;
     attribute EventHandler onuncapturederror;
     [SameObject] readonly attribute any features;
-    [SameObject] readonly attribute any limits;
+    [SameObject] readonly attribute GPUSupportedLimits limits;
     attribute USVString label;
     [SameObject] readonly attribute GPUQueue queue;
     undefined destroy();

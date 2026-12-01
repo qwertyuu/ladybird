@@ -23,6 +23,7 @@
 #include <LibWeb/WebGPU/GPUComputePipeline.h>
 #include <LibWeb/WebGPU/GPUDeviceLostInfo.h>
 #include <LibWeb/WebGPU/GPUPipelineLayout.h>
+#include <LibWeb/WebGPU/GPUSupportedLimits.h>
 #include <LibWeb/WebGPU/GPUQuerySet.h>
 #include <LibWeb/WebGPU/GPURenderBundleEncoder.h>
 #include <LibWeb/WebGPU/GPURenderPipeline.h>
@@ -72,7 +73,7 @@ public:
     GC::Ptr<WebIDL::CallbackType> onuncapturederror();
 
     JS::Value features(JS::Realm&);
-    JS::Value limits(JS::Realm&);
+    GC::Ref<GPUSupportedLimits> limits(JS::Realm&);
 
     static GC::Ref<GPUDevice> create(JS::Realm&, WGPUDevice, std::shared_ptr<GPUDeviceErrorContext>);
     virtual ~GPUDevice() override;
@@ -128,7 +129,7 @@ private:
     Vector<Optional<SyntheticError>> m_synthetic_error_scope_errors;
     bool m_is_destroyed { false };
     GC::Ptr<JS::Object> m_features;
-    GC::Ptr<JS::Object> m_limits;
+    GC::Ptr<GPUSupportedLimits> m_limits;
 };
 
 }

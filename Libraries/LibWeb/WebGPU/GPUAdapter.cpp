@@ -182,6 +182,10 @@ void GPUAdapter::request_device(Optional<GPUDeviceDescriptor> const& descriptor,
             required_features.append(*backend_feature);
         }
     }
+    // WebGPU exposes maxImmediateSize as a core limit. wgpu-native gates the
+    // corresponding pipeline-layout field behind this native feature.
+    required_features.append(static_cast<WGPUFeatureName>(WGPUNativeFeature_Immediates));
+
     WGPULimits required_limits = WGPU_LIMITS_INIT;
     // Keep the device's default at the WebGPU minimum until oversized buffer
     // allocations can be handled without wgpu-native reporting false validation
@@ -295,14 +299,14 @@ JS::Value GPUAdapter::features(JS::Realm& realm)
     return m_features.ptr();
 }
 
-JS::Value GPUAdapter::limits(JS::Realm& realm)
+GC::Ref<GPUSupportedLimits> GPUAdapter::limits(JS::Realm& realm)
 {
     if (!m_limits) {
         WGPULimits backend_limits = WGPU_LIMITS_INIT;
         wgpuAdapterGetLimits(m_handle, &backend_limits);
         m_limits = make_supported_limits(realm, backend_limits);
     }
-    return m_limits.ptr();
+    return *m_limits;
 }
 
 }
