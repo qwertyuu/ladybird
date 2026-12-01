@@ -10,7 +10,7 @@ dictionary GPUShaderModuleDescriptor {
 dictionary GPUBufferBindingLayout {
     DOMString type = "uniform";
     boolean hasDynamicOffset = false;
-    unsigned long long minBindingSize = 0;
+    [EnforceRange] unsigned long long minBindingSize = 0;
 };
 
 dictionary GPUSamplerBindingLayout {
@@ -50,8 +50,8 @@ dictionary GPUPipelineLayoutDescriptor {
 
 dictionary GPUBufferBinding {
     required GPUBuffer buffer;
-    unsigned long long offset = 0;
-    unsigned long long size;
+    [EnforceRange] unsigned long long offset = 0;
+    [EnforceRange] unsigned long long size;
 };
 
 typedef (GPUSampler or GPUTexture or GPUTextureView or GPUBuffer or GPUBufferBinding) GPUBindingResource;
@@ -136,12 +136,12 @@ dictionary GPUSamplerDescriptor {
 
 dictionary GPUVertexAttribute {
     required DOMString format;
-    required unsigned long long offset;
+    required [EnforceRange] unsigned long long offset;
     required unsigned long shaderLocation;
 };
 
 dictionary GPUVertexBufferLayout {
-    required unsigned long long arrayStride;
+    required [EnforceRange] unsigned long long arrayStride;
     DOMString stepMode = "vertex";
     required sequence<GPUVertexAttribute> attributes;
 };

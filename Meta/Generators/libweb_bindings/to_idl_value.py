@@ -1003,7 +1003,7 @@ def union_to_idl_value(
         return to_idl_value_from_type(
             member_type.clone_with_nullable(False),
             identifier,
-            extended_attributes,
+            {**member_type.extended_attributes, **extended_attributes},
             name,
             includes,
             context,

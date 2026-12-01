@@ -32,7 +32,7 @@ dictionary GPUImageCopyTexture {
 
 dictionary GPUImageCopyBuffer {
     required GPUBuffer buffer;
-    unsigned long long offset = 0;
+    [EnforceRange] unsigned long long offset = 0;
     unsigned long bytesPerRow;
     unsigned long rowsPerImage;
 };
@@ -89,11 +89,11 @@ interface GPUCommandEncoder {
     undefined pushDebugGroup(USVString groupLabel);
     undefined popDebugGroup();
     undefined insertDebugMarker(USVString markerLabel);
-    undefined clearBuffer(GPUBuffer buffer, optional unsigned long long offset = 0, optional unsigned long long size);
+    undefined clearBuffer(GPUBuffer buffer, optional [EnforceRange] unsigned long long offset = 0, optional [EnforceRange] unsigned long long size);
     [NewObject] GPUComputePassEncoder beginComputePass(optional GPUComputePassDescriptor descriptor = {});
     [NewObject] GPURenderPassEncoder beginRenderPass(GPURenderPassDescriptor descriptor);
-    undefined copyBufferToBuffer(GPUBuffer source, unsigned long long sourceOffset, GPUBuffer destination, unsigned long long destinationOffset, unsigned long long size);
-    undefined resolveQuerySet(GPUQuerySet querySet, unsigned long firstQuery, unsigned long queryCount, GPUBuffer destination, unsigned long long destinationOffset);
+    undefined copyBufferToBuffer(GPUBuffer source, [EnforceRange] unsigned long long sourceOffset, GPUBuffer destination, [EnforceRange] unsigned long long destinationOffset, [EnforceRange] unsigned long long size);
+    undefined resolveQuerySet(GPUQuerySet querySet, unsigned long firstQuery, unsigned long queryCount, GPUBuffer destination, [EnforceRange] unsigned long long destinationOffset);
     undefined writeTimestamp(GPUQuerySet querySet, unsigned long queryIndex);
     undefined copyBufferToBuffer(GPUBuffer source, GPUBuffer destination);
     undefined copyTextureToTexture(GPUImageCopyTexture source, GPUImageCopyTexture destination, GPUCopyExtent3D copySize);

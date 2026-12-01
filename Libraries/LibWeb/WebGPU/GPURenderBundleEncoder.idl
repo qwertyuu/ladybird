@@ -4,12 +4,12 @@ interface GPURenderBundleEncoder {
     attribute USVString label;
     undefined setPipeline(GPURenderPipeline pipeline);
     undefined setBindGroup(unsigned long index, GPUBindGroup? bindGroup, optional sequence<unsigned long> dynamicOffsets = []);
-    undefined setVertexBuffer(unsigned long slot, GPUBuffer? buffer, optional unsigned long long offset = 0, optional unsigned long long size);
-    undefined setIndexBuffer(GPUBuffer buffer, DOMString indexFormat, optional unsigned long long offset = 0, optional unsigned long long size);
+    undefined setVertexBuffer(unsigned long slot, GPUBuffer? buffer, optional [EnforceRange] unsigned long long offset = 0, optional [EnforceRange] unsigned long long size);
+    undefined setIndexBuffer(GPUBuffer buffer, DOMString indexFormat, optional [EnforceRange] unsigned long long offset = 0, optional [EnforceRange] unsigned long long size);
     undefined draw(unsigned long vertexCount, optional unsigned long instanceCount = 1, optional unsigned long firstVertex = 0, optional unsigned long firstInstance = 0);
     undefined drawIndexed(unsigned long indexCount, optional unsigned long instanceCount = 1, optional unsigned long firstIndex = 0, optional long baseVertex = 0, optional unsigned long firstInstance = 0);
-    undefined drawIndirect(GPUBuffer indirectBuffer, unsigned long long indirectOffset);
-    undefined drawIndexedIndirect(GPUBuffer indirectBuffer, unsigned long long indirectOffset);
+    undefined drawIndirect(GPUBuffer indirectBuffer, [EnforceRange] unsigned long long indirectOffset);
+    undefined drawIndexedIndirect(GPUBuffer indirectBuffer, [EnforceRange] unsigned long long indirectOffset);
     undefined pushDebugGroup(USVString groupLabel);
     undefined popDebugGroup();
     undefined insertDebugMarker(USVString markerLabel);
