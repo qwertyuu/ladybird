@@ -71,10 +71,24 @@ void GPUAdapter::request_device(Optional<GPUDeviceDescriptor> const& descriptor,
     Vector<WGPUFeatureName> required_features;
     if (descriptor.has_value()) {
         for (auto const& feature : descriptor->required_features) {
+            Optional<WGPUFeatureName> backend_feature;
             if (feature == "timestamp-query"_utf16)
-                required_features.append(WGPUFeatureName_TimestampQuery);
+                backend_feature = WGPUFeatureName_TimestampQuery;
             else if (feature == "primitive-index"_utf16)
-                required_features.append(WGPUFeatureName_PrimitiveIndex);
+                backend_feature = WGPUFeatureName_PrimitiveIndex;
+            else if (feature == "core-features-and-limits"_utf16)
+                continue;
+
+            // WebGPU rejects a device request when it asks for a feature that
+            // the adapter does not advertise. Silently dropping unknown or
+            // unavailable features creates a device with weaker capabilities
+            // than the page requested.
+            if (!backend_feature.has_value() || !wgpuAdapterHasFeature(m_handle, *backend_feature)) {
+                auto name = feature.to_utf8();
+                WebIDL::reject_promise(realm, promise, JS::TypeError::create(realm, Utf16String::formatted("Unsupported feature: {}", name)));
+                return;
+            }
+            required_features.append(*backend_feature);
         }
     }
     backend_descriptor.requiredFeatureCount = required_features.size();
