@@ -4,9 +4,9 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#include <LibWeb/WebGPU/GPUTexture.h>
-#include <LibWeb/WebGPU/GPUDevice.h>
 #include <LibWeb/WebGPU/Formats.h>
+#include <LibWeb/WebGPU/GPUDevice.h>
+#include <LibWeb/WebGPU/GPUTexture.h>
 
 namespace Web::WebGPU {
 
@@ -121,7 +121,7 @@ bool GPUTexture::is_valid_copy_region(u32 mip_level, WGPUOrigin3D origin, WGPUEx
 
 Utf16String GPUTexture::format() const
 {
-    switch (wgpuTextureGetFormat(m_handle)) {
+    switch (m_format) {
     case WGPUTextureFormat_RGBA8Unorm:
         return "rgba8unorm"_utf16;
     case WGPUTextureFormat_RGBA8UnormSrgb:
@@ -142,10 +142,14 @@ Utf16String GPUTexture::format() const
         return "depth16unorm"_utf16;
     case WGPUTextureFormat_Depth24Plus:
         return "depth24plus"_utf16;
+    case WGPUTextureFormat_Stencil8:
+        return "stencil8"_utf16;
     case WGPUTextureFormat_Depth24PlusStencil8:
         return "depth24plus-stencil8"_utf16;
     case WGPUTextureFormat_Depth32Float:
         return "depth32float"_utf16;
+    case WGPUTextureFormat_Depth32FloatStencil8:
+        return "depth32float-stencil8"_utf16;
     default:
         return ""_utf16;
     }

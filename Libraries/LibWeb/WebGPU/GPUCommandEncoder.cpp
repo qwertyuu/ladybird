@@ -212,13 +212,35 @@ GC::Ref<GPURenderPassEncoder> GPUCommandEncoder::begin_render_pass(Bindings::GPU
     bool has_invalid_attachment = false;
     for (auto const& attachment : descriptor.color_attachments) {
         has_invalid_attachment |= is_invalid_attachment(attachment.view, WGPUTextureUsage_RenderAttachment);
+        if (has_transient_attachment_usage(attachment.view))
+            has_invalid_attachment |= attachment.load_op != "clear"sv || attachment.store_op != "discard"sv;
         if (attachment.resolve_target.has_value()) {
             has_invalid_attachment |= is_invalid_attachment(*attachment.resolve_target, WGPUTextureUsage_RenderAttachment);
             has_invalid_attachment |= has_transient_attachment_usage(*attachment.resolve_target);
         }
     }
-    if (descriptor.depth_stencil_attachment.has_value())
+    if (descriptor.depth_stencil_attachment.has_value()) {
         has_invalid_attachment |= is_invalid_attachment(descriptor.depth_stencil_attachment->view, WGPUTextureUsage_RenderAttachment);
+        auto const& attachment = *descriptor.depth_stencil_attachment;
+        auto const format = attachment.view.visit(
+            [](GC::Ref<GPUTextureView> const& view) { return texture_format(view->format()); },
+            [](GC::Ref<GPUTexture> const& texture) { return texture->native_format(); });
+        bool const has_depth = format != WGPUTextureFormat_Stencil8;
+        bool const has_stencil = format == WGPUTextureFormat_Stencil8 || format == WGPUTextureFormat_Depth24PlusStencil8 || format == WGPUTextureFormat_Depth32FloatStencil8;
+        auto const transient = has_transient_attachment_usage(attachment.view);
+        auto validate_aspect_ops = [&](bool has_aspect, bool read_only, Optional<Utf16String> const& load_op, Optional<Utf16String> const& store_op) {
+            auto const both_present = load_op.has_value() && store_op.has_value();
+            auto const neither_present = !load_op.has_value() && !store_op.has_value();
+            if (!has_aspect || read_only)
+                has_invalid_attachment |= !neither_present;
+            else
+                has_invalid_attachment |= !both_present;
+            if (transient && has_aspect)
+                has_invalid_attachment |= !both_present || *load_op != "clear"sv || *store_op != "discard"sv;
+        };
+        validate_aspect_ops(has_depth, attachment.depth_read_only, attachment.depth_load_op, attachment.depth_store_op);
+        validate_aspect_ops(has_stencil, attachment.stencil_read_only, attachment.stencil_load_op, attachment.stencil_store_op);
+    }
 
     auto retain_attachment = [&](auto const& value) {
         value.visit(
