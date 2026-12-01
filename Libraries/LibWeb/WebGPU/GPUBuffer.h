@@ -20,6 +20,7 @@
 namespace Web::WebGPU {
 
 using GPUBufferDescriptor = Bindings::GPUBufferDescriptor;
+class GPUDevice;
 
 // https://www.w3.org/TR/webgpu/#gpubuffer
 class GPUBuffer final : public Bindings::GCAllocatedWrappable {
@@ -27,7 +28,7 @@ class GPUBuffer final : public Bindings::GCAllocatedWrappable {
     GC_DECLARE_ALLOCATOR(GPUBuffer);
 
 public:
-    static GC::Ref<GPUBuffer> create(JS::Realm&, WGPUBuffer, u64 size, u32 usage, bool mapped_at_creation);
+    static GC::Ref<GPUBuffer> create(JS::Realm&, GPUDevice&, WGPUBuffer, u64 size, u32 usage, bool mapped_at_creation);
     virtual ~GPUBuffer() override;
 
     Utf16String label() const { return m_label; }
@@ -44,7 +45,7 @@ public:
     WGPUBuffer handle() const { return m_handle; }
 
 private:
-    GPUBuffer(JS::Realm&, WGPUBuffer, u64 size, u32 usage, bool mapped_at_creation);
+    GPUBuffer(JS::Realm&, GPUDevice&, WGPUBuffer, u64 size, u32 usage, bool mapped_at_creation);
     virtual void visit_edges(Cell::Visitor&) override;
 
     enum class MapState {
@@ -62,12 +63,17 @@ private:
     void write_back_and_detach_ranges();
 
     GC::Ptr<JS::Realm> m_realm;
+    GC::Ptr<GPUDevice> m_device;
+    GC::Ptr<WebIDL::Promise> m_pending_map_promise;
     WGPUBuffer m_handle { nullptr };
     u64 m_size { 0 };
+    u64 m_mapped_offset { 0 };
+    u64 m_mapped_size { 0 };
     u32 m_usage { 0 };
     bool m_destroyed { false };
     MapState m_map_state { MapState::Unmapped };
     bool m_mapped_for_write { false };
+    bool m_native_map_pending { false };
     Vector<ExposedRange> m_ranges;
     Utf16String m_label;
 };

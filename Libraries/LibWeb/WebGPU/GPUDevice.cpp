@@ -180,7 +180,7 @@ void GPUDevice::pop_error_scope(GC::Ref<WebIDL::Promise> promise)
 {
     auto& realm = WebIDL::promise_realm(promise);
     if (m_is_destroyed || m_lost_info) {
-        WebIDL::reject_promise(realm, promise, WebIDL::OperationError::create(realm, "The device is lost"_utf16));
+        WebIDL::resolve_promise(realm, promise, JS::js_null());
         return;
     }
     if (m_error_scope_count == 0) {
@@ -307,7 +307,7 @@ WebIDL::ExceptionOr<GC::Ref<GPUBuffer>> GPUDevice::create_buffer(Bindings::GPUBu
         report_error_or_capture(WGPUErrorType_Validation, "Invalid GPUBuffer usage flags"sv);
         // Return an invalid object without a backend handle. This avoids extra validation errors
         // when methods such as unmap() are called during cleanup.
-        return GPUBuffer::create(*m_realm, nullptr, descriptor.size, descriptor.usage, false);
+        return GPUBuffer::create(*m_realm, *this, nullptr, descriptor.size, descriptor.usage, descriptor.mapped_at_creation);
     }
     WGPUBufferDescriptor backend_descriptor = {};
     backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());
@@ -315,7 +315,7 @@ WebIDL::ExceptionOr<GC::Ref<GPUBuffer>> GPUDevice::create_buffer(Bindings::GPUBu
     backend_descriptor.size = descriptor.size;
     backend_descriptor.mappedAtCreation = descriptor.mapped_at_creation;
     auto* buffer = wgpuDeviceCreateBuffer(m_handle, &backend_descriptor);
-    return GPUBuffer::create(*m_realm, buffer, descriptor.size, descriptor.usage, descriptor.mapped_at_creation);
+    return GPUBuffer::create(*m_realm, *this, buffer, descriptor.size, descriptor.usage, descriptor.mapped_at_creation);
 }
 
 // https://www.w3.org/TR/webgpu/#dom-gpudevice-createshadermodule
