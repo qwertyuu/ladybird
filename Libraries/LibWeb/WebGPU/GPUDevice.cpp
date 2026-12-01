@@ -8,6 +8,7 @@
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
 #include <LibJS/Runtime/PromiseCapability.h>
+#include <LibWeb/WebIDL/DOMException.h>
 #include <LibWeb/WebIDL/Promise.h>
 #include <LibJS/Runtime/Realm.h>
 #include <LibJS/Runtime/Object.h>
@@ -128,6 +129,10 @@ void GPUDevice::push_error_scope(Utf16String const& filter)
 void GPUDevice::pop_error_scope(GC::Ref<WebIDL::Promise> promise)
 {
     auto& realm = WebIDL::promise_realm(promise);
+    if (m_is_destroyed || m_lost_info) {
+        WebIDL::reject_promise(realm, promise, WebIDL::OperationError::create(realm, "The device is lost"_utf16));
+        return;
+    }
     struct Result {
         bool done { false };
         WGPUPopErrorScopeStatus status { WGPUPopErrorScopeStatus_Error };
@@ -148,7 +153,12 @@ void GPUDevice::pop_error_scope(GC::Ref<WebIDL::Promise> promise)
     (void)wgpuDevicePopErrorScope(m_handle, callback_info);
     Backend::wait_for(result.done);
 
-    if (result.status != WGPUPopErrorScopeStatus_Success || result.type == WGPUErrorType_NoError) {
+    if (result.status != WGPUPopErrorScopeStatus_Success) {
+        WebIDL::reject_promise(realm, promise, WebIDL::OperationError::create(realm, "Failed to pop an error scope"_utf16));
+        return;
+    }
+
+    if (result.type == WGPUErrorType_NoError) {
         WebIDL::resolve_promise(realm, promise, JS::js_null());
         return;
     }
