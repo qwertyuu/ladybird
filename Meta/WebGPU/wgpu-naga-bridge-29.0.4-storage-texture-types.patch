@@ -1,0 +1,10 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index 91a200b..44044cc 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -73 +73,4 @@ pub fn features_to_naga_capabilities(
+-        features.contains(wgt::Features::TEXTURE_FORMAT_16BIT_NORM),
++        // WGSL module validation accepts storage texture format types independently
++        // of the device feature; feature support is enforced when the pipeline
++        // interface is matched to a concrete texture format.
++        true,

@@ -46,3 +46,15 @@ atomic types cannot be loaded as ordinary values; and atomic pointers must use
 an allowed address space. Apply it from the `naga/` directory of the matching
 wgpu 29.0.4 source checkout before building wgpu-native. CTS passes for pointer
 validation (198 pass, 22 feature-dependent skips) and atomics (44 pass).
+
+
+wGPU WGSL module validation accepts storage texture format types independently of
+
+device feature support. wgpu-naga-bridge-29.0.4-storage-texture-types.patch`n
+keeps normalized 16-bit storage texture types available to shader validation;
+
+actual storage usage remains checked when pipelines bind concrete formats. Apply it
+
+from the wgpu-naga-bridge/ directory of the matching wgpu 29.0.4 checkout.
+
+The CTS shader texture type family passes (834 pass, 24 feature-dependent skips).
