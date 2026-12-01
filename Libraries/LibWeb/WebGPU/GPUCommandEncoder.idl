@@ -62,6 +62,7 @@ dictionary GPUColorDict {
 dictionary GPURenderPassColorAttachment {
     required (GPUTexture or GPUTextureView) view;
     (GPUTexture or GPUTextureView) resolveTarget;
+    GPUSize32 depthSlice;
     (sequence<double> or GPUColorDict) clearValue;
     required DOMString loadOp;
     required DOMString storeOp;

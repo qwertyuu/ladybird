@@ -156,7 +156,7 @@ GC::Ref<GPURenderPassEncoder> GPUCommandEncoder::begin_render_pass(Bindings::GPU
         color.view = view_of(attachment.view, temporary_views);
         if (attachment.resolve_target.has_value())
             color.resolveTarget = view_of(*attachment.resolve_target, temporary_views);
-        color.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+        color.depthSlice = attachment.depth_slice.value_or(WGPU_DEPTH_SLICE_UNDEFINED);
         color.loadOp = load_op(attachment.load_op);
         color.storeOp = store_op(attachment.store_op);
         if (attachment.clear_value.has_value()) {
@@ -212,6 +212,7 @@ GC::Ref<GPURenderPassEncoder> GPUCommandEncoder::begin_render_pass(Bindings::GPU
     bool has_invalid_attachment = false;
     for (auto const& attachment : descriptor.color_attachments) {
         has_invalid_attachment |= is_invalid_attachment(attachment.view, WGPUTextureUsage_RenderAttachment);
+        has_invalid_attachment |= attachment.depth_slice.has_value() && *attachment.depth_slice == WGPU_DEPTH_SLICE_UNDEFINED;
         if (has_transient_attachment_usage(attachment.view))
             has_invalid_attachment |= attachment.load_op != "clear"sv || attachment.store_op != "discard"sv;
         if (attachment.resolve_target.has_value()) {
