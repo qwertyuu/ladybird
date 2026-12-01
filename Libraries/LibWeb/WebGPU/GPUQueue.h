@@ -41,7 +41,7 @@ public:
 
     void submit(GC::RootVector<GC::Ref<GPUCommandBuffer>> const&);
     void write_texture(Bindings::GPUImageCopyTexture const&, WebIDL::BufferSource const&, Bindings::GPUImageDataLayout const&, Variant<Vector<WebIDL::UnsignedLong>, Bindings::GPUCopyExtent3DDict> const&);
-    void copy_external_image_to_texture(Bindings::GPUExternalImageSource const&, Bindings::GPUExternalImageDestination const&, Variant<Vector<WebIDL::UnsignedLong>, Bindings::GPUExternalImageCopySize> const&);
+    WebIDL::ExceptionOr<void> copy_external_image_to_texture(Bindings::GPUExternalImageSource const&, Bindings::GPUExternalImageDestination const&, Variant<Vector<WebIDL::UnsignedLong>, Bindings::GPUExternalImageCopySize> const&);
     void on_submitted_work_done(GC::Ref<WebIDL::Promise>);
 
     // data is any BufferSource variant; offsets are in elements for typed arrays and bytes otherwise.

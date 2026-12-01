@@ -17,13 +17,15 @@
 
 namespace Web::WebGPU {
 
+class GPUCommandEncoder;
+
 // https://www.w3.org/TR/webgpu/#gpucomputepassencoder
 class GPUComputePassEncoder final : public Bindings::GCAllocatedWrappable {
     WEB_WRAPPABLE(GPUComputePassEncoder, Bindings::GCAllocatedWrappable);
     GC_DECLARE_ALLOCATOR(GPUComputePassEncoder);
 
 public:
-    static GC::Ref<GPUComputePassEncoder> create(WGPUComputePassEncoder);
+    static GC::Ref<GPUComputePassEncoder> create(WGPUComputePassEncoder, GPUCommandEncoder&);
     virtual ~GPUComputePassEncoder() override;
 
     Utf16String label() const { return m_label; }
@@ -38,12 +40,15 @@ public:
     void end();
 
 private:
-    explicit GPUComputePassEncoder(WGPUComputePassEncoder handle)
+    explicit GPUComputePassEncoder(WGPUComputePassEncoder handle, GPUCommandEncoder& parent)
         : m_handle(handle)
+        , m_parent(parent)
     {
     }
+    virtual void visit_edges(Cell::Visitor&) override;
 
     WGPUComputePassEncoder m_handle { nullptr };
+    GC::Ptr<GPUCommandEncoder> m_parent;
     bool m_ended { false };
     Utf16String m_label;
 };

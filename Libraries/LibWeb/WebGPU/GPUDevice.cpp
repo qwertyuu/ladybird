@@ -503,6 +503,9 @@ GC::Ref<GPUBindGroup> GPUDevice::create_bind_group(Bindings::GPUBindGroupDescrip
     auto label = descriptor.label.to_utf8();
     Vector<WGPUBindGroupEntry> entries;
     Vector<WGPUTextureView> temporary_views;
+    Vector<GC::Ptr<GPUBuffer>> buffers;
+    Vector<GC::Ptr<GPUTexture>> textures;
+    Vector<GC::Ptr<GPUTextureView>> texture_views;
     bool has_invalid_resource = !descriptor.layout->handle();
     bool has_destroyed_resource = false;
     for (auto const& entry : descriptor.entries) {
@@ -514,6 +517,7 @@ GC::Ref<GPUBindGroup> GPUDevice::create_bind_group(Bindings::GPUBindGroupDescrip
                 has_invalid_resource |= !backend_entry.sampler;
             },
             [&](GC::Ref<GPUTextureView> const& view) {
+                texture_views.append(view);
                 if (view->is_from_destroyed_texture()) {
                     has_destroyed_resource = true;
                 } else {
@@ -529,6 +533,7 @@ GC::Ref<GPUBindGroup> GPUDevice::create_bind_group(Bindings::GPUBindGroupDescrip
                 }
             },
             [&](GC::Ref<GPUTexture> const& texture) {
+                textures.append(texture);
                 if (texture->is_destroyed()) {
                     has_destroyed_resource = true;
                 } else if (!texture->handle()) {
@@ -540,6 +545,7 @@ GC::Ref<GPUBindGroup> GPUDevice::create_bind_group(Bindings::GPUBindGroupDescrip
                 }
             },
             [&](GC::Ref<GPUBuffer> const& buffer) {
+                buffers.append(buffer);
                 if (buffer->is_destroyed()) {
                     has_destroyed_resource = true;
                 } else {
@@ -549,6 +555,7 @@ GC::Ref<GPUBindGroup> GPUDevice::create_bind_group(Bindings::GPUBindGroupDescrip
                 }
             },
             [&](Bindings::GPUBufferBinding const& binding) {
+                buffers.append(binding.buffer);
                 if (binding.buffer->is_destroyed()) {
                     has_destroyed_resource = true;
                 } else {
@@ -565,12 +572,12 @@ GC::Ref<GPUBindGroup> GPUDevice::create_bind_group(Bindings::GPUBindGroupDescrip
         report_error_or_capture(WGPUErrorType_Validation, "Bind group contains an invalid resource or layout"sv);
         for (auto* view : temporary_views)
             wgpuTextureViewRelease(view);
-        return GPUBindGroup::create(nullptr);
+        return GPUBindGroup::create(nullptr, {}, {}, {});
     }
     if (has_destroyed_resource) {
         for (auto* view : temporary_views)
             wgpuTextureViewRelease(view);
-        return GPUBindGroup::create(nullptr);
+        return GPUBindGroup::create(nullptr, {}, {}, {});
     }
 
     WGPUBindGroupDescriptor backend_descriptor = {};
@@ -578,7 +585,7 @@ GC::Ref<GPUBindGroup> GPUDevice::create_bind_group(Bindings::GPUBindGroupDescrip
     backend_descriptor.layout = descriptor.layout->handle();
     backend_descriptor.entryCount = entries.size();
     backend_descriptor.entries = entries.data();
-    auto bind_group = GPUBindGroup::create(wgpuDeviceCreateBindGroup(m_handle, &backend_descriptor));
+    auto bind_group = GPUBindGroup::create(wgpuDeviceCreateBindGroup(m_handle, &backend_descriptor), move(buffers), move(textures), move(texture_views));
     for (auto* view : temporary_views)
         wgpuTextureViewRelease(view);
     return bind_group;

@@ -21,6 +21,7 @@
 namespace Web::WebGPU {
 
 class GPUDevice;
+class GPUBindGroup;
 
 using GPUComputePassDescriptor = Bindings::GPUComputePassDescriptor;
 using GPUCommandBufferDescriptor = Bindings::GPUCommandBufferDescriptor;
@@ -50,6 +51,10 @@ public:
     void copy_buffer_to_texture(Bindings::GPUImageCopyBuffer const& source, Bindings::GPUImageCopyTexture const& destination, Variant<Vector<WebIDL::UnsignedLong>, Bindings::GPUCopyExtent3DDict> const& copy_size);
     void copy_texture_to_buffer(Bindings::GPUImageCopyTexture const& source, Bindings::GPUImageCopyBuffer const& destination, Variant<Vector<WebIDL::UnsignedLong>, Bindings::GPUCopyExtent3DDict> const& copy_size);
     GC::Ref<GPUCommandBuffer> finish(GPUCommandBufferDescriptor const&);
+    void track_buffer(GC::Ptr<GPUBuffer> buffer) { if (buffer) m_used_buffers.append(buffer); }
+    void track_texture(GC::Ptr<GPUTexture> texture) { if (texture) m_attachment_textures.append(texture); }
+    void track_texture_view(GC::Ptr<GPUTextureView> view) { if (view) m_attachment_views.append(view); }
+    void track_bind_group(GPUBindGroup const&);
 
     WGPUCommandEncoder handle() const { return m_handle; }
     GC::Ptr<GPUDevice> device() const { return m_device; }

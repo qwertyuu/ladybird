@@ -92,7 +92,7 @@ GC::Ref<GPUTextureView> GPUTexture::create_view(Bindings::GPUTextureViewDescript
 
 bool GPUTexture::is_valid_copy_region(u32 mip_level, WGPUOrigin3D origin, WGPUExtent3D extent, u32 required_usage) const
 {
-    if (!m_handle || m_destroyed || !(m_usage & required_usage) || sample_count() != 1 || mip_level >= mip_level_count())
+    if (!m_handle || m_destroyed || (m_usage & required_usage) != required_usage || sample_count() != 1 || mip_level >= mip_level_count())
         return false;
 
     if (!texture_copy_origin_is_block_aligned(m_format, origin.x, origin.y)

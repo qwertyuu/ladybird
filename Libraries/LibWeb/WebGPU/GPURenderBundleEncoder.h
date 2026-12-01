@@ -31,7 +31,12 @@ public:
     GC::Ref<GPURenderBundle> finish(Bindings::GPURenderBundleDescriptor const&);
 private:
     explicit GPURenderBundleEncoder(WGPURenderBundleEncoder h) : m_handle(h) { }
+    virtual void visit_edges(Cell::Visitor&) override;
+    void track_bind_group(GPUBindGroup const&);
     WGPURenderBundleEncoder m_handle { nullptr };
+    Vector<GC::Ptr<GPUBuffer>> m_buffers;
+    Vector<GC::Ptr<GPUTexture>> m_textures;
+    Vector<GC::Ptr<GPUTextureView>> m_texture_views;
     Utf16String m_label;
 };
 }

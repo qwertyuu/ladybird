@@ -5,14 +5,21 @@
  */
 
 #include <LibWeb/WebGPU/GPUComputePassEncoder.h>
+#include <LibWeb/WebGPU/GPUCommandEncoder.h>
 
 namespace Web::WebGPU {
 
 GC_DEFINE_ALLOCATOR(GPUComputePassEncoder);
 
-GC::Ref<GPUComputePassEncoder> GPUComputePassEncoder::create(WGPUComputePassEncoder handle)
+GC::Ref<GPUComputePassEncoder> GPUComputePassEncoder::create(WGPUComputePassEncoder handle, GPUCommandEncoder& parent)
 {
-    return GC::Heap::the().allocate<GPUComputePassEncoder>(handle);
+    return GC::Heap::the().allocate<GPUComputePassEncoder>(handle, parent);
+}
+
+void GPUComputePassEncoder::visit_edges(Cell::Visitor& visitor)
+{
+    Base::visit_edges(visitor);
+    visitor.visit(m_parent);
 }
 
 GPUComputePassEncoder::~GPUComputePassEncoder()
@@ -54,6 +61,8 @@ void GPUComputePassEncoder::set_bind_group(u32 index, GC::Ptr<GPUBindGroup> bind
 {
     if (m_ended)
         return;
+    if (bind_group && m_parent)
+        m_parent->track_bind_group(*bind_group);
     wgpuComputePassEncoderSetBindGroup(m_handle, index, bind_group ? bind_group->handle() : nullptr, dynamic_offsets.size(), dynamic_offsets.data());
 }
 
@@ -66,6 +75,8 @@ void GPUComputePassEncoder::dispatch_workgroups(u32 x, u32 y, u32 z)
 
 void GPUComputePassEncoder::dispatch_workgroups_indirect(GC::Ref<GPUBuffer> buffer, u64 indirect_offset)
 {
+    if (m_parent)
+        m_parent->track_buffer(buffer);
     if (m_ended)
         return;
     wgpuComputePassEncoderDispatchWorkgroupsIndirect(m_handle, buffer->handle(), indirect_offset);

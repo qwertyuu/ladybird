@@ -6,6 +6,7 @@
 
 #include <LibWeb/WebGPU/GPUCommandEncoder.h>
 #include <LibWeb/WebGPU/GPUDevice.h>
+#include <LibWeb/WebGPU/GPUBindGroup.h>
 #include <LibWeb/WebGPU/Formats.h>
 
 namespace Web::WebGPU {
@@ -93,7 +94,17 @@ GC::Ref<GPUComputePassEncoder> GPUCommandEncoder::begin_compute_pass(GPUComputeP
             timestamp_writes->endOfPassWriteIndex = *source.end_of_pass_write_index;
         backend_descriptor.timestampWrites = &*timestamp_writes;
     }
-    return GPUComputePassEncoder::create(wgpuCommandEncoderBeginComputePass(m_handle, &backend_descriptor));
+    return GPUComputePassEncoder::create(wgpuCommandEncoderBeginComputePass(m_handle, &backend_descriptor), *this);
+}
+
+void GPUCommandEncoder::track_bind_group(GPUBindGroup const& bind_group)
+{
+    for (auto const& buffer : bind_group.buffers())
+        track_buffer(buffer);
+    for (auto const& texture : bind_group.textures())
+        track_texture(texture);
+    for (auto const& view : bind_group.texture_views())
+        track_texture_view(view);
 }
 
 static WGPULoadOp load_op(Utf16String const& string)
@@ -216,10 +227,10 @@ GC::Ref<GPURenderPassEncoder> GPUCommandEncoder::begin_render_pass(Bindings::GPU
         m_has_validation_error = true;
         for (auto* view : temporary_views)
             wgpuTextureViewRelease(view);
-        return GPURenderPassEncoder::create(nullptr);
+        return GPURenderPassEncoder::create(nullptr, *this);
     }
 
-    auto pass = GPURenderPassEncoder::create(wgpuCommandEncoderBeginRenderPass(m_handle, &backend_descriptor));
+    auto pass = GPURenderPassEncoder::create(wgpuCommandEncoderBeginRenderPass(m_handle, &backend_descriptor), *this);
     for (auto* view : temporary_views)
         wgpuTextureViewRelease(view);
     return pass;

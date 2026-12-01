@@ -7,6 +7,7 @@
 #include <LibGC/Heap.h>
 #include <LibGfx/Bitmap.h>
 #include <LibWeb/HTML/HTMLCanvasElement.h>
+#include <LibWeb/HTML/Canvas/CanvasDrawImage.h>
 #include <LibWeb/HTML/ImageBitmap.h>
 #include <LibWeb/HTML/OffscreenCanvas.h>
 #include <LibWeb/WebIDL/AbstractOperations.h>
@@ -18,6 +19,38 @@
 namespace Web::WebGPU {
 
 GC_DEFINE_ALLOCATOR(GPUQueue);
+
+static u16 float_to_half_bits(float value)
+{
+    auto bits = bit_cast<u32>(value);
+    auto sign = (bits >> 16) & 0x8000;
+    auto exponent = static_cast<int>((bits >> 23) & 0xff) - 127 + 15;
+    auto mantissa = bits & 0x7fffff;
+    if (exponent <= 0) {
+        if (exponent < -10)
+            return static_cast<u16>(sign);
+        mantissa = (mantissa | 0x800000) >> (1 - exponent);
+        return static_cast<u16>(sign | ((mantissa + 0x1000) >> 13));
+    }
+    if (exponent >= 31)
+        return static_cast<u16>(sign | 0x7c00);
+    return static_cast<u16>(sign | (static_cast<u32>(exponent) << 10) | ((mantissa + 0x1000) >> 13));
+}
+
+static u32 pack_unsigned_float(float value, u32 mantissa_bits)
+{
+    if (value <= 0)
+        return 0;
+    int exponent = 0;
+    auto significand = frexp(value, &exponent) * 2.0f;
+    --exponent;
+    auto mantissa = static_cast<u32>(round((significand - 1.0f) * static_cast<float>(1u << mantissa_bits)));
+    if (mantissa == (1u << mantissa_bits)) {
+        mantissa = 0;
+        ++exponent;
+    }
+    return (static_cast<u32>(exponent + 15) << mantissa_bits) | mantissa;
+}
 
 GC::Ref<GPUQueue> GPUQueue::create(WGPUQueue handle, WGPUDevice device, GPUDevice& device_object, JS::Realm& realm)
 {
@@ -157,8 +190,42 @@ void GPUQueue::write_texture(Bindings::GPUImageCopyTexture const& destination, W
     wgpuQueueWriteTexture(m_handle, &destination_info, data_bytes.data(), data_bytes.size(), &layout, &extent);
 }
 
-void GPUQueue::copy_external_image_to_texture(Bindings::GPUExternalImageSource const& source, Bindings::GPUExternalImageDestination const& destination, Variant<Vector<WebIDL::UnsignedLong>, Bindings::GPUExternalImageCopySize> const& copy_size)
+WebIDL::ExceptionOr<void> GPUQueue::copy_external_image_to_texture(Bindings::GPUExternalImageSource const& source, Bindings::GPUExternalImageDestination const& destination, Variant<Vector<WebIDL::UnsignedLong>, Bindings::GPUExternalImageCopySize> const& copy_size)
 {
+    auto canvas_image_source = source.source.visit([](auto const& image) -> HTML::CanvasImageSource { return image; });
+    if (HTML::image_is_not_origin_clean(canvas_image_source))
+        return WebIDL::SecurityError::create(*m_realm, "Source image is not origin-clean"_utf16);
+    TRY(HTML::check_usability_of_image(canvas_image_source));
+
+    auto source_state_error = source.source.visit(
+        [&](GC::Ref<HTML::ImageBitmap> bitmap) -> Optional<GC::Ref<WebIDL::DOMException>> {
+            if (bitmap->is_detached())
+                return WebIDL::InvalidStateError::create(*m_realm, "ImageBitmap is detached"_utf16);
+            return {};
+        },
+        [&](GC::Ref<HTML::HTMLCanvasElement> canvas) -> Optional<GC::Ref<WebIDL::DOMException>> {
+            if (canvas->is_placeholder())
+                return WebIDL::InvalidStateError::create(*m_realm, "HTMLCanvasElement is a placeholder"_utf16);
+            if (canvas->context().has<Empty>())
+                return WebIDL::OperationError::create(*m_realm, "Canvas has no rendering context"_utf16);
+            return {};
+        },
+        [&](GC::Ref<HTML::OffscreenCanvas> canvas) -> Optional<GC::Ref<WebIDL::DOMException>> {
+            if (canvas->is_detached())
+                return WebIDL::InvalidStateError::create(*m_realm, "OffscreenCanvas is detached"_utf16);
+            if (canvas->context().has<Empty>())
+                return WebIDL::OperationError::create(*m_realm, "OffscreenCanvas has no rendering context"_utf16);
+            return {};
+        });
+    if (source_state_error.has_value())
+        return source_state_error.release_value();
+
+    if (!destination.texture->handle() || destination.texture->is_destroyed() || destination.texture->device() != m_device_object.ptr()) {
+        if (m_device_object)
+            m_device_object->report_validation_error("copyExternalImageToTexture has an invalid texture"sv);
+        return {};
+    }
+
     Optional<Gfx::DecodedImageFrame> canvas_frame;
     Gfx::DecodedImageFrame const* frame = nullptr;
     source.source.visit(
@@ -173,8 +240,11 @@ void GPUQueue::copy_external_image_to_texture(Bindings::GPUExternalImageSource c
             if (canvas_frame.has_value())
                 frame = &*canvas_frame;
         });
-    if (!frame || source.origin.x > static_cast<u32>(frame->width()) || source.origin.y > static_cast<u32>(frame->height()))
-        return;
+    if (!frame) {
+        if (m_device_object)
+            m_device_object->report_validation_error("copyExternalImageToTexture has an invalid source"sv);
+        return {};
+    }
     u32 width = 0;
     u32 height = 1;
     u32 depth = 1;
@@ -189,46 +259,155 @@ void GPUQueue::copy_external_image_to_texture(Bindings::GPUExternalImageSource c
             height = values.height;
             depth = values.depth_or_array_layers;
         });
-    if (depth != 1 || width > static_cast<u32>(frame->width()) - source.origin.x || height > static_cast<u32>(frame->height()) - source.origin.y)
-        return;
+    if (depth > 1)
+        return WebIDL::OperationError::create(*m_realm, "copySize depth must be 1"_utf16);
+    if (source.origin.x > static_cast<u32>(frame->width())
+        || source.origin.y > static_cast<u32>(frame->height())
+        || width > static_cast<u32>(frame->width()) - source.origin.x
+        || height > static_cast<u32>(frame->height()) - source.origin.y)
+        return WebIDL::OperationError::create(*m_realm, "Source image copy region is out of bounds"_utf16);
+
+    WGPUOrigin3D destination_origin = {};
+    destination.origin.visit(
+        [&](Vector<WebIDL::UnsignedLong> const& values) {
+            if (values.size() > 0) destination_origin.x = values[0];
+            if (values.size() > 1) destination_origin.y = values[1];
+            if (values.size() > 2) destination_origin.z = values[2];
+        },
+        [&](Bindings::GPUOrigin3DDict const& value) { destination_origin = { value.x, value.y, value.z }; });
+    WGPUExtent3D extent = { width, height, depth };
+    if (!destination.texture->is_valid_copy_region(destination.mip_level, destination_origin, extent, WGPUTextureUsage_CopyDst | WGPUTextureUsage_RenderAttachment)) {
+        if (m_device_object)
+            m_device_object->report_validation_error("copyExternalImageToTexture has an invalid destination region or usage"sv);
+        return {};
+    }
 
     auto bitmap = frame->bitmap_sharing_pixels();
-    auto destination_format = wgpuTextureGetFormat(destination.texture->handle());
-    if (destination_format != WGPUTextureFormat_RGBA8Unorm && destination_format != WGPUTextureFormat_BGRA8Unorm)
-        return;
+    auto destination_format = destination.texture->native_format();
+    switch (destination_format) {
+    case WGPUTextureFormat_R8Unorm:
+    case WGPUTextureFormat_RG8Unorm:
+    case WGPUTextureFormat_RGBA8Unorm:
+    case WGPUTextureFormat_RGBA8UnormSrgb:
+    case WGPUTextureFormat_BGRA8Unorm:
+    case WGPUTextureFormat_BGRA8UnormSrgb:
+    case WGPUTextureFormat_R16Unorm:
+    case WGPUTextureFormat_RG16Unorm:
+    case WGPUTextureFormat_RGBA16Unorm:
+    case WGPUTextureFormat_R16Float:
+    case WGPUTextureFormat_RG16Float:
+    case WGPUTextureFormat_RGBA16Float:
+    case WGPUTextureFormat_R32Float:
+    case WGPUTextureFormat_RG32Float:
+    case WGPUTextureFormat_RGBA32Float:
+    case WGPUTextureFormat_RGB10A2Unorm:
+    case WGPUTextureFormat_RG11B10Ufloat:
+        break;
+    default:
+        if (m_device_object)
+            m_device_object->report_validation_error("copyExternalImageToTexture uses an unsupported texture format"sv);
+        return {};
+    }
+    if (!width || !height || !depth)
+        return {};
+    auto bytes_per_pixel = texture_copy_bytes_per_block(destination_format, Bindings::GPUTextureAspect::All);
     Vector<u8> pixels;
-    pixels.ensure_capacity(static_cast<size_t>(width) * height * 4);
+    pixels.ensure_capacity(static_cast<size_t>(width) * height * bytes_per_pixel);
+    auto append_u16 = [&](u16 value) {
+        pixels.append(static_cast<u8>(value));
+        pixels.append(static_cast<u8>(value >> 8));
+    };
+    auto append_u32 = [&](u32 value) {
+        for (u32 byte = 0; byte < 4; ++byte)
+            pixels.append(static_cast<u8>(value >> (byte * 8)));
+    };
+    auto append_channel = [&](float value) {
+        switch (destination_format) {
+        case WGPUTextureFormat_R8Unorm:
+        case WGPUTextureFormat_RG8Unorm:
+            pixels.append(static_cast<u8>(round(value * 255.0f)));
+            break;
+        case WGPUTextureFormat_R16Unorm:
+        case WGPUTextureFormat_RG16Unorm:
+        case WGPUTextureFormat_RGBA16Unorm:
+            append_u16(static_cast<u16>(round(value * 65535.0f)));
+            break;
+        case WGPUTextureFormat_R16Float:
+        case WGPUTextureFormat_RG16Float:
+        case WGPUTextureFormat_RGBA16Float:
+            append_u16(float_to_half_bits(value));
+            break;
+        case WGPUTextureFormat_R32Float:
+        case WGPUTextureFormat_RG32Float:
+        case WGPUTextureFormat_RGBA32Float:
+            append_u32(bit_cast<u32>(value));
+            break;
+        default:
+            pixels.append(static_cast<u8>(round(value * 255.0f)));
+            break;
+        }
+    };
     for (u32 y = 0; y < height; ++y) {
         for (u32 x = 0; x < width; ++x) {
             auto color = bitmap->get_pixel(static_cast<int>(source.origin.x + x), static_cast<int>(source.origin.y + y));
-            if (destination_format == WGPUTextureFormat_RGBA8Unorm) {
+            auto r = color.red() / 255.0f;
+            auto g = color.green() / 255.0f;
+            auto b = color.blue() / 255.0f;
+            auto a = color.alpha() / 255.0f;
+            switch (destination_format) {
+            case WGPUTextureFormat_R8Unorm:
+            case WGPUTextureFormat_R16Unorm:
+            case WGPUTextureFormat_R16Float:
+            case WGPUTextureFormat_R32Float:
+                append_channel(r);
+                break;
+            case WGPUTextureFormat_RG8Unorm:
+            case WGPUTextureFormat_RG16Unorm:
+            case WGPUTextureFormat_RG16Float:
+            case WGPUTextureFormat_RG32Float:
+                append_channel(r);
+                append_channel(g);
+                break;
+            case WGPUTextureFormat_RGBA16Unorm:
+            case WGPUTextureFormat_RGBA16Float:
+            case WGPUTextureFormat_RGBA32Float:
+                append_channel(r);
+                append_channel(g);
+                append_channel(b);
+                append_channel(a);
+                break;
+            case WGPUTextureFormat_RGB10A2Unorm:
+                append_u32(static_cast<u32>(round(r * 1023.0f)) | (static_cast<u32>(round(g * 1023.0f)) << 10) | (static_cast<u32>(round(b * 1023.0f)) << 20) | (static_cast<u32>(round(a * 3.0f)) << 30));
+                break;
+            case WGPUTextureFormat_RG11B10Ufloat:
+                append_u32(pack_unsigned_float(r, 6) | (pack_unsigned_float(g, 6) << 11) | (pack_unsigned_float(b, 5) << 22));
+                break;
+            case WGPUTextureFormat_BGRA8Unorm:
+            case WGPUTextureFormat_BGRA8UnormSrgb:
+                pixels.append(color.blue());
+                pixels.append(color.green());
+                pixels.append(color.red());
+                pixels.append(color.alpha());
+                break;
+            default:
                 pixels.append(color.red());
                 pixels.append(color.green());
                 pixels.append(color.blue());
-            } else {
-                pixels.append(color.blue());
-                pixels.append(color.green());
-                pixels.append(color.red());
+                pixels.append(color.alpha());
+                break;
             }
-            pixels.append(color.alpha());
         }
     }
 
     WGPUTexelCopyTextureInfo destination_info = {};
     destination_info.texture = destination.texture->handle();
     destination_info.mipLevel = destination.mip_level;
-    destination.origin.visit(
-        [&](Vector<WebIDL::UnsignedLong> const& values) {
-            if (values.size() > 0) destination_info.origin.x = values[0];
-            if (values.size() > 1) destination_info.origin.y = values[1];
-            if (values.size() > 2) destination_info.origin.z = values[2];
-        },
-        [&](Bindings::GPUOrigin3DDict const& value) { destination_info.origin = { value.x, value.y, value.z }; });
+    destination_info.origin = destination_origin;
     WGPUTexelCopyBufferLayout layout = {};
-    layout.bytesPerRow = width * 4;
+    layout.bytesPerRow = width * bytes_per_pixel;
     layout.rowsPerImage = height;
-    WGPUExtent3D extent = { width, height, depth };
     wgpuQueueWriteTexture(m_handle, &destination_info, pixels.data(), pixels.size(), &layout, &extent);
+    return {};
 }
 
 void GPUQueue::write_bytes(GC::Ref<GPUBuffer> buffer, u64 buffer_offset, ReadonlyBytes bytes, u64 byte_offset, Optional<u64> byte_size)
