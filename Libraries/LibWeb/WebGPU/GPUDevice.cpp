@@ -5,6 +5,8 @@
  */
 
 #include <LibGC/Heap.h>
+#include <LibWeb/HTML/EventLoop/EventLoop.h>
+#include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
 #include <LibJS/Runtime/PromiseCapability.h>
 #include <LibWeb/WebIDL/Promise.h>
 #include <LibJS/Runtime/Realm.h>
@@ -23,6 +25,11 @@ extern "C" bool web_canvas_2d_read_back_video_frame(void* video_wrapper, Optiona
 #include <LibWeb/WebGPU/SupportedObjects.h>
 
 namespace Web::WebGPU {
+
+static GC::Ref<GPUDeviceLostInfo> create_device_lost_info()
+{
+    return GPUDeviceLostInfo::create(Bindings::GPUDeviceLostReason::Destroyed, ""_string);
+}
 
 static WGPUTextureViewDimension texture_view_dimension(Utf16String const& dimension)
 {
@@ -60,6 +67,7 @@ GPUDevice::GPUDevice(JS::Realm& realm, WGPUDevice handle)
     , m_handle(handle)
 {
     m_queue = GPUQueue::create(wgpuDeviceGetQueue(handle), handle);
+    m_lost_promise_capability = WebIDL::create_promise(realm);
 }
 
 GPUDevice::~GPUDevice()
@@ -71,7 +79,8 @@ GPUDevice::~GPUDevice()
 void GPUDevice::visit_edges(Cell::Visitor& visitor)
 {
     Base::visit_edges(visitor);
-    visitor.visit(m_lost);
+    visitor.visit(m_lost_promise_capability);
+    visitor.visit(m_lost_info);
     visitor.visit(m_features);
     visitor.visit(m_limits);
     visitor.visit(m_queue);
@@ -81,7 +90,22 @@ void GPUDevice::visit_edges(Cell::Visitor& visitor)
 // https://www.w3.org/TR/webgpu/#dom-gpudevice-destroy
 void GPUDevice::destroy()
 {
+    if (m_is_destroyed)
+        return;
+    m_is_destroyed = true;
     wgpuDeviceDestroy(m_handle);
+    if (m_lost_promise_capability) {
+        auto lost_info = create_device_lost_info();
+        m_lost_info = lost_info;
+        HTML::queue_global_task(
+            HTML::Task::Source::WebGPU,
+            m_realm->global_object(),
+            GC::create_function(GC::Heap::the(), GC::captures(*m_lost_promise_capability, lost_info), [](auto& promise_capability, auto& info) {
+                auto& realm = WebIDL::promise_realm(promise_capability);
+                HTML::TemporaryExecutionContext context { realm };
+                WebIDL::resolve_promise(realm, promise_capability, Backend::wrap_value(realm, info));
+            }));
+    }
 }
 
 void GPUDevice::push_error_scope(Utf16String const& filter)
@@ -623,13 +647,6 @@ GC::Ref<GPURenderBundleEncoder> GPUDevice::create_render_bundle_encoder(Bindings
     backend_descriptor.depthReadOnly = descriptor.depth_read_only;
     backend_descriptor.stencilReadOnly = descriptor.stencil_read_only;
     return GPURenderBundleEncoder::create(wgpuDeviceCreateRenderBundleEncoder(m_handle, &backend_descriptor));
-}
-
-JS::Value GPUDevice::lost(JS::Realm& realm)
-{
-    if (!m_lost)
-        m_lost = WebIDL::create_promise(realm)->promise();
-    return m_lost.ptr();
 }
 
 JS::Value GPUDevice::features(JS::Realm& realm)

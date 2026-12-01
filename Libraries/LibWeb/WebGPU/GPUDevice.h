@@ -19,6 +19,7 @@
 #include <LibWeb/WebGPU/GPUPipelineLayout.h>
 #include <LibWeb/WebGPU/GPURenderPipeline.h>
 #include <LibWeb/WebGPU/GPUTexture.h>
+#include <LibWeb/WebGPU/GPUDeviceLostInfo.h>
 #include <LibWeb/WebGPU/GPUSampler.h>
 #include <LibWeb/WebGPU/GPUShaderModule.h>
 #include <LibWeb/WebGPU/GPUTextureView.h>
@@ -36,9 +37,9 @@ class GPUDevice final : public Bindings::GCAllocatedWrappable {
     GC_DECLARE_ALLOCATOR(GPUDevice);
 
 public:
-    // FIXME: Make GPUDevice a real EventTarget. For now listeners are accepted and ignored, uncaptured errors are
-    //        only logged, and the lost promise never settles.
-    JS::Value lost(JS::Realm&);
+    // FIXME: Make GPUDevice a real EventTarget. For now listeners are accepted and ignored, and uncaptured errors are
+    //        only logged.
+    GC::Ref<WebIDL::Promise> lost() const { return *m_lost_promise_capability; }
     void add_event_listener(Utf16String const&, JS::Value, Optional<JS::Value> const&) { }
     void remove_event_listener(Utf16String const&, JS::Value, Optional<JS::Value> const&) { }
 
@@ -81,7 +82,9 @@ private:
     WGPUDevice m_handle { nullptr };
     Utf16String m_label;
     GC::Ptr<GPUQueue> m_queue;
-    GC::Ptr<JS::Object> m_lost;
+    GC::Ptr<WebIDL::Promise> m_lost_promise_capability;
+    GC::Ptr<GPUDeviceLostInfo> m_lost_info;
+    bool m_is_destroyed { false };
     GC::Ptr<JS::Object> m_features;
     GC::Ptr<JS::Object> m_limits;
 };

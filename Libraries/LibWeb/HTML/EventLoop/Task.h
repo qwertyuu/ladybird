@@ -104,6 +104,9 @@ public:
         // https://storage.spec.whatwg.org/#task-source
         Storage,
 
+        // https://www.w3.org/TR/webgpu/#webgpu-task-source
+        WebGPU,
+
         // https://html.spec.whatwg.org/multipage/iframe-embed-object.html#embed-task-source
         Embed,
 

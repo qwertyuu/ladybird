@@ -204,7 +204,7 @@ dictionary GPURenderPipelineDescriptor {
 
 [Exposed=(Window,Worker), SecureContext]
 interface GPUDevice {
-    [SameObject] readonly attribute any lost;
+    [SameObject] readonly attribute Promise<GPUDeviceLostInfo> lost;
     undefined addEventListener(DOMString type, any callback, optional any options);
     undefined removeEventListener(DOMString type, any callback, optional any options);
     [SameObject] readonly attribute any features;
