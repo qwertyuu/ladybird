@@ -279,25 +279,34 @@ void GPUDevice::report_uncaptured_error(WGPUErrorType type, ByteString message)
         dispatch_uncaptured_error(GPUInternalError::create(move(error_message)));
 }
 
-// https://www.w3.org/TR/webgpu/#dom-gpudevice-createbuffer
-GC::Ref<GPUBuffer> GPUDevice::create_buffer(Bindings::GPUBufferDescriptor const& descriptor)
+void GPUDevice::report_error_or_capture(WGPUErrorType type, ByteString message)
 {
+    auto filter = type == WGPUErrorType_Validation ? Bindings::GPUErrorFilter::Validation : type == WGPUErrorType_OutOfMemory ? Bindings::GPUErrorFilter::OutOfMemory
+                                                                                                                              : Bindings::GPUErrorFilter::Internal;
+    for (size_t i = m_error_scope_filters.size(); i > 0; --i) {
+        if (m_error_scope_filters[i - 1] != filter)
+            continue;
+        if (!m_synthetic_error_scope_errors[i - 1].has_value())
+            m_synthetic_error_scope_errors[i - 1] = SyntheticError { type, move(message) };
+        return;
+    }
+    report_uncaptured_error(type, move(message));
+}
+
+// https://www.w3.org/TR/webgpu/#dom-gpudevice-createbuffer
+WebIDL::ExceptionOr<GC::Ref<GPUBuffer>> GPUDevice::create_buffer(Bindings::GPUBufferDescriptor const& descriptor)
+{
+    if (descriptor.mapped_at_creation && descriptor.size % 4 != 0)
+        return WebIDL::SimpleException { WebIDL::SimpleExceptionType::RangeError, "Buffer size must be a multiple of 4 when mappedAtCreation is true"_utf16 };
+
     auto label = descriptor.label.to_utf8();
     constexpr u32 supported_buffer_usage_bits = 0x3ff;
-    if (descriptor.usage & ~supported_buffer_usage_bits) {
-        bool error_was_captured = false;
-        for (size_t i = m_error_scope_filters.size(); i > 0; --i) {
-            if (m_error_scope_filters[i - 1] != Bindings::GPUErrorFilter::Validation)
-                continue;
-            if (!m_synthetic_error_scope_errors[i - 1].has_value())
-                m_synthetic_error_scope_errors[i - 1] = SyntheticError { WGPUErrorType_Validation, "Buffer usage contains unsupported bits"sv };
-            error_was_captured = true;
-            break;
-        }
-        if (!error_was_captured)
-            dispatch_uncaptured_error(GPUValidationError::create("Buffer usage contains unsupported bits"_utf16));
-        // wgpu-native can block while validating unknown usage bits. The invalid handle preserves
-        // WebGPU's invalid-object behavior; popErrorScope() returns the recorded validation error.
+    auto invalid_map_read_usage = (descriptor.usage & WGPUBufferUsage_MapRead) && (descriptor.usage & ~(WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst));
+    auto invalid_map_write_usage = (descriptor.usage & WGPUBufferUsage_MapWrite) && (descriptor.usage & ~(WGPUBufferUsage_MapWrite | WGPUBufferUsage_CopySrc));
+    if (descriptor.usage == 0 || (descriptor.usage & ~supported_buffer_usage_bits) || invalid_map_read_usage || invalid_map_write_usage) {
+        report_error_or_capture(WGPUErrorType_Validation, "Invalid GPUBuffer usage flags"sv);
+        // Return an invalid object without a backend handle. This avoids extra validation errors
+        // when methods such as unmap() are called during cleanup.
         return GPUBuffer::create(*m_realm, nullptr, descriptor.size, descriptor.usage, false);
     }
     WGPUBufferDescriptor backend_descriptor = {};
@@ -544,18 +553,7 @@ GC::Ref<GPUTexture> GPUDevice::create_texture(Bindings::GPUTextureDescriptor con
             exceeds_software_texture_allocation = texel_count >= maximum_software_texture_allocation / 16;
     }
     if (exceeds_software_texture_allocation) {
-        ByteString error_message { "Texture allocation exceeds the supported size"sv };
-        bool error_was_captured = false;
-        for (size_t i = m_error_scope_filters.size(); i > 0; --i) {
-            if (m_error_scope_filters[i - 1] != Bindings::GPUErrorFilter::OutOfMemory)
-                continue;
-            if (!m_synthetic_error_scope_errors[i - 1].has_value())
-                m_synthetic_error_scope_errors[i - 1] = SyntheticError { WGPUErrorType_OutOfMemory, error_message };
-            error_was_captured = true;
-            break;
-        }
-        if (!error_was_captured)
-            dispatch_uncaptured_error(GPUOutOfMemoryError::create("Texture allocation exceeds the supported size"_utf16));
+        report_error_or_capture(WGPUErrorType_OutOfMemory, "Texture allocation exceeds the supported size"sv);
         return GPUTexture::create(nullptr);
     }
 
@@ -839,7 +837,7 @@ JS::Value GPUDevice::features(JS::Realm& realm)
 JS::Value GPUDevice::limits(JS::Realm& realm)
 {
     if (!m_limits) {
-        WGPULimits backend_limits = {};
+        WGPULimits backend_limits = WGPU_LIMITS_INIT;
         wgpuDeviceGetLimits(m_handle, &backend_limits);
         m_limits = make_supported_limits(realm, backend_limits);
     }

@@ -8,9 +8,9 @@
 
 #include <LibJS/Runtime/Object.h>
 #include <LibJS/Runtime/PrimitiveString.h>
-#include <LibJS/Runtime/VM.h>
 #include <LibJS/Runtime/Realm.h>
 #include <LibJS/Runtime/Set.h>
+#include <LibJS/Runtime/VM.h>
 #include <webgpu/webgpu.h>
 
 namespace Web::WebGPU {
@@ -78,8 +78,50 @@ inline GC::Ref<JS::Object> make_supported_features(JS::Realm& realm, WGPUDevice 
     return set;
 }
 
-inline GC::Ref<JS::Object> make_supported_limits(JS::Realm& realm, WGPULimits const& limits)
+inline GC::Ref<JS::Object> make_supported_limits(JS::Realm& realm, WGPULimits const& raw_limits)
 {
+    auto limits = raw_limits;
+#define GPU_LIMIT_U32_DEFAULT(name, default_value) \
+    if (limits.name == WGPU_LIMIT_U32_UNDEFINED)   \
+        limits.name = default_value;
+#define GPU_LIMIT_U64_DEFAULT(name, default_value) \
+    if (limits.name == WGPU_LIMIT_U64_UNDEFINED)   \
+        limits.name = default_value;
+    GPU_LIMIT_U32_DEFAULT(maxTextureDimension1D, 8192)
+    GPU_LIMIT_U32_DEFAULT(maxTextureDimension2D, 8192)
+    GPU_LIMIT_U32_DEFAULT(maxTextureDimension3D, 2048)
+    GPU_LIMIT_U32_DEFAULT(maxTextureArrayLayers, 256)
+    GPU_LIMIT_U32_DEFAULT(maxBindGroups, 4)
+    GPU_LIMIT_U32_DEFAULT(maxBindGroupsPlusVertexBuffers, 24)
+    GPU_LIMIT_U32_DEFAULT(maxBindingsPerBindGroup, 1000)
+    GPU_LIMIT_U32_DEFAULT(maxDynamicUniformBuffersPerPipelineLayout, 8)
+    GPU_LIMIT_U32_DEFAULT(maxDynamicStorageBuffersPerPipelineLayout, 4)
+    GPU_LIMIT_U32_DEFAULT(maxSampledTexturesPerShaderStage, 16)
+    GPU_LIMIT_U32_DEFAULT(maxSamplersPerShaderStage, 16)
+    GPU_LIMIT_U32_DEFAULT(maxStorageBuffersPerShaderStage, 8)
+    GPU_LIMIT_U32_DEFAULT(maxStorageTexturesPerShaderStage, 4)
+    GPU_LIMIT_U32_DEFAULT(maxUniformBuffersPerShaderStage, 12)
+    GPU_LIMIT_U64_DEFAULT(maxUniformBufferBindingSize, 65536)
+    GPU_LIMIT_U64_DEFAULT(maxStorageBufferBindingSize, 134217728)
+    GPU_LIMIT_U32_DEFAULT(minUniformBufferOffsetAlignment, 256)
+    GPU_LIMIT_U32_DEFAULT(minStorageBufferOffsetAlignment, 256)
+    GPU_LIMIT_U32_DEFAULT(maxVertexBuffers, 8)
+    GPU_LIMIT_U64_DEFAULT(maxBufferSize, 268435456)
+    GPU_LIMIT_U32_DEFAULT(maxVertexAttributes, 16)
+    GPU_LIMIT_U32_DEFAULT(maxVertexBufferArrayStride, 2048)
+    GPU_LIMIT_U32_DEFAULT(maxInterStageShaderVariables, 16)
+    GPU_LIMIT_U32_DEFAULT(maxColorAttachments, 8)
+    GPU_LIMIT_U32_DEFAULT(maxColorAttachmentBytesPerSample, 32)
+    GPU_LIMIT_U32_DEFAULT(maxComputeWorkgroupStorageSize, 16384)
+    GPU_LIMIT_U32_DEFAULT(maxComputeInvocationsPerWorkgroup, 256)
+    GPU_LIMIT_U32_DEFAULT(maxComputeWorkgroupSizeX, 256)
+    GPU_LIMIT_U32_DEFAULT(maxComputeWorkgroupSizeY, 256)
+    GPU_LIMIT_U32_DEFAULT(maxComputeWorkgroupSizeZ, 64)
+    GPU_LIMIT_U32_DEFAULT(maxComputeWorkgroupsPerDimension, 65535)
+    GPU_LIMIT_U32_DEFAULT(maxImmediateSize, 64)
+#undef GPU_LIMIT_U32_DEFAULT
+#undef GPU_LIMIT_U64_DEFAULT
+
     auto object = JS::Object::create(realm, realm.intrinsics().object_prototype());
     object->define_direct_property("maxTextureDimension1D"_utf16_fly_string, JS::Value(static_cast<double>(limits.maxTextureDimension1D)), JS::default_attributes);
     object->define_direct_property("maxTextureDimension2D"_utf16_fly_string, JS::Value(static_cast<double>(limits.maxTextureDimension2D)), JS::default_attributes);

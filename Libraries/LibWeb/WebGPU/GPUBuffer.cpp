@@ -152,6 +152,8 @@ void GPUBuffer::write_back_and_detach_ranges()
 // https://www.w3.org/TR/webgpu/#dom-gpubuffer-unmap
 void GPUBuffer::unmap()
 {
+    if (!m_handle)
+        return;
     if (m_map_state != MapState::Mapped)
         return;
     write_back_and_detach_ranges();

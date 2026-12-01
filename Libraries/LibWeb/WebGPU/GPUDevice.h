@@ -30,6 +30,7 @@
 #include <LibWeb/WebGPU/GPUShaderModule.h>
 #include <LibWeb/WebGPU/GPUTexture.h>
 #include <LibWeb/WebGPU/GPUTextureView.h>
+#include <LibWeb/WebIDL/ExceptionOr.h>
 #include <LibWeb/WebIDL/Promise.h>
 #include <memory>
 
@@ -85,7 +86,7 @@ public:
     void dispatch_uncaptured_error(GC::Ref<GPUError>);
     void report_uncaptured_error(WGPUErrorType, ByteString);
 
-    GC::Ref<GPUBuffer> create_buffer(Bindings::GPUBufferDescriptor const&);
+    WebIDL::ExceptionOr<GC::Ref<GPUBuffer>> create_buffer(Bindings::GPUBufferDescriptor const&);
     GC::Ref<GPUShaderModule> create_shader_module(Bindings::GPUShaderModuleDescriptor const&);
     GC::Ref<GPUBindGroupLayout> create_bind_group_layout(Bindings::GPUBindGroupLayoutDescriptor const&);
     GC::Ref<GPUPipelineLayout> create_pipeline_layout(Bindings::GPUPipelineLayoutDescriptor const&);
@@ -111,6 +112,7 @@ private:
 
     GPUDevice(JS::Realm&, WGPUDevice, std::shared_ptr<GPUDeviceErrorContext>);
     virtual void visit_edges(Cell::Visitor&) override;
+    void report_error_or_capture(WGPUErrorType, ByteString);
 
     GC::Ptr<JS::Realm> m_realm;
     std::shared_ptr<GPUDeviceErrorContext> m_error_context;

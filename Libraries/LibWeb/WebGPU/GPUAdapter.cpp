@@ -80,33 +80,33 @@ struct DeviceRequestResult {
 
 static bool set_required_limit(WGPULimits& limits, Utf16String const& key, u64 value)
 {
-#define GPU_LIMIT_U32(name, default_value) \
+#define GPU_LIMIT_U32(name, default_value)                                        \
     if (key == Utf16String::from_utf8(StringView { #name, sizeof(#name) - 1 })) { \
-        if (value >= NumericLimits<u32>::max()) \
-            return false; \
-        limits.name = static_cast<u32>(max<u64>(value, default_value)); \
-        return true; \
+        if (value >= NumericLimits<u32>::max())                                   \
+            return false;                                                         \
+        limits.name = static_cast<u32>(max<u64>(value, default_value));           \
+        return true;                                                              \
     }
-#define GPU_LIMIT_U64(name, default_value) \
+#define GPU_LIMIT_U64(name, default_value)                                        \
     if (key == Utf16String::from_utf8(StringView { #name, sizeof(#name) - 1 })) { \
-        if (value >= NumericLimits<u64>::max()) \
-            return false; \
-        limits.name = max<u64>(value, default_value); \
-        return true; \
+        if (value >= NumericLimits<u64>::max())                                   \
+            return false;                                                         \
+        limits.name = max<u64>(value, default_value);                             \
+        return true;                                                              \
     }
-#define GPU_ALIGNMENT_LIMIT(name, default_value) \
+#define GPU_ALIGNMENT_LIMIT(name, default_value)                                  \
     if (key == Utf16String::from_utf8(StringView { #name, sizeof(#name) - 1 })) { \
-        if (value >= NumericLimits<u32>::max()) \
-            return false; \
-        limits.name = static_cast<u32>(min<u64>(value, default_value)); \
-        return true; \
+        if (value >= NumericLimits<u32>::max())                                   \
+            return false;                                                         \
+        limits.name = static_cast<u32>(min<u64>(value, default_value));           \
+        return true;                                                              \
     }
-#define GPU_STAGE_LIMIT(name, backend_name, default_value) \
+#define GPU_STAGE_LIMIT(name, backend_name, default_value)                        \
     if (key == Utf16String::from_utf8(StringView { #name, sizeof(#name) - 1 })) { \
-        if (value >= NumericLimits<u32>::max()) \
-            return false; \
-        limits.backend_name = static_cast<u32>(max<u64>(value, default_value)); \
-        return true; \
+        if (value >= NumericLimits<u32>::max())                                   \
+            return false;                                                         \
+        limits.backend_name = static_cast<u32>(max<u64>(value, default_value));   \
+        return true;                                                              \
     }
 
     GPU_LIMIT_U32(maxTextureDimension1D, 8192)
@@ -192,7 +192,7 @@ void GPUAdapter::request_device(Optional<GPUDeviceDescriptor> const& descriptor,
             if (limit.has<Empty>())
                 continue;
             if (!set_required_limit(required_limits, key, limit.get<WebIDL::UnsignedLongLong>())) {
-                WebIDL::reject_promise(realm, promise, WebIDL::OperationError::create(realm, Utf16String::formatted("Invalid required limit: {}", key)));
+                WebIDL::reject_promise(realm, promise, WebIDL::OperationError::create(realm, Utf16String::formatted("Invalid required limit: {} ({})", key, limit.get<WebIDL::UnsignedLongLong>())));
                 return;
             }
         }
@@ -270,7 +270,7 @@ JS::Value GPUAdapter::features(JS::Realm& realm)
 JS::Value GPUAdapter::limits(JS::Realm& realm)
 {
     if (!m_limits) {
-        WGPULimits backend_limits = {};
+        WGPULimits backend_limits = WGPU_LIMITS_INIT;
         wgpuAdapterGetLimits(m_handle, &backend_limits);
         m_limits = make_supported_limits(realm, backend_limits);
     }
