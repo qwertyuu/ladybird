@@ -32,6 +32,40 @@ extern "C" bool web_canvas_2d_read_back_video_frame(void* video_wrapper, Optiona
 
 namespace Web::WebGPU {
 
+template<typename PipelineHandle, typename CreatePipeline, typename ReleasePipeline>
+static PipelineHandle create_pipeline_and_capture_validation_error(WGPUDevice device, CreatePipeline&& create_pipeline, ReleasePipeline&& release_pipeline, Optional<ByteString>& validation_error)
+{
+    wgpuDevicePushErrorScope(device, WGPUErrorFilter_Validation);
+    auto pipeline = create_pipeline();
+
+    struct PopResult {
+        bool done { false };
+        WGPUPopErrorScopeStatus status { WGPUPopErrorScopeStatus_Error };
+        WGPUErrorType type { WGPUErrorType_NoError };
+        ByteString message;
+    } result;
+    auto callback_info = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
+    callback_info.mode = WGPUCallbackMode_AllowProcessEvents;
+    callback_info.callback = [](WGPUPopErrorScopeStatus status, WGPUErrorType type, WGPUStringView message, void* userdata1, void*) {
+        auto& result = *static_cast<PopResult*>(userdata1);
+        result.status = status;
+        result.type = type;
+        result.message = Backend::to_byte_string(message);
+        result.done = true;
+    };
+    callback_info.userdata1 = &result;
+    (void)wgpuDevicePopErrorScope(device, callback_info);
+    Backend::wait_for(result.done);
+
+    if (result.status == WGPUPopErrorScopeStatus_Success && result.type == WGPUErrorType_Validation) {
+        validation_error = move(result.message);
+        if (pipeline)
+            release_pipeline(pipeline);
+        return nullptr;
+    }
+    return pipeline;
+}
+
 static GC::Ref<GPUDeviceLostInfo> create_device_lost_info()
 {
     return GPUDeviceLostInfo::create(Bindings::GPUDeviceLostReason::Destroyed, ""_string);
@@ -637,7 +671,15 @@ GC::Ref<GPUComputePipeline> GPUDevice::create_compute_pipeline(Bindings::GPUComp
     // The "auto" layout (a string) is represented by a null layout.
     if (auto const* layout = descriptor.layout.get_pointer<GC::Ref<GPUPipelineLayout>>())
         backend_descriptor.layout = (*layout)->handle();
-    return GPUComputePipeline::create(wgpuDeviceCreateComputePipeline(m_handle, &backend_descriptor));
+    Optional<ByteString> backend_validation_error;
+    auto pipeline = create_pipeline_and_capture_validation_error<WGPUComputePipeline>(
+        m_handle,
+        [&] { return wgpuDeviceCreateComputePipeline(m_handle, &backend_descriptor); },
+        [](WGPUComputePipeline handle) { wgpuComputePipelineRelease(handle); },
+        backend_validation_error);
+    if (backend_validation_error.has_value())
+        report_error_or_capture(WGPUErrorType_Validation, move(*backend_validation_error));
+    return GPUComputePipeline::create(pipeline);
 }
 
 // https://www.w3.org/TR/webgpu/#dom-gpudevice-createtexture
@@ -954,7 +996,15 @@ GC::Ref<GPURenderPipeline> GPUDevice::create_render_pipeline(Bindings::GPURender
         backend_descriptor.fragment = &fragment;
     }
 
-    return GPURenderPipeline::create(wgpuDeviceCreateRenderPipeline(m_handle, &backend_descriptor));
+    Optional<ByteString> backend_validation_error;
+    auto pipeline = create_pipeline_and_capture_validation_error<WGPURenderPipeline>(
+        m_handle,
+        [&] { return wgpuDeviceCreateRenderPipeline(m_handle, &backend_descriptor); },
+        [](WGPURenderPipeline handle) { wgpuRenderPipelineRelease(handle); },
+        backend_validation_error);
+    if (backend_validation_error.has_value())
+        report_error_or_capture(WGPUErrorType_Validation, move(*backend_validation_error));
+    return GPURenderPipeline::create(pipeline);
 }
 
 void GPUDevice::create_render_pipeline_async(Bindings::GPURenderPipelineDescriptor const& descriptor, GC::Ref<WebIDL::Promise> promise)
