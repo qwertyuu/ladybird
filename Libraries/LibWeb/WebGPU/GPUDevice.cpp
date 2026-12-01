@@ -124,6 +124,7 @@ void GPUDevice::push_error_scope(Utf16String const& filter)
 {
     auto backend_filter = filter == "out-of-memory"_utf16 ? WGPUErrorFilter_OutOfMemory : filter == "internal"_utf16 ? WGPUErrorFilter_Internal : WGPUErrorFilter_Validation;
     wgpuDevicePushErrorScope(m_handle, backend_filter);
+    ++m_error_scope_count;
 }
 
 void GPUDevice::pop_error_scope(GC::Ref<WebIDL::Promise> promise)
@@ -133,12 +134,19 @@ void GPUDevice::pop_error_scope(GC::Ref<WebIDL::Promise> promise)
         WebIDL::reject_promise(realm, promise, WebIDL::OperationError::create(realm, "The device is lost"_utf16));
         return;
     }
+    if (m_error_scope_count == 0) {
+        WebIDL::reject_promise(realm, promise, WebIDL::OperationError::create(realm, "No error scope to pop"_utf16));
+        return;
+    }
+    --m_error_scope_count;
+
     struct Result {
         bool done { false };
         WGPUPopErrorScopeStatus status { WGPUPopErrorScopeStatus_Error };
         WGPUErrorType type { WGPUErrorType_NoError };
         ByteString message;
-    } result;
+    };
+    Result result;
 
     auto callback_info = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
     callback_info.mode = WGPUCallbackMode_AllowProcessEvents;

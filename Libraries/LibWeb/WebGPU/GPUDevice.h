@@ -83,6 +83,7 @@ private:
     GC::Ptr<GPUQueue> m_queue;
     GC::Ptr<WebIDL::Promise> m_lost_promise_capability;
     GC::Ptr<GPUDeviceLostInfo> m_lost_info;
+    size_t m_error_scope_count { 0 };
     bool m_is_destroyed { false };
     GC::Ptr<JS::Object> m_features;
     GC::Ptr<JS::Object> m_limits;

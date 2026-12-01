@@ -5,9 +5,13 @@
  */
 
 #include <LibGC/Heap.h>
+#include <LibWeb/HTML/EventLoop/EventLoop.h>
+#include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
+#include <LibWeb/Platform/ThreadPoolWork.h>
 #include <LibWeb/WebGPU/Backend.h>
 #include <LibWeb/WebGPU/GPU.h>
 #include <LibWeb/WebGPU/GPUAdapter.h>
+#include <LibWeb/WebIDL/Promise.h>
 
 namespace Web::WebGPU {
 
@@ -21,13 +25,27 @@ GC::Ref<GPU> GPU::create()
 struct AdapterRequestResult {
     WGPUAdapter adapter { nullptr };
     bool done { false };
+
+    AdapterRequestResult() = default;
+    AdapterRequestResult(AdapterRequestResult const&) = delete;
+    AdapterRequestResult& operator=(AdapterRequestResult const&) = delete;
+    AdapterRequestResult(AdapterRequestResult&& other)
+        : adapter(exchange(other.adapter, nullptr))
+        , done(other.done)
+    {
+    }
+    ~AdapterRequestResult()
+    {
+        if (adapter)
+            wgpuAdapterRelease(adapter);
+    }
+
+    WGPUAdapter take_adapter() { return exchange(adapter, nullptr); }
 };
 
 // https://www.w3.org/TR/webgpu/#dom-gpu-requestadapter
 void GPU::request_adapter(Optional<GPURequestAdapterOptions> const& options, GC::Ref<WebIDL::Promise> promise)
 {
-    auto& realm = WebIDL::promise_realm(promise);
-
     WGPURequestAdapterOptions backend_options = {};
     backend_options.featureLevel = WGPUFeatureLevel_Core;
     backend_options.powerPreference = WGPUPowerPreference_Undefined;
@@ -41,27 +59,46 @@ void GPU::request_adapter(Optional<GPURequestAdapterOptions> const& options, GC:
         backend_options.forceFallbackAdapter = options->force_fallback_adapter ? 1 : 0;
     }
 
-    AdapterRequestResult result;
-    WGPURequestAdapterCallbackInfo callback_info = {};
-    callback_info.mode = WGPUCallbackMode_AllowProcessEvents;
-    callback_info.callback = [](WGPURequestAdapterStatus status, WGPUAdapter adapter, WGPUStringView, void* userdata1, void*) {
-        auto* result = static_cast<AdapterRequestResult*>(userdata1);
-        if (status == WGPURequestAdapterStatus_Success)
-            result->adapter = adapter;
-        result->done = true;
-    };
-    callback_info.userdata1 = &result;
+    Platform::run_on_thread_pool<AdapterRequestResult>([backend_options] {
+        auto instance = Backend::instance();
+        AdapterRequestResult result;
+        WGPURequestAdapterCallbackInfo callback_info = {};
+        callback_info.mode = WGPUCallbackMode_AllowProcessEvents;
+        callback_info.callback = [](WGPURequestAdapterStatus status, WGPUAdapter adapter, WGPUStringView, void* userdata1, void*) {
+            auto& result = *static_cast<AdapterRequestResult*>(userdata1);
+            if (status == WGPURequestAdapterStatus_Success)
+                result.adapter = adapter;
+            else if (adapter)
+                wgpuAdapterRelease(adapter);
+            result.done = true;
+        };
+        callback_info.userdata1 = &result;
 
-    wgpuInstanceRequestAdapter(Backend::instance(), &backend_options, callback_info);
-    Backend::wait_for(result.done);
+        wgpuInstanceRequestAdapter(instance, &backend_options, callback_info);
+        while (!result.done) {
+            wgpuInstanceProcessEvents(instance);
+            if (!result.done)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return result;
+    }, [promise](AdapterRequestResult result) mutable {
+        GC::Ptr<GPUAdapter> adapter;
+        if (auto handle = result.take_adapter())
+            adapter = GPUAdapter::create(handle);
 
-    // https://www.w3.org/TR/webgpu/#dom-gpu-requestadapter step: no adapter available resolves with null.
-    if (!result.adapter) {
-        WebIDL::resolve_promise(realm, promise, JS::js_null());
-        return;
-    }
-
-    WebIDL::resolve_promise(realm, promise, Backend::wrap_value(realm, GPUAdapter::create(result.adapter)));
+        auto& realm = WebIDL::promise_realm(promise);
+        auto& global_object = realm.global_object();
+        HTML::queue_global_task(HTML::Task::Source::WebGPU, global_object,
+            GC::create_function(GC::Heap::the(), GC::captures(promise, adapter), [](auto& promise, auto& adapter) {
+                auto& realm = WebIDL::promise_realm(promise);
+                HTML::TemporaryExecutionContext context { realm };
+                if (!adapter) {
+                    WebIDL::resolve_promise(realm, promise, JS::js_null());
+                    return;
+                }
+                WebIDL::resolve_promise(realm, promise, Backend::wrap_value(realm, GC::Ref { *adapter }));
+            }));
+    });
 }
 
 // https://www.w3.org/TR/webgpu/#dom-gpu-getpreferredcanvasformat
