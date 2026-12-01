@@ -16,7 +16,7 @@ class GPURenderBundleEncoder final : public Bindings::GCAllocatedWrappable {
     GC_DECLARE_ALLOCATOR(GPURenderBundleEncoder);
 
 public:
-    static GC::Ref<GPURenderBundleEncoder> create(WGPURenderBundleEncoder, GPUDevice&, bool depth_read_only, bool stencil_read_only);
+    static GC::Ref<GPURenderBundleEncoder> create(WGPURenderBundleEncoder, GPUDevice&, Vector<WGPUTextureFormat> color_formats, WGPUTextureFormat depth_stencil_format, u32 sample_count, bool depth_read_only, bool stencil_read_only);
     virtual ~GPURenderBundleEncoder() override;
     Utf16String label() const { return m_label; }
     void set_label(Utf16String label) { m_label = move(label); }
@@ -34,7 +34,7 @@ public:
     GC::Ref<GPURenderBundle> finish(Bindings::GPURenderBundleDescriptor const&);
 
 private:
-    explicit GPURenderBundleEncoder(WGPURenderBundleEncoder, GPUDevice&, bool depth_read_only, bool stencil_read_only);
+    explicit GPURenderBundleEncoder(WGPURenderBundleEncoder, GPUDevice&, Vector<WGPUTextureFormat>, WGPUTextureFormat depth_stencil_format, u32 sample_count, bool depth_read_only, bool stencil_read_only);
     virtual void visit_edges(Cell::Visitor&) override;
     void track_bind_group(GPUBindGroup const&);
     WGPURenderBundleEncoder m_handle { nullptr };
@@ -42,6 +42,9 @@ private:
     GC::Ptr<GPURenderPipeline> m_current_pipeline;
     bool m_depth_read_only { false };
     bool m_stencil_read_only { false };
+    Vector<WGPUTextureFormat> m_color_formats;
+    WGPUTextureFormat m_depth_stencil_format { WGPUTextureFormat_Undefined };
+    u32 m_sample_count { 1 };
     Vector<GC::Ptr<GPUBuffer>> m_buffers;
     Vector<GC::Ptr<GPUTexture>> m_textures;
     Vector<GC::Ptr<GPUTextureView>> m_texture_views;

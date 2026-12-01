@@ -5,12 +5,15 @@
 namespace Web::WebGPU {
 
 GC_DEFINE_ALLOCATOR(GPURenderBundleEncoder);
-GC::Ref<GPURenderBundleEncoder> GPURenderBundleEncoder::create(WGPURenderBundleEncoder handle, GPUDevice& device, bool depth_read_only, bool stencil_read_only) { return GC::Heap::the().allocate<GPURenderBundleEncoder>(handle, device, depth_read_only, stencil_read_only); }
-GPURenderBundleEncoder::GPURenderBundleEncoder(WGPURenderBundleEncoder handle, GPUDevice& device, bool depth_read_only, bool stencil_read_only)
+GC::Ref<GPURenderBundleEncoder> GPURenderBundleEncoder::create(WGPURenderBundleEncoder handle, GPUDevice& device, Vector<WGPUTextureFormat> color_formats, WGPUTextureFormat depth_stencil_format, u32 sample_count, bool depth_read_only, bool stencil_read_only) { return GC::Heap::the().allocate<GPURenderBundleEncoder>(handle, device, move(color_formats), depth_stencil_format, sample_count, depth_read_only, stencil_read_only); }
+GPURenderBundleEncoder::GPURenderBundleEncoder(WGPURenderBundleEncoder handle, GPUDevice& device, Vector<WGPUTextureFormat> color_formats, WGPUTextureFormat depth_stencil_format, u32 sample_count, bool depth_read_only, bool stencil_read_only)
     : m_handle(handle)
     , m_device(device)
     , m_depth_read_only(depth_read_only)
     , m_stencil_read_only(stencil_read_only)
+    , m_color_formats(move(color_formats))
+    , m_depth_stencil_format(depth_stencil_format)
+    , m_sample_count(sample_count)
 {
 }
 GPURenderBundleEncoder::~GPURenderBundleEncoder()
@@ -87,9 +90,11 @@ void GPURenderBundleEncoder::insert_debug_marker(Utf16String const& s)
 }
 GC::Ref<GPURenderBundle> GPURenderBundleEncoder::finish(Bindings::GPURenderBundleDescriptor const& descriptor)
 {
-    if (m_handle && m_current_pipeline && m_current_pipeline->handle() && ((m_depth_read_only && m_current_pipeline->writes_depth()) || (m_stencil_read_only && m_current_pipeline->writes_stencil()))) {
+    auto pipeline_is_incompatible = m_current_pipeline && m_current_pipeline->handle()
+        && (m_current_pipeline->color_formats() != m_color_formats || m_current_pipeline->depth_stencil_format() != m_depth_stencil_format || m_current_pipeline->sample_count() != m_sample_count);
+    if (m_handle && m_current_pipeline && m_current_pipeline->handle() && (pipeline_is_incompatible || (m_depth_read_only && m_current_pipeline->writes_depth()) || (m_stencil_read_only && m_current_pipeline->writes_stencil()))) {
         if (m_device)
-            m_device->report_validation_error("Render pipeline writes to a read-only depth-stencil attachment"sv);
+            m_device->report_validation_error("Render pipeline is incompatible with the render bundle descriptor or its read-only attachments"sv);
         wgpuRenderBundleEncoderRelease(m_handle);
         m_handle = nullptr;
         return GPURenderBundle::create(nullptr, move(m_buffers), move(m_textures), move(m_texture_views));

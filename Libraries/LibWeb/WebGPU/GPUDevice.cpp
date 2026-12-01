@@ -1051,7 +1051,14 @@ GC::Ref<GPURenderPipeline> GPUDevice::create_render_pipeline(Bindings::GPURender
     if (backend_validation_error.has_value())
         report_error_or_capture(WGPUErrorType_Validation, move(*backend_validation_error));
     auto writes_depth = descriptor.depth_stencil.has_value() && descriptor.depth_stencil->format != "stencil8"sv && descriptor.depth_stencil->depth_write_enabled;
-    return GPURenderPipeline::create(pipeline, pipeline && writes_depth, pipeline && writes_stencil);
+    Vector<WGPUTextureFormat> color_formats;
+    if (descriptor.fragment.has_value()) {
+        for (auto const& target : descriptor.fragment->targets)
+            color_formats.append(texture_format(target.format));
+    }
+    auto depth_stencil_format = descriptor.depth_stencil.has_value() ? texture_format(descriptor.depth_stencil->format) : WGPUTextureFormat_Undefined;
+    auto sample_count = descriptor.multisample.has_value() ? descriptor.multisample->count : 1;
+    return GPURenderPipeline::create(pipeline, pipeline && writes_depth, pipeline && writes_stencil, move(color_formats), depth_stencil_format, sample_count);
 }
 
 void GPUDevice::create_render_pipeline_async(Bindings::GPURenderPipelineDescriptor const& descriptor, GC::Ref<WebIDL::Promise> promise)
@@ -1112,7 +1119,7 @@ GC::Ref<GPURenderBundleEncoder> GPUDevice::create_render_bundle_encoder(Bindings
     backend_descriptor.sampleCount = descriptor.sample_count;
     backend_descriptor.depthReadOnly = descriptor.depth_read_only;
     backend_descriptor.stencilReadOnly = descriptor.stencil_read_only;
-    return GPURenderBundleEncoder::create(wgpuDeviceCreateRenderBundleEncoder(m_handle, &backend_descriptor), *this, descriptor.depth_read_only, descriptor.stencil_read_only);
+    return GPURenderBundleEncoder::create(wgpuDeviceCreateRenderBundleEncoder(m_handle, &backend_descriptor), *this, move(formats), descriptor.depth_stencil_format.has_value() ? texture_format(*descriptor.depth_stencil_format) : WGPUTextureFormat_Undefined, descriptor.sample_count, descriptor.depth_read_only, descriptor.stencil_read_only);
 }
 
 JS::Value GPUDevice::features(JS::Realm& realm)
