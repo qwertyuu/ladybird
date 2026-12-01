@@ -9,11 +9,14 @@
 #include <LibWeb/WebGPU/GPURenderBundle.h>
 #include <LibWeb/WebGPU/GPURenderPipeline.h>
 namespace Web::WebGPU {
+
+class GPUDevice;
 class GPURenderBundleEncoder final : public Bindings::GCAllocatedWrappable {
     WEB_WRAPPABLE(GPURenderBundleEncoder, Bindings::GCAllocatedWrappable);
     GC_DECLARE_ALLOCATOR(GPURenderBundleEncoder);
+
 public:
-    static GC::Ref<GPURenderBundleEncoder> create(WGPURenderBundleEncoder);
+    static GC::Ref<GPURenderBundleEncoder> create(WGPURenderBundleEncoder, GPUDevice&, bool depth_read_only, bool stencil_read_only);
     virtual ~GPURenderBundleEncoder() override;
     Utf16String label() const { return m_label; }
     void set_label(Utf16String label) { m_label = move(label); }
@@ -29,14 +32,20 @@ public:
     void pop_debug_group();
     void insert_debug_marker(Utf16String const&);
     GC::Ref<GPURenderBundle> finish(Bindings::GPURenderBundleDescriptor const&);
+
 private:
-    explicit GPURenderBundleEncoder(WGPURenderBundleEncoder h) : m_handle(h) { }
+    explicit GPURenderBundleEncoder(WGPURenderBundleEncoder, GPUDevice&, bool depth_read_only, bool stencil_read_only);
     virtual void visit_edges(Cell::Visitor&) override;
     void track_bind_group(GPUBindGroup const&);
     WGPURenderBundleEncoder m_handle { nullptr };
+    GC::Ptr<GPUDevice> m_device;
+    GC::Ptr<GPURenderPipeline> m_current_pipeline;
+    bool m_depth_read_only { false };
+    bool m_stencil_read_only { false };
     Vector<GC::Ptr<GPUBuffer>> m_buffers;
     Vector<GC::Ptr<GPUTexture>> m_textures;
     Vector<GC::Ptr<GPUTextureView>> m_texture_views;
     Utf16String m_label;
 };
+
 }

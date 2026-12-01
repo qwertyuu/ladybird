@@ -193,6 +193,17 @@ dictionary GPUDepthStencilState {
     required DOMString format;
     boolean depthWriteEnabled = false;
     DOMString depthCompare = "always";
+    GPUStencilFaceState stencilFront;
+    GPUStencilFaceState stencilBack;
+    unsigned long stencilReadMask = 0xffffffff;
+    unsigned long stencilWriteMask = 0xffffffff;
+};
+
+dictionary GPUStencilFaceState {
+    DOMString compare = "always";
+    DOMString failOp = "keep";
+    DOMString depthFailOp = "keep";
+    DOMString passOp = "keep";
 };
 
 dictionary GPUMultisampleState {

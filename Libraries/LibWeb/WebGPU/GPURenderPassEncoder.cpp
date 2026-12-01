@@ -133,10 +133,14 @@ void GPURenderPassEncoder::set_blend_constant(Variant<Vector<double>, Bindings::
     WGPUColor backend_color = {};
     color.visit(
         [&](Vector<double> const& values) {
-            if (values.size() > 0) backend_color.r = values[0];
-            if (values.size() > 1) backend_color.g = values[1];
-            if (values.size() > 2) backend_color.b = values[2];
-            if (values.size() > 3) backend_color.a = values[3];
+            if (values.size() > 0)
+                backend_color.r = values[0];
+            if (values.size() > 1)
+                backend_color.g = values[1];
+            if (values.size() > 2)
+                backend_color.b = values[2];
+            if (values.size() > 3)
+                backend_color.a = values[3];
         },
         [&](Bindings::GPUColorDict const& value) { backend_color = { value.r, value.g, value.b, value.a }; });
     wgpuRenderPassEncoderSetBlendConstant(m_handle, &backend_color);
@@ -167,7 +171,12 @@ void GPURenderPassEncoder::execute_bundles(GC::RootVector<GC::Ref<GPURenderBundl
     if (m_ended || !m_handle)
         return;
     Vector<WGPURenderBundle> handles;
+    bool has_invalid_bundle = false;
     for (auto const& bundle : bundles) {
+        if (!bundle->handle()) {
+            has_invalid_bundle = true;
+            continue;
+        }
         if (m_parent) {
             for (auto const& buffer : bundle->buffers())
                 m_parent->track_buffer(buffer);
@@ -178,6 +187,8 @@ void GPURenderPassEncoder::execute_bundles(GC::RootVector<GC::Ref<GPURenderBundl
         }
         handles.append(bundle->handle());
     }
+    if (has_invalid_bundle)
+        return;
     wgpuRenderPassEncoderExecuteBundles(m_handle, handles.size(), handles.data());
 }
 

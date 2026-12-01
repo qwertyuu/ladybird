@@ -20,7 +20,7 @@ class GPURenderPipeline final : public Bindings::GCAllocatedWrappable {
     GC_DECLARE_ALLOCATOR(GPURenderPipeline);
 
 public:
-    static GC::Ref<GPURenderPipeline> create(WGPURenderPipeline);
+    static GC::Ref<GPURenderPipeline> create(WGPURenderPipeline, bool writes_depth = false, bool writes_stencil = false);
     virtual ~GPURenderPipeline() override;
 
     Utf16String label() const { return m_label; }
@@ -28,14 +28,20 @@ public:
     GC::Ref<GPUBindGroupLayout> get_bind_group_layout(u32 index);
 
     WGPURenderPipeline handle() const { return m_handle; }
+    bool writes_depth() const { return m_writes_depth; }
+    bool writes_stencil() const { return m_writes_stencil; }
 
 private:
-    explicit GPURenderPipeline(WGPURenderPipeline handle)
+    explicit GPURenderPipeline(WGPURenderPipeline handle, bool writes_depth, bool writes_stencil)
         : m_handle(handle)
+        , m_writes_depth(writes_depth)
+        , m_writes_stencil(writes_stencil)
     {
     }
 
     WGPURenderPipeline m_handle { nullptr };
+    bool m_writes_depth { false };
+    bool m_writes_stencil { false };
     Utf16String m_label;
 };
 

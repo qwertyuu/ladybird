@@ -10,9 +10,9 @@ namespace Web::WebGPU {
 
 GC_DEFINE_ALLOCATOR(GPURenderPipeline);
 
-GC::Ref<GPURenderPipeline> GPURenderPipeline::create(WGPURenderPipeline handle)
+GC::Ref<GPURenderPipeline> GPURenderPipeline::create(WGPURenderPipeline handle, bool writes_depth, bool writes_stencil)
 {
-    return GC::Heap::the().allocate<GPURenderPipeline>(handle);
+    return GC::Heap::the().allocate<GPURenderPipeline>(handle, writes_depth, writes_stencil);
 }
 
 GPURenderPipeline::~GPURenderPipeline()

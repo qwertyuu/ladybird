@@ -955,15 +955,51 @@ GC::Ref<GPURenderPipeline> GPUDevice::create_render_pipeline(Bindings::GPURender
     }
 
     WGPUDepthStencilState depth_stencil = {};
+    bool writes_stencil = false;
     if (descriptor.depth_stencil.has_value()) {
         auto const& state = *descriptor.depth_stencil;
         depth_stencil.format = texture_format(state.format);
         depth_stencil.depthWriteEnabled = state.depth_write_enabled ? WGPUOptionalBool_True : WGPUOptionalBool_False;
         depth_stencil.depthCompare = compare_function(state.depth_compare);
-        depth_stencil.stencilFront.compare = WGPUCompareFunction_Always;
-        depth_stencil.stencilBack.compare = WGPUCompareFunction_Always;
-        depth_stencil.stencilReadMask = 0xffffffff;
-        depth_stencil.stencilWriteMask = 0xffffffff;
+        auto stencil_operation = [](Utf16String const& operation) {
+            if (operation == "zero"sv)
+                return WGPUStencilOperation_Zero;
+            if (operation == "replace"sv)
+                return WGPUStencilOperation_Replace;
+            if (operation == "invert"sv)
+                return WGPUStencilOperation_Invert;
+            if (operation == "increment-clamp"sv)
+                return WGPUStencilOperation_IncrementClamp;
+            if (operation == "decrement-clamp"sv)
+                return WGPUStencilOperation_DecrementClamp;
+            if (operation == "increment-wrap"sv)
+                return WGPUStencilOperation_IncrementWrap;
+            if (operation == "decrement-wrap"sv)
+                return WGPUStencilOperation_DecrementWrap;
+            return WGPUStencilOperation_Keep;
+        };
+        auto apply_face = [&](auto const& source, WGPUStencilFaceState& destination) {
+            if (!source.has_value())
+                return;
+            destination.compare = compare_function(source->compare);
+            destination.failOp = stencil_operation(source->fail_op);
+            destination.depthFailOp = stencil_operation(source->depth_fail_op);
+            destination.passOp = stencil_operation(source->pass_op);
+        };
+        if (state.stencil_front.has_value())
+            apply_face(state.stencil_front, depth_stencil.stencilFront);
+        if (state.stencil_back.has_value())
+            apply_face(state.stencil_back, depth_stencil.stencilBack);
+        depth_stencil.stencilReadMask = state.stencil_read_mask;
+        depth_stencil.stencilWriteMask = state.stencil_write_mask;
+        auto face_writes = [&](Optional<Bindings::GPUStencilFaceState> const& face) {
+            if (!face.has_value() || !state.stencil_write_mask)
+                return false;
+            auto is_write = [](Utf16String const& op) { return op != "keep"sv; };
+            return is_write(face->fail_op) || is_write(face->depth_fail_op) || is_write(face->pass_op);
+        };
+        auto cull_mode = descriptor.primitive.has_value() ? descriptor.primitive->cull_mode : "none"_utf16;
+        writes_stencil = (cull_mode != "front"sv && face_writes(state.stencil_front)) || (cull_mode != "back"sv && face_writes(state.stencil_back));
         backend_descriptor.depthStencil = &depth_stencil;
     }
 
@@ -1014,7 +1050,8 @@ GC::Ref<GPURenderPipeline> GPUDevice::create_render_pipeline(Bindings::GPURender
         backend_validation_error);
     if (backend_validation_error.has_value())
         report_error_or_capture(WGPUErrorType_Validation, move(*backend_validation_error));
-    return GPURenderPipeline::create(pipeline);
+    auto writes_depth = descriptor.depth_stencil.has_value() && descriptor.depth_stencil->format != "stencil8"sv && descriptor.depth_stencil->depth_write_enabled;
+    return GPURenderPipeline::create(pipeline, pipeline && writes_depth, pipeline && writes_stencil);
 }
 
 void GPUDevice::create_render_pipeline_async(Bindings::GPURenderPipelineDescriptor const& descriptor, GC::Ref<WebIDL::Promise> promise)
@@ -1075,7 +1112,7 @@ GC::Ref<GPURenderBundleEncoder> GPUDevice::create_render_bundle_encoder(Bindings
     backend_descriptor.sampleCount = descriptor.sample_count;
     backend_descriptor.depthReadOnly = descriptor.depth_read_only;
     backend_descriptor.stencilReadOnly = descriptor.stencil_read_only;
-    return GPURenderBundleEncoder::create(wgpuDeviceCreateRenderBundleEncoder(m_handle, &backend_descriptor));
+    return GPURenderBundleEncoder::create(wgpuDeviceCreateRenderBundleEncoder(m_handle, &backend_descriptor), *this, descriptor.depth_read_only, descriptor.stencil_read_only);
 }
 
 JS::Value GPUDevice::features(JS::Realm& realm)
