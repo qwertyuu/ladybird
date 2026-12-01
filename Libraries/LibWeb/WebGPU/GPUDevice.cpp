@@ -545,6 +545,10 @@ GC::Ref<GPUTexture> GPUDevice::create_texture(Bindings::GPUTextureDescriptor con
     });
 
     if (descriptor.usage & WGPUTextureUsage_TransientAttachment) {
+        if (descriptor.dimension != "2d"sv) {
+            report_error_or_capture(WGPUErrorType_Validation, "Transient GPUTextures must be 2D"sv);
+            return GPUTexture::create(nullptr, descriptor.usage, *this);
+        }
         if (size.depthOrArrayLayers != 1 || descriptor.mip_level_count != 1) {
             report_error_or_capture(WGPUErrorType_Validation, "Transient GPUTextures require one array layer and one mip level"sv);
             return GPUTexture::create(nullptr, descriptor.usage, *this);

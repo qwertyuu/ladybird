@@ -45,6 +45,28 @@ GC::Ref<GPUTextureView> GPUTexture::create_view(Bindings::GPUTextureViewDescript
             m_device->report_validation_error("Cannot create a view of an invalid texture"sv);
         return GPUTextureView::create(nullptr);
     }
+    if (m_destroyed)
+        return GPUTextureView::create(nullptr);
+    if (descriptor.usage & ~m_usage) {
+        if (m_device)
+            m_device->report_validation_error("GPUTextureView usage must be a subset of the texture usage"sv);
+        return GPUTextureView::create(nullptr);
+    }
+    if ((m_usage & WGPUTextureUsage_TransientAttachment) && descriptor.usage && descriptor.usage != m_usage) {
+        if (m_device)
+            m_device->report_validation_error("Transient GPUTextureViews must use all or none of the texture usages"sv);
+        return GPUTextureView::create(nullptr);
+    }
+    if (descriptor.array_layer_count.has_value() && *descriptor.array_layer_count == 0) {
+        if (m_device)
+            m_device->report_validation_error("GPUTextureView arrayLayerCount must be greater than zero"sv);
+        return GPUTextureView::create(nullptr);
+    }
+    if (descriptor.mip_level_count.has_value() && *descriptor.mip_level_count == 0) {
+        if (m_device)
+            m_device->report_validation_error("GPUTextureView mipLevelCount must be greater than zero"sv);
+        return GPUTextureView::create(nullptr);
+    }
     auto label = descriptor.label.to_utf8();
     WGPUTextureViewDescriptor backend_descriptor = {};
     backend_descriptor.label = Backend::string_view(label.bytes_as_string_view());

@@ -39,8 +39,10 @@ public:
     GC::Ref<GPUTextureView> create_view(Bindings::GPUTextureViewDescriptor const&);
     void destroy()
     {
-        if (m_handle)
+        if (m_handle && !m_destroyed) {
             wgpuTextureDestroy(m_handle);
+            m_destroyed = true;
+        }
     }
 
     WGPUTexture handle() const { return m_handle; }
@@ -56,6 +58,7 @@ private:
     WGPUTexture m_handle { nullptr };
     u32 m_usage { 0 };
     GC::Ptr<GPUDevice> m_device;
+    bool m_destroyed { false };
     Utf16String m_label;
 };
 
