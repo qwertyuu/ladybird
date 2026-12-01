@@ -907,6 +907,10 @@ set(SOURCES
     WebGPU/GPUAdapterInfo.cpp
     WebGPU/GPUDevice.cpp
     WebGPU/GPUDeviceLostInfo.cpp
+    WebGPU/GPUError.cpp
+    WebGPU/GPUValidationError.cpp
+    WebGPU/GPUOutOfMemoryError.cpp
+    WebGPU/GPUInternalError.cpp
     WebGPU/WGSLLanguageFeatures.cpp
     WebGPU/GPUQueue.cpp
     WebGPU/GPUComputePassEncoder.cpp

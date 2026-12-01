@@ -1,0 +1,5 @@
+// https://www.w3.org/TR/webgpu/#gpuinternalerror
+[Exposed=(Window,Worker), SecureContext]
+interface GPUInternalError : GPUError {
+    constructor(DOMString message);
+};

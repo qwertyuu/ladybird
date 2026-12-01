@@ -15,7 +15,10 @@
 #include <LibJS/Runtime/PrimitiveString.h>
 #include <LibWeb/WebGPU/Formats.h>
 #include <LibWeb/WebGPU/GPUDevice.h>
+#include <LibWeb/WebGPU/GPUInternalError.h>
+#include <LibWeb/WebGPU/GPUOutOfMemoryError.h>
 #include <LibWeb/WebGPU/GPUQueue.h>
+#include <LibWeb/WebGPU/GPUValidationError.h>
 #include <LibWeb/HTML/HTMLVideoElement.h>
 #include <LibWeb/WebCodecs/VideoFrame.h>
 #include <LibGfx/Bitmap.h>
@@ -182,12 +185,14 @@ void GPUDevice::pop_error_scope(GC::Ref<WebIDL::Promise> promise)
         return;
     }
 
-    auto error = JS::Object::create(realm, realm.intrinsics().object_prototype());
-    auto name = result.type == WGPUErrorType_Validation ? "GPUValidationError"sv : result.type == WGPUErrorType_OutOfMemory ? "GPUOutOfMemoryError"sv : "GPUInternalError"sv;
     auto message = String::from_byte_string(result.message).value_or(String {});
-    error->define_direct_property(Utf16FlyString::from_utf8("name"sv), JS::PrimitiveString::create(realm.vm(), Utf16String::from_utf8(name)), JS::default_attributes);
-    error->define_direct_property(Utf16FlyString::from_utf8("message"sv), JS::PrimitiveString::create(realm.vm(), Utf16String::from_utf8(message)), JS::default_attributes);
-    WebIDL::resolve_promise(realm, promise, error);
+    auto error_message = Utf16String::from_utf8(message);
+    if (result.type == WGPUErrorType_Validation)
+        WebIDL::resolve_promise(realm, promise, Backend::wrap_value(realm, GPUValidationError::create(move(error_message))));
+    else if (result.type == WGPUErrorType_OutOfMemory)
+        WebIDL::resolve_promise(realm, promise, Backend::wrap_value(realm, GPUOutOfMemoryError::create(move(error_message))));
+    else
+        WebIDL::resolve_promise(realm, promise, Backend::wrap_value(realm, GPUInternalError::create(move(error_message))));
 }
 
 // https://www.w3.org/TR/webgpu/#dom-gpudevice-createbuffer

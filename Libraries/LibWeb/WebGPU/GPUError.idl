@@ -1,0 +1,5 @@
+// https://www.w3.org/TR/webgpu/#gpuerror
+[Exposed=(Window,Worker), SecureContext]
+interface GPUError {
+    readonly attribute DOMString message;
+};
