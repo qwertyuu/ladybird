@@ -90,6 +90,29 @@ GC::Ref<GPUTextureView> GPUTexture::create_view(Bindings::GPUTextureViewDescript
     return GPUTextureView::create(wgpuTextureCreateView(m_handle, &backend_descriptor), resolved_mip_level_count, sample_count(), resolved_format, resolved_dimension, false, *this);
 }
 
+bool GPUTexture::is_valid_copy_region(u32 mip_level, WGPUOrigin3D origin, WGPUExtent3D extent, u32 required_usage) const
+{
+    if (!m_handle || m_destroyed || !(m_usage & required_usage) || sample_count() != 1 || mip_level >= mip_level_count())
+        return false;
+
+    if (!texture_copy_origin_is_block_aligned(m_format, origin.x, origin.y)
+        || !texture_copy_size_is_block_aligned(m_format, extent.width, extent.height))
+        return false;
+
+    auto mip_dimension = [mip_level](u32 value) {
+        if (mip_level >= 32)
+            return 1u;
+        return max(1u, value >> mip_level);
+    };
+    auto width_at_mip = mip_dimension(width());
+    auto height_at_mip = dimension() == "1d"_utf16 ? 1u : mip_dimension(height());
+    auto depth_at_mip = dimension() == "3d"_utf16 ? mip_dimension(depth_or_array_layers()) : depth_or_array_layers();
+
+    return origin.x <= width_at_mip && extent.width <= width_at_mip - origin.x
+        && origin.y <= height_at_mip && extent.height <= height_at_mip - origin.y
+        && origin.z <= depth_at_mip && extent.depthOrArrayLayers <= depth_at_mip - origin.z;
+}
+
 Utf16String GPUTexture::format() const
 {
     switch (wgpuTextureGetFormat(m_handle)) {

@@ -645,6 +645,11 @@ GC::Ref<GPUTexture> GPUDevice::create_texture(Bindings::GPUTextureDescriptor con
         }
     });
 
+    if (!size.width || !size.height || !size.depthOrArrayLayers) {
+        report_error_or_capture(WGPUErrorType_Validation, "GPUTexture dimensions must be greater than zero"sv);
+        return GPUTexture::create(nullptr, descriptor.usage, *this, texture_format(descriptor.format));
+    }
+
     if (descriptor.usage & WGPUTextureUsage_TransientAttachment) {
         if (descriptor.dimension != "2d"sv) {
             report_error_or_capture(WGPUErrorType_Validation, "Transient GPUTextures must be 2D"sv);

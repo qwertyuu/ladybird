@@ -6,7 +6,6 @@
 
 #include <LibWeb/WebGPU/GPUCommandEncoder.h>
 #include <LibWeb/WebGPU/GPUDevice.h>
-#include <LibWeb/WebGPU/Formats.h>
 
 namespace Web::WebGPU {
 
@@ -266,12 +265,16 @@ void GPUCommandEncoder::write_timestamp(GC::Ref<GPUQuerySet> query_set, u32 quer
 
 void GPUCommandEncoder::copy_texture_to_texture(Bindings::GPUImageCopyTexture const& source, Bindings::GPUImageCopyTexture const& destination, Variant<Vector<WebIDL::UnsignedLong>, Bindings::GPUCopyExtent3DDict> const& copy_size)
 {
-    if (!source.texture->handle() || source.texture->is_destroyed() || !destination.texture->handle() || destination.texture->is_destroyed()) {
+    if (!source.texture->handle() || !destination.texture->handle() || source.texture->device() != m_device.ptr() || destination.texture->device() != m_device.ptr()) {
         m_has_validation_error = true;
-        if (m_device)
-            m_device->report_validation_error("copyTextureToTexture uses an invalid texture"sv);
+        m_pending_validation_error_message = "copyTextureToTexture uses an invalid or incompatible texture";
         return;
     }
+    m_attachment_textures.append(source.texture);
+    if (destination.texture.ptr() != source.texture.ptr())
+        m_attachment_textures.append(destination.texture);
+    if (source.texture->is_destroyed() || destination.texture->is_destroyed())
+        return;
     WGPUOrigin3D source_origin = {};
     source.origin.visit(
         [&](Vector<WebIDL::UnsignedLong> const& values) {
@@ -297,10 +300,10 @@ void GPUCommandEncoder::copy_texture_to_texture(Bindings::GPUImageCopyTexture co
         },
         [&](Bindings::GPUCopyExtent3DDict const& value) { extent = { value.width, value.height, value.depth_or_array_layers }; });
 
-    if (!texture_copy_size_is_block_aligned(source.texture->native_format(), extent.width, extent.height)
-        || !texture_copy_size_is_block_aligned(destination.texture->native_format(), extent.width, extent.height)) {
+    if (!source.texture->is_valid_copy_region(source.mip_level, source_origin, extent, WGPUTextureUsage_CopySrc)
+        || !destination.texture->is_valid_copy_region(destination.mip_level, destination_origin, extent, WGPUTextureUsage_CopyDst)) {
         m_has_validation_error = true;
-        m_pending_validation_error_message = "copyTextureToTexture copy size is not aligned to the texture format block size";
+        m_pending_validation_error_message = "copyTextureToTexture uses an invalid copy region or texture usage";
         return;
     }
     if (!extent.width || !extent.height || !extent.depthOrArrayLayers)
@@ -318,12 +321,14 @@ void GPUCommandEncoder::copy_texture_to_texture(Bindings::GPUImageCopyTexture co
 
 void GPUCommandEncoder::copy_texture_to_buffer(Bindings::GPUImageCopyTexture const& source, Bindings::GPUImageCopyBuffer const& destination, Variant<Vector<WebIDL::UnsignedLong>, Bindings::GPUCopyExtent3DDict> const& copy_size)
 {
-    if (!source.texture->handle() || source.texture->is_destroyed() || !destination.buffer->handle()) {
+    if (!source.texture->handle() || source.texture->device() != m_device.ptr() || !destination.buffer->handle()) {
         m_has_validation_error = true;
-        if (m_device)
-            m_device->report_validation_error("copyTextureToBuffer uses an invalid or mapped buffer"sv);
+        m_pending_validation_error_message = "copyTextureToBuffer uses an invalid or incompatible resource";
         return;
     }
+    m_attachment_textures.append(source.texture);
+    if (source.texture->is_destroyed())
+        return;
     WGPUOrigin3D origin = {};
     source.origin.visit(
         [&](Vector<WebIDL::UnsignedLong> const& values) {
@@ -341,9 +346,9 @@ void GPUCommandEncoder::copy_texture_to_buffer(Bindings::GPUImageCopyTexture con
         },
         [&](Bindings::GPUCopyExtent3DDict const& value) { extent = { value.width, value.height, value.depth_or_array_layers }; });
 
-    if (!texture_copy_size_is_block_aligned(source.texture->native_format(), extent.width, extent.height)) {
+    if (!source.texture->is_valid_copy_region(source.mip_level, origin, extent, WGPUTextureUsage_CopySrc)) {
         m_has_validation_error = true;
-        m_pending_validation_error_message = "copyTextureToBuffer copy size is not aligned to the texture format block size";
+        m_pending_validation_error_message = "copyTextureToBuffer uses an invalid copy region or texture usage";
         return;
     }
     if (!extent.width || !extent.height || !extent.depthOrArrayLayers)
@@ -371,12 +376,14 @@ void GPUCommandEncoder::copy_texture_to_buffer(Bindings::GPUImageCopyTexture con
 
 void GPUCommandEncoder::copy_buffer_to_texture(Bindings::GPUImageCopyBuffer const& source, Bindings::GPUImageCopyTexture const& destination, Variant<Vector<WebIDL::UnsignedLong>, Bindings::GPUCopyExtent3DDict> const& copy_size)
 {
-    if (!source.buffer->handle() || !destination.texture->handle() || destination.texture->is_destroyed()) {
+    if (!source.buffer->handle() || !destination.texture->handle() || destination.texture->device() != m_device.ptr()) {
         m_has_validation_error = true;
-        if (m_device)
-            m_device->report_validation_error("copyBufferToTexture uses an invalid buffer"sv);
+        m_pending_validation_error_message = "copyBufferToTexture uses an invalid or incompatible resource";
         return;
     }
+    m_attachment_textures.append(destination.texture);
+    if (destination.texture->is_destroyed())
+        return;
     WGPUOrigin3D origin = {};
     destination.origin.visit(
         [&](Vector<WebIDL::UnsignedLong> const& values) {
@@ -394,9 +401,9 @@ void GPUCommandEncoder::copy_buffer_to_texture(Bindings::GPUImageCopyBuffer cons
         },
         [&](Bindings::GPUCopyExtent3DDict const& value) { extent = { value.width, value.height, value.depth_or_array_layers }; });
 
-    if (!texture_copy_size_is_block_aligned(destination.texture->native_format(), extent.width, extent.height)) {
+    if (!destination.texture->is_valid_copy_region(destination.mip_level, origin, extent, WGPUTextureUsage_CopyDst)) {
         m_has_validation_error = true;
-        m_pending_validation_error_message = "copyBufferToTexture copy size is not aligned to the texture format block size";
+        m_pending_validation_error_message = "copyBufferToTexture uses an invalid copy region or texture usage";
         return;
     }
     if (!extent.width || !extent.height || !extent.depthOrArrayLayers)

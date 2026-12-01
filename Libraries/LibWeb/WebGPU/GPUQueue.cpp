@@ -12,7 +12,6 @@
 #include <LibWeb/WebIDL/AbstractOperations.h>
 #include <LibWeb/WebGPU/GPUQueue.h>
 #include <LibWeb/WebGPU/GPUDevice.h>
-#include <LibWeb/WebGPU/Formats.h>
 #include <LibWeb/WebGPU/GPUTexture.h>
 
 namespace Web::WebGPU {
@@ -79,7 +78,7 @@ void GPUQueue::submit(GC::RootVector<GC::Ref<GPUCommandBuffer>> const& command_b
 
 void GPUQueue::write_texture(Bindings::GPUImageCopyTexture const& destination, WebIDL::BufferSource const& data, Bindings::GPUImageDataLayout const& data_layout, Variant<Vector<WebIDL::UnsignedLong>, Bindings::GPUCopyExtent3DDict> const& copy_size)
 {
-    if (!destination.texture->handle() || destination.texture->is_destroyed()) {
+    if (!destination.texture->handle() || destination.texture->is_destroyed() || destination.texture->device() != m_device_object.ptr()) {
         if (m_device_object)
             m_device_object->report_validation_error("writeTexture has an invalid texture"sv);
         return;
@@ -109,9 +108,9 @@ void GPUQueue::write_texture(Bindings::GPUImageCopyTexture const& destination, W
     // A zero-sized copy performs no memory access. In particular, rowsPerImage may
     // be zero when the copied height is zero; wgpu-native's C API conversion
     // currently cannot represent every such layout without panicking.
-    if (!texture_copy_size_is_block_aligned(destination.texture->native_format(), extent.width, extent.height)) {
+    if (!destination.texture->is_valid_copy_region(destination.mip_level, origin, extent, WGPUTextureUsage_CopyDst)) {
         if (m_device_object)
-            m_device_object->report_validation_error("writeTexture copy size is not aligned to the texture format block size"sv);
+            m_device_object->report_validation_error("writeTexture uses an invalid texture copy region or usage"sv);
         return;
     }
     if (!extent.width || !extent.height || !extent.depthOrArrayLayers)

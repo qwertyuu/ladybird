@@ -121,10 +121,11 @@ inline WGPUTextureFormat texture_format(Utf16String const& string)
     return WGPUTextureFormat_Undefined;
 }
 
-// Compressed texture formats use 4x4 texel blocks. Keep copy-size validation
-// here so queue writes and encoder copies enforce the same WebGPU rule.
-inline bool texture_copy_size_is_block_aligned(WGPUTextureFormat format, u32 width, u32 height)
+// Keep block-based copy validation common to queue writes and encoder copies.
+inline void texture_copy_block_dimensions(WGPUTextureFormat format, u32& width, u32& height)
 {
+    width = 1;
+    height = 1;
     switch (format) {
     case WGPUTextureFormat_BC1RGBAUnorm:
     case WGPUTextureFormat_BC1RGBAUnormSrgb:
@@ -140,10 +141,28 @@ inline bool texture_copy_size_is_block_aligned(WGPUTextureFormat format, u32 wid
     case WGPUTextureFormat_BC6HRGBFloat:
     case WGPUTextureFormat_BC7RGBAUnorm:
     case WGPUTextureFormat_BC7RGBAUnormSrgb:
-        return width % 4 == 0 && height % 4 == 0;
+        width = 4;
+        height = 4;
+        break;
     default:
-        return true;
+        break;
     }
+}
+
+inline bool texture_copy_size_is_block_aligned(WGPUTextureFormat format, u32 width, u32 height)
+{
+    u32 block_width = 1;
+    u32 block_height = 1;
+    texture_copy_block_dimensions(format, block_width, block_height);
+    return width % block_width == 0 && height % block_height == 0;
+}
+
+inline bool texture_copy_origin_is_block_aligned(WGPUTextureFormat format, u32 x, u32 y)
+{
+    u32 block_width = 1;
+    u32 block_height = 1;
+    texture_copy_block_dimensions(format, block_width, block_height);
+    return x % block_width == 0 && y % block_height == 0;
 }
 
 inline WGPUVertexFormat vertex_format(Utf16String const& string)

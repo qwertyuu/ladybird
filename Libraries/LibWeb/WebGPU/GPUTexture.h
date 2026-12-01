@@ -38,6 +38,7 @@ public:
     Utf16String dimension() const;
     Utf16String format() const;
     WGPUTextureFormat native_format() const { return m_format; }
+    bool is_valid_copy_region(u32 mip_level, WGPUOrigin3D origin, WGPUExtent3D extent, u32 required_usage) const;
     GC::Ref<GPUTextureView> create_view(Bindings::GPUTextureViewDescriptor const&);
     void destroy()
     {
@@ -48,6 +49,7 @@ public:
     }
 
     WGPUTexture handle() const { return m_handle; }
+    GPUDevice const* device() const { return m_device.ptr(); }
 
 private:
     explicit GPUTexture(WGPUTexture handle, u32 usage, GC::Ptr<GPUDevice> device, WGPUTextureFormat format)
