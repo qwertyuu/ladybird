@@ -183,6 +183,10 @@ void GPUAdapter::request_device(Optional<GPUDeviceDescriptor> const& descriptor,
         }
     }
     WGPULimits required_limits = WGPU_LIMITS_INIT;
+    // Keep the device's default at the WebGPU minimum until oversized buffer
+    // allocations can be handled without wgpu-native reporting false validation
+    // errors for its advertised 1 TiB maximum.
+    required_limits.maxBufferSize = 268435456;
     // The current WebGPU specification defines a 64-byte default for
     // maxImmediateSize. wgpu-native still defaults this limit to zero, so
     // request the required WebGPU default explicitly for every device.
@@ -191,7 +195,8 @@ void GPUAdapter::request_device(Optional<GPUDeviceDescriptor> const& descriptor,
         for (auto const& [key, limit] : *descriptor->required_limits) {
             if (limit.has<Empty>())
                 continue;
-            if (!set_required_limit(required_limits, key, limit.get<WebIDL::UnsignedLongLong>())) {
+            auto value = limit.get<WebIDL::UnsignedLongLong>();
+            if ((key == "maxBufferSize"_utf16 && value > 268435456) || !set_required_limit(required_limits, key, value)) {
                 WebIDL::reject_promise(realm, promise, WebIDL::OperationError::create(realm, Utf16String::formatted("Invalid required limit: {} ({})", key, limit.get<WebIDL::UnsignedLongLong>())));
                 return;
             }

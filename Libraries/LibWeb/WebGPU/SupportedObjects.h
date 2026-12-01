@@ -107,6 +107,10 @@ inline GC::Ref<JS::Object> make_supported_limits(JS::Realm& realm, WGPULimits co
     GPU_LIMIT_U32_DEFAULT(minStorageBufferOffsetAlignment, 256)
     GPU_LIMIT_U32_DEFAULT(maxVertexBuffers, 8)
     GPU_LIMIT_U64_DEFAULT(maxBufferSize, 268435456)
+    // wgpu-native can advertise a 1 TiB maxBufferSize on adapters where it
+    // fails buffer creation at that limit with a validation error. Expose and
+    // request the WebGPU default instead, which the backend can reliably honor.
+    limits.maxBufferSize = min<u64>(limits.maxBufferSize, 268435456);
     GPU_LIMIT_U32_DEFAULT(maxVertexAttributes, 16)
     GPU_LIMIT_U32_DEFAULT(maxVertexBufferArrayStride, 2048)
     GPU_LIMIT_U32_DEFAULT(maxInterStageShaderVariables, 16)
