@@ -1,4 +1,5 @@
 // https://www.w3.org/TR/webgpu/#gpuadapter
+typedef [EnforceRange] unsigned long long GPUSize64;
 dictionary GPUDeviceDescriptor {
     DOMString label = "";
     sequence<DOMString> requiredFeatures = [];
