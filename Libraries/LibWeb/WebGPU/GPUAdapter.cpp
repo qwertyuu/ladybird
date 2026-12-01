@@ -6,6 +6,9 @@
 
 #include <LibGC/Heap.h>
 #include <LibJS/Runtime/Realm.h>
+#include <LibWeb/HTML/EventLoop/EventLoop.h>
+#include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
+#include <LibWeb/Platform/ThreadPoolWork.h>
 #include <LibWeb/WebGPU/GPUAdapter.h>
 #include <LibWeb/WebGPU/GPUDevice.h>
 #include <LibWeb/WebIDL/DOMException.h>
@@ -54,6 +57,23 @@ struct DeviceRequestResult {
     bool done { false };
     WGPUDevice device { nullptr };
     ByteString message;
+
+    DeviceRequestResult() = default;
+    DeviceRequestResult(DeviceRequestResult const&) = delete;
+    DeviceRequestResult& operator=(DeviceRequestResult const&) = delete;
+    DeviceRequestResult(DeviceRequestResult&& other)
+        : done(other.done)
+        , device(exchange(other.device, nullptr))
+        , message(move(other.message))
+    {
+    }
+    ~DeviceRequestResult()
+    {
+        if (device)
+            wgpuDeviceRelease(device);
+    }
+
+    WGPUDevice take_device() { return exchange(device, nullptr); }
 };
 
 static bool set_required_limit(WGPULimits& limits, Utf16String const& key, u64 value)
@@ -136,11 +156,9 @@ void GPUAdapter::request_device(Optional<GPUDeviceDescriptor> const& descriptor,
 {
     auto& realm = WebIDL::promise_realm(promise);
 
-    WGPUDeviceDescriptor backend_descriptor = {};
     ByteString label;
     if (descriptor.has_value() && !descriptor->label.is_empty()) {
         label = descriptor->label.to_byte_string();
-        backend_descriptor.label = Backend::string_view(label);
     }
 
     Vector<WGPUFeatureName> required_features;
@@ -162,10 +180,6 @@ void GPUAdapter::request_device(Optional<GPUDeviceDescriptor> const& descriptor,
             required_features.append(*backend_feature);
         }
     }
-    backend_descriptor.requiredFeatureCount = required_features.size();
-    backend_descriptor.requiredFeatures = required_features.data();
-
-    DeviceRequestResult result;
     WGPULimits required_limits = WGPU_LIMITS_INIT;
     // The current WebGPU specification defines a 64-byte default for
     // maxImmediateSize. wgpu-native still defaults this limit to zero, so
@@ -181,34 +195,65 @@ void GPUAdapter::request_device(Optional<GPUDeviceDescriptor> const& descriptor,
             }
         }
     }
-    backend_descriptor.requiredLimits = &required_limits;
 
-    backend_descriptor.uncapturedErrorCallbackInfo.callback = [](WGPUDevice const*, WGPUErrorType, WGPUStringView message, void*, void*) {
-        warnln("WebGPU error: {}", Backend::to_byte_string(message));
-    };
+    auto adapter = m_handle;
+    wgpuAdapterAddRef(adapter);
+    Platform::run_on_thread_pool<DeviceRequestResult>([adapter, label = move(label), required_features = move(required_features), required_limits]() mutable {
+        ScopeGuard release_adapter = [&] { wgpuAdapterRelease(adapter); };
+        WGPUDeviceDescriptor backend_descriptor = {};
+        if (!label.is_empty())
+            backend_descriptor.label = Backend::string_view(label);
+        backend_descriptor.requiredFeatureCount = required_features.size();
+        backend_descriptor.requiredFeatures = required_features.data();
+        backend_descriptor.requiredLimits = &required_limits;
+        backend_descriptor.uncapturedErrorCallbackInfo.callback = [](WGPUDevice const*, WGPUErrorType, WGPUStringView message, void*, void*) {
+            warnln("WebGPU error: {}", Backend::to_byte_string(message));
+        };
 
-    WGPURequestDeviceCallbackInfo callback_info = {};
-    callback_info.mode = WGPUCallbackMode_AllowProcessEvents;
-    callback_info.callback = [](WGPURequestDeviceStatus status, WGPUDevice device, WGPUStringView message, void* userdata1, void*) {
-        auto* result = static_cast<DeviceRequestResult*>(userdata1);
-        result->done = true;
-        if (status == WGPURequestDeviceStatus_Success)
-            result->device = device;
-        else
-            result->message = Backend::to_byte_string(message);
-    };
-    callback_info.userdata1 = &result;
+        DeviceRequestResult result;
+        WGPURequestDeviceCallbackInfo callback_info = {};
+        callback_info.mode = WGPUCallbackMode_AllowProcessEvents;
+        callback_info.callback = [](WGPURequestDeviceStatus status, WGPUDevice device, WGPUStringView message, void* userdata1, void*) {
+            auto& result = *static_cast<DeviceRequestResult*>(userdata1);
+            result.done = true;
+            if (status == WGPURequestDeviceStatus_Success)
+                result.device = device;
+            else {
+                if (device)
+                    wgpuDeviceRelease(device);
+                result.message = Backend::to_byte_string(message);
+            }
+        };
+        callback_info.userdata1 = &result;
 
-    wgpuAdapterRequestDevice(m_handle, &backend_descriptor, callback_info);
-    Backend::wait_for(result.done);
-
-    if (!result.device) {
-        auto message = String::from_byte_string(result.message).value_or("Failed to create device"_string);
-        WebIDL::reject_promise(realm, promise, WebIDL::OperationError::create(realm, Utf16String::from_utf8(message)));
-        return;
-    }
-
-    WebIDL::resolve_promise(realm, promise, Backend::wrap_value(realm, GPUDevice::create(realm, result.device)));
+        auto instance = Backend::instance();
+        wgpuAdapterRequestDevice(adapter, &backend_descriptor, callback_info);
+        while (!result.done) {
+            wgpuInstanceProcessEvents(instance);
+            if (!result.done)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return result;
+    }, [promise](DeviceRequestResult result) mutable {
+        auto& realm = WebIDL::promise_realm(promise);
+        HTML::TemporaryExecutionContext context { realm };
+        GC::Ptr<GPUDevice> device;
+        if (result.device)
+            device = GPUDevice::create(realm, result.take_device());
+        auto error_message = move(result.message);
+        auto& global_object = realm.global_object();
+        HTML::queue_global_task(HTML::Task::Source::WebGPU, global_object,
+            GC::create_function(GC::Heap::the(), GC::captures(promise, device, move(error_message)), [](auto& promise, auto& device, auto& error_message) {
+                auto& realm = WebIDL::promise_realm(promise);
+                HTML::TemporaryExecutionContext context { realm };
+                if (!device) {
+                    auto message = String::from_byte_string(error_message).value_or("Failed to create device"_string);
+                    WebIDL::reject_promise(realm, promise, WebIDL::OperationError::create(realm, Utf16String::from_utf8(message)));
+                    return;
+                }
+                WebIDL::resolve_promise(realm, promise, Backend::wrap_value(realm, GC::Ref { *device }));
+            }));
+    });
 }
 
 JS::Value GPUAdapter::features(JS::Realm& realm)
