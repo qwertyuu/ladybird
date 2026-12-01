@@ -1,0 +1,135 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 2cbdd39..ea5f430 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -75,7 +75,7 @@ spirv = ["naga/spv-in", "wgc/spirv"]
+ glsl = ["naga/glsl-in", "wgc/glsl"]
+ 
+ ## Enable accepting WGSL shaders as input.
+-wgsl = ["wgc/wgsl"]
++wgsl = ["dep:naga", "naga/wgsl-in", "wgc/wgsl"]
+ 
+ #! ### Logging & Tracing
+ # --------------------------------------------------------------------
+diff --git a/src/lib.rs b/src/lib.rs
+index e725738..a74a111 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -314,6 +314,8 @@ impl Drop for WGPUSamplerImpl {
+ pub struct WGPUShaderModuleImpl {
+     context: Arc<Context>,
+     id: Option<id::ShaderModuleId>,
++    compilation_message: Option<String>,
++    compilation_location: Option<naga::SourceLocation>,
+ }
+ impl Drop for WGPUShaderModuleImpl {
+     fn drop(&mut self) {
+@@ -2473,11 +2475,14 @@ unsafe fn create_shader_module_impl(
+     ) {
+         Ok(source) => source,
+         Err(cause) => {
++            let compilation_message = cause.to_string();
+             handle_error(error_sink, cause, desc_label, fn_ident);
+ 
+             return Arc::into_raw(Arc::new(WGPUShaderModuleImpl {
+                 context: context.clone(),
+                 id: None,
++                compilation_message: Some(compilation_message),
++                compilation_location: None,
+             }));
+         }
+     };
+@@ -2489,6 +2494,16 @@ unsafe fn create_shader_module_impl(
+ 
+     let (shader_module_id, error) =
+         context.device_create_shader_module(device_id, &desc, source, None);
++    let compilation_message = error.as_ref().map(ToString::to_string);
++    let compilation_location = error.as_ref().and_then(|error| match error {
++        wgc::pipeline::CreateShaderModuleError::Parsing(shader_error) => {
++            shader_error.inner.location(&shader_error.source)
++        }
++        wgc::pipeline::CreateShaderModuleError::Validation(shader_error) => {
++            shader_error.inner.location(&shader_error.source)
++        }
++        _ => None,
++    });
+     if let Some(cause) = error {
+         handle_error(error_sink, cause, desc.label, fn_ident);
+     }
+@@ -2496,9 +2511,48 @@ unsafe fn create_shader_module_impl(
+     Arc::into_raw(Arc::new(WGPUShaderModuleImpl {
+         context: context.clone(),
+         id: Some(shader_module_id),
++        compilation_message,
++        compilation_location,
+     }))
+ }
+ 
++#[no_mangle]
++pub unsafe extern "C" fn wgpuShaderModuleGetCompilationInfo(
++    shader_module: native::WGPUShaderModule,
++    callback_info: native::WGPUCompilationInfoCallbackInfo,
++) -> native::WGPUFuture {
++    let shader_module = shader_module.as_ref().expect("invalid shader module");
++    let Some(callback) = callback_info.callback else {
++        return NULL_FUTURE;
++    };
++
++    let message = shader_module.compilation_message.as_deref();
++    let compilation_message = message.map(|message| native::WGPUCompilationMessage {
++        nextInChain: std::ptr::null_mut(),
++        message: str_into_string_view(message),
++        type_: native::WGPUCompilationMessageType_Error,
++        lineNum: shader_module.compilation_location.map_or(0, |location| location.line_number as u64),
++        linePos: shader_module.compilation_location.map_or(0, |location| location.line_position as u64),
++        offset: shader_module.compilation_location.map_or(0, |location| location.offset as u64),
++        length: shader_module.compilation_location.map_or(0, |location| location.length as u64),
++    });
++    let compilation_info = native::WGPUCompilationInfo {
++        nextInChain: std::ptr::null_mut(),
++        messageCount: usize::from(compilation_message.is_some()),
++        messages: compilation_message
++            .as_ref()
++            .map_or(std::ptr::null(), |message| message as *const _),
++    };
++
++    callback(
++        native::WGPUCompilationInfoRequestStatus_Success,
++        &compilation_info,
++        callback_info.userdata1,
++        callback_info.userdata2,
++    );
++    NULL_FUTURE
++}
++
+ #[no_mangle]
+ pub unsafe extern "C" fn wgpuDeviceCreateShaderModule(
+     device: native::WGPUDevice,
+@@ -4555,6 +4609,8 @@ pub unsafe extern "C" fn wgpuDeviceCreateShaderModuleSpirV(
+     Arc::into_raw(Arc::new(WGPUShaderModuleImpl {
+         context: context.clone(),
+         id: Some(shader_module_id),
++        compilation_message: None,
++        compilation_location: None,
+     }))
+ }
+ 
+diff --git a/src/unimplemented.rs b/src/unimplemented.rs
+index 33bf84c..1fbc9b5 100644
+--- a/src/unimplemented.rs
++++ b/src/unimplemented.rs
+@@ -176,14 +176,6 @@ pub extern "C" fn wgpuSamplerSetLabel(
+     unimplemented!();
+ }
+ 
+-#[no_mangle]
+-pub extern "C" fn wgpuShaderModuleGetCompilationInfo(
+-    _shader_module: native::WGPUShaderModule,
+-    _callback: native::WGPUCompilationInfoCallbackInfo,
+-) -> native::WGPUFuture {
+-    unimplemented!();
+-}
+-
+ #[no_mangle]
+ pub extern "C" fn wgpuShaderModuleSetLabel(
+     _shader_module: native::WGPUShaderModule,

@@ -127,10 +127,53 @@ u32 GPUShaderModule::immediate_data_size_from_wgsl(StringView source)
 void GPUShaderModule::get_compilation_info(GC::Ref<WebIDL::Promise> promise)
 {
     auto& realm = WebIDL::promise_realm(promise);
-    // wgpu-native declares this API in webgpu.h but its implementation currently panics.
-    // Return the empty message list for shader modules accepted by this backend until
-    // wgpu-native provides compilation diagnostics through its C API.
-    auto messages = MUST(JS::Array::create(realm, 0));
+    struct CompilationInfoResult {
+        struct Message {
+            ByteString text;
+            u64 line_num { 0 };
+            u64 line_pos { 0 };
+            u64 offset { 0 };
+            u64 length { 0 };
+        };
+        bool done { false };
+        Vector<Message> messages;
+    } result;
+    WGPUCompilationInfoCallbackInfo callback_info {};
+    callback_info.mode = WGPUCallbackMode_AllowSpontaneous;
+    callback_info.userdata1 = &result;
+    callback_info.callback = [](WGPUCompilationInfoRequestStatus status, WGPUCompilationInfo const* info, void* userdata1, void*) {
+        auto& result = *static_cast<CompilationInfoResult*>(userdata1);
+        if (status == WGPUCompilationInfoRequestStatus_Success && info) {
+            for (size_t i = 0; i < info->messageCount; ++i) {
+                auto const& native_message = info->messages[i];
+                result.messages.append({
+                    Backend::to_byte_string(native_message.message),
+                    native_message.lineNum,
+                    native_message.linePos,
+                    native_message.offset,
+                    native_message.length,
+                });
+            }
+        }
+        result.done = true;
+    };
+    wgpuShaderModuleGetCompilationInfo(m_handle, callback_info);
+    Backend::wait_for(result.done);
+
+    Vector<JS::Value> message_values;
+    for (size_t i = 0; i < result.messages.size(); ++i) {
+        auto message = JS::Object::create(realm, realm.intrinsics().object_prototype());
+        auto const& compilation_message = result.messages[i];
+        auto text = JS::PrimitiveString::create(realm.vm(), Utf16String::from_utf8(compilation_message.text));
+        message->define_direct_property(Utf16FlyString::from_utf8("message"sv), text, JS::default_attributes);
+        message->define_direct_property(Utf16FlyString::from_utf8("type"sv), JS::PrimitiveString::create(realm.vm(), "error"_utf16), JS::default_attributes);
+        message->define_direct_property(Utf16FlyString::from_utf8("lineNum"sv), JS::Value(static_cast<double>(compilation_message.line_num)), JS::default_attributes);
+        message->define_direct_property(Utf16FlyString::from_utf8("linePos"sv), JS::Value(static_cast<double>(compilation_message.line_pos)), JS::default_attributes);
+        message->define_direct_property(Utf16FlyString::from_utf8("offset"sv), JS::Value(static_cast<double>(compilation_message.offset)), JS::default_attributes);
+        message->define_direct_property(Utf16FlyString::from_utf8("length"sv), JS::Value(static_cast<double>(compilation_message.length)), JS::default_attributes);
+        message_values.append(message);
+    }
+    auto messages = JS::Array::create_from(realm, message_values);
     MUST(messages->set_integrity_level(JS::Object::IntegrityLevel::Frozen));
     auto info = JS::Object::create(realm, realm.intrinsics().object_prototype());
     info->define_direct_property(Utf16FlyString::from_utf8("messages"sv), messages, JS::default_attributes);

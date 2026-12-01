@@ -31,3 +31,10 @@ Use the resulting DLL and import library with the matching `webgpu.h` and
 `WGPU_NATIVE_DIR`.
 
 The backport is based on [gfx-rs/wgpu#9763](https://github.com/gfx-rs/wgpu/pull/9763).
+
+`wgpu-native-compilation-info.patch` implements
+`wgpuShaderModuleGetCompilationInfo` and retains Naga WGSL parsing and
+validation diagnostics, including source locations, on the shader module.
+Apply it from the root of the matching `wgpu-native` checkout before building
+the DLL used by Ladybird. The WebGPU CTS shader parse/source cases pass with
+this patch.
