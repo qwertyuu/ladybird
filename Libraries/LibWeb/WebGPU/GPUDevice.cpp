@@ -63,7 +63,8 @@ GC::Ref<GPUDevice> GPUDevice::create(JS::Realm& realm, WGPUDevice handle)
 }
 
 GPUDevice::GPUDevice(JS::Realm& realm, WGPUDevice handle)
-    : m_realm(realm)
+    : DOM::EventTarget()
+    , m_realm(realm)
     , m_handle(handle)
 {
     m_queue = GPUQueue::create(wgpuDeviceGetQueue(handle), handle);
@@ -106,6 +107,16 @@ void GPUDevice::destroy()
                 WebIDL::resolve_promise(realm, promise_capability, Backend::wrap_value(realm, info));
             }));
     }
+}
+
+void GPUDevice::set_onuncapturederror(GC::Ptr<WebIDL::CallbackType> event_handler)
+{
+    set_event_handler_attribute(Utf16FlyString::from_utf8_without_validation({ "uncapturederror", sizeof("uncapturederror") - 1 }), event_handler);
+}
+
+GC::Ptr<WebIDL::CallbackType> GPUDevice::onuncapturederror()
+{
+    return event_handler_attribute(Utf16FlyString::from_utf8_without_validation({ "uncapturederror", sizeof("uncapturederror") - 1 }));
 }
 
 void GPUDevice::push_error_scope(Utf16String const& filter)

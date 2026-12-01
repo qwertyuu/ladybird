@@ -10,6 +10,7 @@
 #include <LibGC/Ptr.h>
 #include <LibWeb/Bindings/GPUDevice.h>
 #include <LibWeb/Bindings/Wrappable.h>
+#include <LibWeb/DOM/EventTarget.h>
 #include <LibWeb/WebGPU/Backend.h>
 #include <LibWeb/WebGPU/GPUBindGroup.h>
 #include <LibWeb/WebGPU/GPUBindGroupLayout.h>
@@ -32,16 +33,14 @@ namespace Web::WebGPU {
 class GPUQueue;
 
 // https://www.w3.org/TR/webgpu/#gpudevice
-class GPUDevice final : public Bindings::GCAllocatedWrappable {
-    WEB_WRAPPABLE(GPUDevice, Bindings::GCAllocatedWrappable);
+class GPUDevice final : public DOM::EventTarget {
+    WEB_WRAPPABLE(GPUDevice, DOM::EventTarget);
     GC_DECLARE_ALLOCATOR(GPUDevice);
 
 public:
-    // FIXME: Make GPUDevice a real EventTarget. For now listeners are accepted and ignored, and uncaptured errors are
-    //        only logged.
     GC::Ref<WebIDL::Promise> lost() const { return *m_lost_promise_capability; }
-    void add_event_listener(Utf16String const&, JS::Value, Optional<JS::Value> const&) { }
-    void remove_event_listener(Utf16String const&, JS::Value, Optional<JS::Value> const&) { }
+    void set_onuncapturederror(GC::Ptr<WebIDL::CallbackType>);
+    GC::Ptr<WebIDL::CallbackType> onuncapturederror();
 
     JS::Value features(JS::Realm&);
     JS::Value limits(JS::Realm&);
