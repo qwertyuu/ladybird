@@ -12,15 +12,16 @@ index 2cbdd39..ea5f430 100644
  #! ### Logging & Tracing
  # --------------------------------------------------------------------
 diff --git a/src/lib.rs b/src/lib.rs
-index e725738..e4a83c4 100644
+index e725738..a403b9e 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -314,6 +314,35 @@ impl Drop for WGPUSamplerImpl {
+@@ -314,6 +314,36 @@ impl Drop for WGPUSamplerImpl {
  pub struct WGPUShaderModuleImpl {
      context: Arc<Context>,
      id: Option<id::ShaderModuleId>,
 +    compilation_message: Option<String>,
 +    compilation_location: Option<CompilationLocation>,
++    compilation_warnings: Vec<String>,
 +}
 +
 +#[derive(Clone, Copy)]
@@ -51,7 +52,7 @@ index e725738..e4a83c4 100644
  }
  impl Drop for WGPUShaderModuleImpl {
      fn drop(&mut self) {
-@@ -2473,11 +2502,14 @@ unsafe fn create_shader_module_impl(
+@@ -2473,11 +2503,15 @@ unsafe fn create_shader_module_impl(
      ) {
          Ok(source) => source,
          Err(cause) => {
@@ -63,13 +64,20 @@ index e725738..e4a83c4 100644
                  id: None,
 +                compilation_message: Some(compilation_message),
 +                compilation_location: None,
++                compilation_warnings: Vec::new(),
              }));
          }
      };
-@@ -2489,6 +2521,27 @@ unsafe fn create_shader_module_impl(
+@@ -2487,8 +2521,31 @@ unsafe fn create_shader_module_impl(
+         runtime_checks,
+     };
  
-     let (shader_module_id, error) =
-         context.device_create_shader_module(device_id, &desc, source, None);
+-    let (shader_module_id, error) =
+-        context.device_create_shader_module(device_id, &desc, source, None);
++    let ((shader_module_id, error), compilation_warnings) =
++        crate::logging::capture_wgsl_compilation_warnings(|| {
++            context.device_create_shader_module(device_id, &desc, source, None)
++        });
 +    let compilation_message = error.as_ref().and_then(|error| match error {
 +        wgc::pipeline::CreateShaderModuleError::Parsing(_) | wgc::pipeline::CreateShaderModuleError::Validation(_) => {
 +            Some(error.to_string())
@@ -94,12 +102,13 @@ index e725738..e4a83c4 100644
      if let Some(cause) = error {
          handle_error(error_sink, cause, desc.label, fn_ident);
      }
-@@ -2496,9 +2549,48 @@ unsafe fn create_shader_module_impl(
+@@ -2496,9 +2553,61 @@ unsafe fn create_shader_module_impl(
      Arc::into_raw(Arc::new(WGPUShaderModuleImpl {
          context: context.clone(),
          id: Some(shader_module_id),
 +        compilation_message,
 +        compilation_location,
++        compilation_warnings,
      }))
  }
  
@@ -113,22 +122,34 @@ index e725738..e4a83c4 100644
 +        return NULL_FUTURE;
 +    };
 +
-+    let message = shader_module.compilation_message.as_deref();
-+    let compilation_message = message.map(|message| native::WGPUCompilationMessage {
++    let mut messages = Vec::with_capacity(
++        shader_module.compilation_warnings.len() + usize::from(shader_module.compilation_message.is_some()),
++    );
++    messages.extend(shader_module.compilation_warnings.iter().map(|message| native::WGPUCompilationMessage {
 +        nextInChain: std::ptr::null_mut(),
 +        message: str_into_string_view(message),
-+        type_: native::WGPUCompilationMessageType_Error,
-+        lineNum: shader_module.compilation_location.map_or(0, |location| location.line_number),
-+        linePos: shader_module.compilation_location.map_or(0, |location| location.line_position),
-+        offset: shader_module.compilation_location.map_or(0, |location| location.offset),
-+        length: shader_module.compilation_location.map_or(0, |location| location.length),
-+    });
++        type_: native::WGPUCompilationMessageType_Warning,
++        lineNum: 0,
++        linePos: 0,
++        offset: 0,
++        length: 0,
++    }));
++    if let Some(message) = shader_module.compilation_message.as_deref() {
++        let location = shader_module.compilation_location;
++        messages.push(native::WGPUCompilationMessage {
++            nextInChain: std::ptr::null_mut(),
++            message: str_into_string_view(message),
++            type_: native::WGPUCompilationMessageType_Error,
++            lineNum: location.map_or(0, |location| location.line_number),
++            linePos: location.map_or(0, |location| location.line_position),
++            offset: location.map_or(0, |location| location.offset),
++            length: location.map_or(0, |location| location.length),
++        });
++    }
 +    let compilation_info = native::WGPUCompilationInfo {
 +        nextInChain: std::ptr::null_mut(),
-+        messageCount: usize::from(compilation_message.is_some()),
-+        messages: compilation_message
-+            .as_ref()
-+            .map_or(std::ptr::null(), |message| message as *const _),
++        messageCount: messages.len(),
++        messages: if messages.is_empty() { std::ptr::null() } else { messages.as_ptr() },
 +    };
 +
 +    callback(
@@ -143,15 +164,82 @@ index e725738..e4a83c4 100644
  #[no_mangle]
  pub unsafe extern "C" fn wgpuDeviceCreateShaderModule(
      device: native::WGPUDevice,
-@@ -4555,6 +4647,8 @@ pub unsafe extern "C" fn wgpuDeviceCreateShaderModuleSpirV(
+@@ -4555,6 +4664,9 @@ pub unsafe extern "C" fn wgpuDeviceCreateShaderModuleSpirV(
      Arc::into_raw(Arc::new(WGPUShaderModuleImpl {
          context: context.clone(),
          id: Some(shader_module_id),
 +        compilation_message: None,
 +        compilation_location: None,
++        compilation_warnings: Vec::new(),
      }))
  }
  
+diff --git a/src/logging.rs b/src/logging.rs
+index f396750..dfcb401 100644
+--- a/src/logging.rs
++++ b/src/logging.rs
+@@ -1,6 +1,31 @@
+ use crate::{map_enum, native, utils};
+ use log::{Level, LevelFilter, Metadata, Record};
+ use parking_lot::RwLock;
++use std::cell::RefCell;
++
++thread_local! {
++    static WGSL_COMPILATION_WARNINGS: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
++}
++
++pub(crate) fn capture_wgsl_compilation_warnings<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
++    ensure_logger();
++    WGSL_COMPILATION_WARNINGS.with(|slot| *slot.borrow_mut() = Some(Vec::new()));
++    let result = f();
++    let warnings = WGSL_COMPILATION_WARNINGS.with(|slot| slot.borrow_mut().take().unwrap_or_default());
++    (result, warnings)
++}
++
++fn ensure_logger() {
++    let mut logger = LOGGER_INFO.write();
++    if !logger.initialized {
++        logger.initialized = true;
++        // wgpu-native must collect compiler warnings even when the embedding
++        // application has not installed a public log callback.
++        if log::set_logger(&Logger).is_ok() && log::max_level() == LevelFilter::Off {
++            log::set_max_level(LevelFilter::Warn);
++        }
++    }
++}
+ 
+ #[no_mangle]
+ pub extern "C" fn wgpuGetVersion() -> std::os::raw::c_uint {
+@@ -32,6 +57,13 @@ impl log::Log for Logger {
+     }
+ 
+     fn log(&self, record: &Record) {
++        if record.level() == Level::Warn {
++            WGSL_COMPILATION_WARNINGS.with(|slot| {
++                if let Some(warnings) = slot.borrow_mut().as_mut() {
++                    warnings.push(record.args().to_string());
++                }
++            });
++        }
+         let logger = LOGGER_INFO.read();
+ 
+         if let Some(callback) = logger.callback {
+@@ -78,13 +110,8 @@ pub extern "C" fn wgpuSetLogCallback(
+     let mut logger = LOGGER_INFO.write();
+     logger.callback = callback;
+     logger.userdata = userdata;
+-    if !logger.initialized {
+-        logger.initialized = true;
+-        log::set_logger(&Logger).unwrap();
+-        if log::max_level() == LevelFilter::Off {
+-            log::set_max_level(LevelFilter::Warn);
+-        }
+-    }
++    drop(logger);
++    ensure_logger();
+ }
+ 
+ #[no_mangle]
 diff --git a/src/unimplemented.rs b/src/unimplemented.rs
 index 33bf84c..1fbc9b5 100644
 --- a/src/unimplemented.rs

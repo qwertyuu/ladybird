@@ -35,10 +35,14 @@ The depth/stencil backport is based on
 
 `wgpu-native-compilation-info.patch` implements
 `wgpuShaderModuleGetCompilationInfo` and retains Naga WGSL parsing and
-validation diagnostics, including source locations, on the shader module.
+validation diagnostics, including source locations, on the shader module. It
+also captures Naga's unknown-diagnostic-rule warnings, and LibWeb preserves
+the warning/info/error type when converting native compilation messages.
 Apply it from the root of the matching `wgpu-native` checkout before building
-the DLL used by Ladybird. The WebGPU CTS shader parse/source cases pass with
-this patch.
+the DLL used by Ladybird. The CTS `parse` family currently reports 3,147 pass,
+3 feature skips, and 184 failures; the six `warning_unknown_rule` cases now
+pass. Remaining parse failures include statement-level `@diagnostic`
+attributes, which Naga 29.0.4 does not yet implement.
 
 `naga-29.0.4-wgsl-pointer-validation.patch` backports WGSL validation checks
 missing from Naga 29.0.4: storage access cannot be `write` only; atomic types
@@ -93,8 +97,9 @@ failing case identifiers in the rerun. The Naga lowering keeps integer `let`
 indices as runtime locals so IR constant folding cannot turn dynamic indexing
 into static out-of-bounds validation.
 
-The parse-family failures include 159 diagnostic cases: Naga 29.0.4 currently
-rejects several valid `@diagnostic` statement placements and omits warnings for
-unknown diagnostic rules. Upstream tracks statement-level diagnostic attributes
-in [gfx-rs/wgpu#5320](https://github.com/gfx-rs/wgpu/issues/5320); the parse
-family remains incomplete.
+The parse-family failures include diagnostic statement placements: Naga 29.0.4
+currently rejects several valid `@diagnostic` attributes on statements.
+Unknown-rule warnings now surface through `GPUShaderModule.getCompilationInfo()`
+and pass all six CTS cases. Upstream tracks statement-level diagnostic
+attributes in [gfx-rs/wgpu#5320](https://github.com/gfx-rs/wgpu/issues/5320);
+the parse family remains incomplete.

@@ -129,6 +129,7 @@ void GPUShaderModule::get_compilation_info(GC::Ref<WebIDL::Promise> promise)
     struct CompilationInfoResult {
         struct Message {
             ByteString text;
+            Bindings::GPUCompilationMessageType type { Bindings::GPUCompilationMessageType::Error };
             u64 line_num { 0 };
             u64 line_pos { 0 };
             u64 offset { 0 };
@@ -147,6 +148,11 @@ void GPUShaderModule::get_compilation_info(GC::Ref<WebIDL::Promise> promise)
                 auto const& native_message = info->messages[i];
                 result.messages.append({
                     Backend::to_byte_string(native_message.message),
+                    native_message.type == WGPUCompilationMessageType_Warning
+                        ? Bindings::GPUCompilationMessageType::Warning
+                        : native_message.type == WGPUCompilationMessageType_Info
+                        ? Bindings::GPUCompilationMessageType::Info
+                        : Bindings::GPUCompilationMessageType::Error,
                     native_message.lineNum,
                     native_message.linePos,
                     native_message.offset,
@@ -162,7 +168,7 @@ void GPUShaderModule::get_compilation_info(GC::Ref<WebIDL::Promise> promise)
     GC::RootVector<GC::Ref<GPUCompilationMessage>> message_values;
     for (size_t i = 0; i < result.messages.size(); ++i) {
         auto const& compilation_message = result.messages[i];
-        message_values.append(GPUCompilationMessage::create(MUST(String::from_byte_string(compilation_message.text)), Bindings::GPUCompilationMessageType::Error, compilation_message.line_num, compilation_message.line_pos, compilation_message.offset, compilation_message.length));
+        message_values.append(GPUCompilationMessage::create(MUST(String::from_byte_string(compilation_message.text)), compilation_message.type, compilation_message.line_num, compilation_message.line_pos, compilation_message.offset, compilation_message.length));
     }
     WebIDL::resolve_promise(realm, promise, Backend::wrap_value(realm, GPUCompilationInfo::create(move(message_values))));
 }
