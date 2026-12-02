@@ -263,17 +263,17 @@ remain unsupported; the broader feature is still partial and has not yet
 passed WebGPU CTS buffer-view coverage.
 
 The SPIR-V `bufferArrayView` path handles dynamically indexed runtime-sized
-arrays of 32-bit scalars on unsized storage buffers. It aligns dynamic offsets
+arrays of 32-bit scalars on sized and unsized storage buffers. It aligns dynamic offsets
 and sizes down to 4-byte boundaries, checks the view range against
 `bufferLength`, guards the array index, and bitcasts signed/float elements to
 and from the backend's `u32` words. The focused test passes, the emitted SPIR-V
 round-trips through Naga's reader and validator, the existing `buffer_view`
 tests remain 7/7, and the Naga multi-backend check succeeds. A Vulkan execution
 check on an NVIDIA RTX 3090 reads 32.5 through `bufferArrayView<array<f32>>`,
-writes 99.25 through the view, and reads it back successfully. Direct `bufferView<vec4u>` reads now load and assemble four `u32` words with
-16-byte offset alignment and view bounds checks. A combined regression test
+writes 99.25 through the view, and reads it back successfully. Direct `bufferView` reads and writes for 32-bit vectors load/store each word
+with the type-required offset alignment and view bounds checks. A combined regression test
 uses that metadata to drive an `array<f32>` view, then writes and reads an
 element. The combined shader passes SPIR-V round-trip validation and executes
 on Vulkan/NVIDIA RTX 3090 with results `[21.5, 99.25]` for a dynamic metadata
-offset. Vector stores, array-of-vector/struct elements, function parameters,
-and complete CTS coverage remain unimplemented for this path.
+offset. Array-of-vector/struct elements, function parameters, and complete CTS
+coverage remain unimplemented for this path.
