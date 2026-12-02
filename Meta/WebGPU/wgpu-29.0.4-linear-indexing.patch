@@ -1224,7 +1224,7 @@ index 6e86ee360e..fda1dcdf03 100644
                  condition,
                  mut accept,
 diff --git a/naga/src/back/spv/block.rs b/naga/src/back/spv/block.rs
-index f83d8920e2..4a35e1220d 100644
+index f83d8920e2..03015ace21 100644
 --- a/naga/src/back/spv/block.rs
 +++ b/naga/src/back/spv/block.rs
 @@ -104,6 +104,324 @@ enum ExpressionPointer {
@@ -4249,10 +4249,167 @@ index f83d8920e2..4a35e1220d 100644
              };
  
              match wrapped_load {
-@@ -2882,6 +5634,215 @@ impl BlockContext<'_> {
+@@ -2882,6 +5634,372 @@ impl BlockContext<'_> {
          }
      }
  
++    fn write_buffer_array_view_half_store(
++        &mut self,
++        root_id: Word,
++        word_index: Word,
++        half_index: Word,
++        value_id: Word,
++        address_space: crate::AddressSpace,
++        block: &mut Block,
++    ) {
++        let u32_type_id = self.writer.get_u32_type_id();
++        let u16_type_id = self
++            .writer
++            .get_numeric_type_id(NumericType::Scalar(crate::Scalar {
++                kind: crate::ScalarKind::Uint,
++                width: 2,
++            }));
++        let pointer_type_id = self
++            .writer
++            .get_pointer_type_id(u32_type_id, map_storage_class(address_space));
++        let word_pointer_id = self.gen_id();
++        block.body.push(Instruction::access_chain(
++            pointer_type_id,
++            word_pointer_id,
++            root_id,
++            &[word_index],
++        ));
++
++        let value_bits_u16 = self.gen_id();
++        block.body.push(Instruction::unary(
++            spirv::Op::Bitcast,
++            u16_type_id,
++            value_bits_u16,
++            value_id,
++        ));
++        let value_bits = self.gen_id();
++        block.body.push(Instruction::unary(
++            spirv::Op::UConvert,
++            u32_type_id,
++            value_bits,
++            value_bits_u16,
++        ));
++        let sixteen = self.writer.get_constant_scalar(crate::Literal::U32(16));
++        let shift = self.gen_id();
++        block.body.push(Instruction::binary(
++            spirv::Op::IMul,
++            u32_type_id,
++            shift,
++            half_index,
++            sixteen,
++        ));
++        let half_mask = self.writer.get_constant_scalar(crate::Literal::U32(0xffff));
++        let shifted_mask = self.gen_id();
++        block.body.push(Instruction::binary(
++            spirv::Op::ShiftLeftLogical,
++            u32_type_id,
++            shifted_mask,
++            half_mask,
++            shift,
++        ));
++        let preserved_mask = self.gen_id();
++        block.body.push(Instruction::unary(
++            spirv::Op::Not,
++            u32_type_id,
++            preserved_mask,
++            shifted_mask,
++        ));
++        let shifted_value = self.gen_id();
++        block.body.push(Instruction::binary(
++            spirv::Op::ShiftLeftLogical,
++            u32_type_id,
++            shifted_value,
++            value_bits,
++            shift,
++        ));
++        let masked_value = self.gen_id();
++        block.body.push(Instruction::binary(
++            spirv::Op::BitwiseAnd,
++            u32_type_id,
++            masked_value,
++            shifted_value,
++            shifted_mask,
++        ));
++
++        let (_, scope) = address_space.to_spirv_semantics_and_scope();
++        let scope_id = self.get_scope_constant(scope as u32);
++        let relaxed_semantics_id = self.get_index_constant(0);
++        let preamble_id = self.gen_id();
++        let merge_id = self.gen_id();
++        let body_id = self.gen_id();
++        let continuing_id = self.gen_id();
++        let old_block = core::mem::replace(block, Block::new(preamble_id));
++        self.function
++            .consume(old_block, Instruction::branch(preamble_id));
++
++        let mut preamble = Block::new(preamble_id);
++        preamble.body.push(Instruction::loop_merge(
++            merge_id,
++            continuing_id,
++            spirv::SelectionControl::NONE,
++        ));
++        self.function
++            .consume(preamble, Instruction::branch(body_id));
++
++        let mut body = Block::new(body_id);
++        let loaded_word = self.gen_id();
++        body.body.push(Instruction::atomic_load(
++            u32_type_id,
++            loaded_word,
++            word_pointer_id,
++            scope_id,
++            relaxed_semantics_id,
++        ));
++        let preserved_word = self.gen_id();
++        body.body.push(Instruction::binary(
++            spirv::Op::BitwiseAnd,
++            u32_type_id,
++            preserved_word,
++            loaded_word,
++            preserved_mask,
++        ));
++        let replacement_word = self.gen_id();
++        body.body.push(Instruction::binary(
++            spirv::Op::BitwiseOr,
++            u32_type_id,
++            replacement_word,
++            preserved_word,
++            masked_value,
++        ));
++        let exchanged_word = self.gen_id();
++        let mut compare_exchange = Instruction::new(spirv::Op::AtomicCompareExchange);
++        compare_exchange.set_type(u32_type_id);
++        compare_exchange.set_result(exchanged_word);
++        compare_exchange.add_operand(word_pointer_id);
++        compare_exchange.add_operand(scope_id);
++        compare_exchange.add_operand(relaxed_semantics_id);
++        compare_exchange.add_operand(relaxed_semantics_id);
++        compare_exchange.add_operand(replacement_word);
++        compare_exchange.add_operand(loaded_word);
++        body.body.push(compare_exchange);
++        let succeeded = self.gen_id();
++        body.body.push(Instruction::binary(
++            spirv::Op::IEqual,
++            self.writer.get_bool_type_id(),
++            succeeded,
++            exchanged_word,
++            loaded_word,
++        ));
++        self.function.consume(
++            body,
++            Instruction::branch_conditional(succeeded, merge_id, continuing_id),
++        );
++
++        self.function
++            .consume(Block::new(continuing_id), Instruction::branch(preamble_id));
++        *block = Block::new(merge_id);
++    }
++
 +    fn write_buffer_view_vector_load(
 +        &mut self,
 +        pointer: Handle<crate::Expression>,
@@ -4465,7 +4622,7 @@ index f83d8920e2..4a35e1220d 100644
      fn spill_to_internal_variable(&mut self, base: Handle<crate::Expression>, block: &mut Block) {
          use indexmap::map::Entry;
  
-@@ -3446,6 +6407,7 @@ impl BlockContext<'_> {
+@@ -3446,6 +6564,7 @@ impl BlockContext<'_> {
                  matches!(
                      statement,
                      &(Statement::Block(..)
@@ -4473,7 +4630,7 @@ index f83d8920e2..4a35e1220d 100644
                          | Statement::Break
                          | Statement::Continue
                          | Statement::Kill
-@@ -3469,7 +6431,11 @@ impl BlockContext<'_> {
+@@ -3469,7 +6588,11 @@ impl BlockContext<'_> {
                          }
                      }
                  }
@@ -4486,7 +4643,7 @@ index f83d8920e2..4a35e1220d 100644
                      let scope_id = self.gen_id();
                      self.function.consume(block, Instruction::branch(scope_id));
  
-@@ -3770,57 +6736,164 @@ impl BlockContext<'_> {
+@@ -3770,57 +6893,193 @@ impl BlockContext<'_> {
                      self.writer.write_memory_barrier(flags, &mut block);
                  }
                  Statement::Store { pointer, value } => {
@@ -4685,10 +4842,39 @@ index f83d8920e2..4a35e1220d 100644
 +                                    "storing vector bufferView values",
 +                                ));
 +                            }
-+                            ExpressionPointer::BufferArrayViewHalf { .. } => {
-+                                return Err(Error::FeatureNotImplemented(
-+                                    "storing 16-bit bufferArrayView values",
-+                                ));
++                            ExpressionPointer::BufferArrayViewHalf {
++                                root_id,
++                                word_index,
++                                half_index,
++                                condition,
++                            } => {
++                                let address_space = self.fun_info[pointer]
++                                    .ty
++                                    .inner_with(&self.ir_module.types)
++                                    .pointer_space()
++                                    .unwrap();
++                                if let Some(condition) = condition {
++                                    let mut selection = Selection::start(&mut block, ());
++                                    selection.if_true(self, condition, ());
++                                    self.write_buffer_array_view_half_store(
++                                        root_id,
++                                        word_index,
++                                        half_index,
++                                        value_id,
++                                        address_space,
++                                        selection.block(),
++                                    );
++                                    selection.finish(self, ());
++                                } else {
++                                    self.write_buffer_array_view_half_store(
++                                        root_id,
++                                        word_index,
++                                        half_index,
++                                        value_id,
++                                        address_space,
++                                        &mut block,
++                                    );
++                                }
 +                            }
 +                            ExpressionPointer::BufferArrayViewMatrix { .. } => {
 +                                return Err(Error::FeatureNotImplemented(
@@ -4700,7 +4886,7 @@ index f83d8920e2..4a35e1220d 100644
                  }
                  Statement::ImageStore {
                      image,
-@@ -3835,8 +6908,65 @@ impl BlockContext<'_> {
+@@ -3835,8 +7094,65 @@ impl BlockContext<'_> {
                  } => {
                      let id = self.gen_id();
                      self.temp_list.clear();
@@ -4768,7 +4954,7 @@ index f83d8920e2..4a35e1220d 100644
                      }
  
                      let type_id = match result {
-@@ -3882,6 +7012,21 @@ impl BlockContext<'_> {
+@@ -3882,6 +7198,21 @@ impl BlockContext<'_> {
                                  "Atomics out-of-bounds handling",
                              ));
                          }
@@ -4790,7 +4976,7 @@ index f83d8920e2..4a35e1220d 100644
                      };
  
                      let space = self.fun_info[pointer]
-@@ -4175,6 +7320,21 @@ impl BlockContext<'_> {
+@@ -4175,6 +7506,21 @@ impl BlockContext<'_> {
                              // is the block we'll leave current on return.
                              selection.finish(self, ());
                          }
