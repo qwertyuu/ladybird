@@ -3945,7 +3945,7 @@ index a9d3ad0a..56844f01 100644
      /// The `label` from the descriptor used to create the resource.
      pub(crate) label: String,
 diff --git a/wgpu-core/src/validation.rs b/wgpu-core/src/validation.rs
-index ff467be6..387edce7 100644
+index ff467be6..7e4f339b 100644
 --- a/wgpu-core/src/validation.rs
 +++ b/wgpu-core/src/validation.rs
 @@ -178,6 +178,8 @@ struct EntryPoint {
@@ -4041,7 +4041,7 @@ index ff467be6..387edce7 100644
          }
      }
  
-@@ -1679,6 +1735,48 @@ impl Interface {
+@@ -1679,6 +1735,57 @@ impl Interface {
              .ok_or(StageError::MissingEntryPoint(pair.1))
              .map(|ep| ep.dual_source_blending)
      }
@@ -4075,7 +4075,16 @@ index ff467be6..387edce7 100644
 +                        constants,
 +                    )
 +                    .ok()
-+                    .and_then(|(module, _)| module.entry_points.first().map(|ep| ep.workgroup_size))
++                    .and_then(|(module, _)| {
++                        module
++                            .entry_points
++                            .iter()
++                            .find(|ep| {
++                                ep.stage == naga::ShaderStage::Compute
++                                    && ep.name == entry_point_name
++                            })
++                            .map(|ep| ep.workgroup_size)
++                    })
 +                })
 +                .unwrap_or(entry_point.workgroup_size)
 +        } else {
@@ -4090,7 +4099,7 @@ index ff467be6..387edce7 100644
  }
  
  /// Validate a list of color attachment formats against `maxColorAttachmentBytesPerSample`.
-@@ -1746,3 +1844,38 @@ impl ShaderStageForValidation {
+@@ -1746,3 +1853,32 @@ impl ShaderStageForValidation {
          }
      }
  }
@@ -4102,21 +4111,15 @@ index ff467be6..387edce7 100644
 +    #[test]
 +    fn workgroup_size_uses_pipeline_override_for_linear_indexing() {
 +        let mut parser = naga::front::wgsl::Frontend::new();
-+        let module = parser
-+            .parse("requires linear_indexing; override WG_SIZE: u32 = 2u; @compute @workgroup_size(WG_SIZE) fn main(@builtin(global_invocation_index) index: u32) {}")
-+            .expect("WGSL should parse");
++        let source = "requires linear_indexing; override WG_SIZE: u32 = 2u; @compute @workgroup_size(3) fn first() {} @compute @workgroup_size(WG_SIZE) fn main(@builtin(global_invocation_index) index: u32) {}";
++        let module = parser.parse(source).expect("WGSL should parse");
 +        let info = naga::valid::Validator::new(
 +            naga::valid::ValidationFlags::all(),
 +            naga::valid::Capabilities::all(),
 +        )
 +        .validate(&module)
 +        .expect("WGSL should validate");
-+        let interface = Interface::new(
-+            &module,
-+            &info,
-+            wgt::Limits::default(),
-+            Some("requires linear_indexing; override WG_SIZE: u32 = 2u; @compute @workgroup_size(WG_SIZE) fn main(@builtin(global_invocation_index) index: u32) {}"),
-+        );
++        let interface = Interface::new(&module, &info, wgt::Limits::default(), Some(source));
 +        let mut constants = naga::back::PipelineConstants::default();
 +        constants.insert("WG_SIZE".into(), 7.0);
 +

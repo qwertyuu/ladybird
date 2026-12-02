@@ -50,8 +50,9 @@ safe indirect-validation shader cases; Naga's WGSL and shader-backend library
 suite passes 134 tests; `cargo check -p wgpu --features dx12` passes. The patch
 passes `git apply --check` against a clean worktree at its base commit. On
 Ladybird/Windows with an NVIDIA RTX 3090, the WebGPU CTS compute built-ins
-group passes 44/44 and `dispatch,linear_indexing_range` passes 7/7 (no failures
-or skips).
+group passes 44/44. The dispatch range validation CTS passes all four direct
+subcases and all four indirect subcases (global and workgroup index, valid and
+overflowing range), with no failures or skips.
 
 `wgpu-native-compilation-info.patch` implements
 `wgpuShaderModuleGetCompilationInfo` and retains Naga WGSL parsing and
