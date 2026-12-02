@@ -52,7 +52,9 @@ passes `git apply --check` against a clean worktree at its base commit. On
 Ladybird/Windows with an NVIDIA RTX 3090, the WebGPU CTS compute built-ins
 group passes 44/44. The dispatch range validation CTS passes all four direct
 subcases and all four indirect subcases (global and workgroup index, valid and
-overflowing range), with no failures or skips.
+overflowing range), with no failures or skips. CTS built-in validation for both
+new built-ins passes the stage, input/output, and type matrices; the only skip
+is the CTS-defined vertex-output-without-a-struct case.
 
 `wgpu-native-compilation-info.patch` implements
 `wgpuShaderModuleGetCompilationInfo` and retains Naga WGSL parsing and
