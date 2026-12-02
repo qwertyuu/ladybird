@@ -3726,7 +3726,7 @@ index e6f0a929..c11afd31 100644
              label: desc.label.to_string(),
              tracking_data: TrackingData::new(self.tracker_indices.compute_pipelines.clone()),
 diff --git a/wgpu-core/src/indirect_validation/dispatch.rs b/wgpu-core/src/indirect_validation/dispatch.rs
-index 06002e3d..2c1cd229 100644
+index 06002e3d..9e703ac1 100644
 --- a/wgpu-core/src/indirect_validation/dispatch.rs
 +++ b/wgpu-core/src/indirect_validation/dispatch.rs
 @@ -4,7 +4,11 @@ use crate::{
@@ -3785,22 +3785,36 @@ index 06002e3d..2c1cd229 100644
              }}
              var<immediate> offset: OffsetPc;
  
-@@ -61,18 +63,43 @@ impl Dispatch {
+@@ -61,18 +63,57 @@ impl Dispatch {
              fn main() {{
                  let src = vec3(src[offset.inner], src[offset.inner + 1], src[offset.inner + 2]);
                  let max_compute_workgroups_per_dimension = {max_compute_workgroups_per_dimension}u;
 -                if (
 +                let groups_xy = src.x * src.y;
-+                let groups_xy_overflow = src.y != 0u && groups_xy / src.y != src.x;
++                let groups_xy_overflow = select(
++                    false,
++                    groups_xy / max(src.y, 1u) != src.x,
++                    src.y != 0u,
++                );
 +                let total_groups = groups_xy * src.z;
-+                let total_groups_overflow = src.z != 0u && total_groups / src.z != groups_xy;
++                let total_groups_overflow = select(
++                    false,
++                    total_groups / max(src.z, 1u) != groups_xy,
++                    src.z != 0u,
++                );
 +                let workgroup_invocations_xy = offset.workgroup_size_x * offset.workgroup_size_y;
 +                let workgroup_invocations = workgroup_invocations_xy * offset.workgroup_size_z;
-+                let workgroup_invocations_overflow = offset.workgroup_size_z != 0u &&
-+                    workgroup_invocations / offset.workgroup_size_z != workgroup_invocations_xy;
++                let workgroup_invocations_overflow = select(
++                    false,
++                    workgroup_invocations / max(offset.workgroup_size_z, 1u) != workgroup_invocations_xy,
++                    offset.workgroup_size_z != 0u,
++                );
 +                let total_invocations = total_groups * workgroup_invocations;
-+                let total_invocations_overflow = workgroup_invocations != 0u &&
-+                    total_invocations / workgroup_invocations != total_groups;
++                let total_invocations_overflow = select(
++                    false,
++                    total_invocations / max(workgroup_invocations, 1u) != total_groups,
++                    workgroup_invocations != 0u,
++                );
 +                let dispatch_counts_invalid = (
                      src.x > max_compute_workgroups_per_dimension ||
                      src.y > max_compute_workgroups_per_dimension ||
@@ -3832,7 +3846,7 @@ index 06002e3d..2c1cd229 100644
  
          // SAFETY: The value we are passing to `new_unchecked` is not zero, so this is safe.
          const SRC_BUFFER_SIZE: NonZeroU64 = NonZeroU64::new(size_of::<u32>() as u64 * 3).unwrap();
-@@ -186,7 +213,7 @@ impl Dispatch {
+@@ -186,7 +227,7 @@ impl Dispatch {
                  Some(dst_bind_group_layout.as_ref()),
                  Some(src_bind_group_layout.as_ref()),
              ],
@@ -3841,7 +3855,7 @@ index 06002e3d..2c1cd229 100644
          };
          let pipeline_layout = unsafe {
              device
-@@ -314,7 +341,13 @@ impl Dispatch {
+@@ -314,7 +355,13 @@ impl Dispatch {
          }
      }
  
@@ -3856,7 +3870,7 @@ index 06002e3d..2c1cd229 100644
          // The offset we receive is only required to be aligned to 4 bytes.
          //
          // Binding offsets and dynamic offsets are required to be aligned to
-@@ -343,7 +376,14 @@ impl Dispatch {
+@@ -343,7 +390,14 @@ impl Dispatch {
              dst_buffer: self.dst_buffer.as_ref(),
              dst_bind_group: self.dst_bind_group.as_ref(),
              aligned_offset,
@@ -3872,7 +3886,7 @@ index 06002e3d..2c1cd229 100644
          }
      }
  
-@@ -370,6 +410,21 @@ impl Dispatch {
+@@ -370,6 +424,21 @@ impl Dispatch {
      }
  }
  

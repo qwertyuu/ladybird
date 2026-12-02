@@ -44,12 +44,14 @@ current uncommitted Naga/WGPU conformance backports from the companion checkout,
 so it reproduces the tested source state rather than only the linear-indexing
 delta.
 
-Validation so far: `cargo test -p wgpu-core --features std,wgsl --lib` passes
-45 tests, including direct-range, indirect-shader, and workgroup-size-override
-cases; Naga's WGSL and shader-backend library suite passes 134 tests;
-`cargo check -p wgpu --features dx12` passes. `git apply --check` was also
-verified against a clean worktree at the patch's base commit. Browser CTS
-execution of the linear-indexing cases remains to be run.
+Validation: `cargo test -p wgpu-core --features std,wgsl --lib` passes 45
+tests, including direct-range, indirect-shader, workgroup-size-override, and
+safe indirect-validation shader cases; Naga's WGSL and shader-backend library
+suite passes 134 tests; `cargo check -p wgpu --features dx12` passes. The patch
+passes `git apply --check` against a clean worktree at its base commit. On
+Ladybird/Windows with an NVIDIA RTX 3090, the WebGPU CTS compute built-ins
+group passes 44/44 and `dispatch,linear_indexing_range` passes 7/7 (no failures
+or skips).
 
 `wgpu-native-compilation-info.patch` implements
 `wgpuShaderModuleGetCompilationInfo` and retains Naga WGSL parsing and
