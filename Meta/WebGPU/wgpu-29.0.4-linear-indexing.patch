@@ -12908,7 +12908,7 @@ index 30ab11aef9..b441cc716b 100644
          uniformity: Uniformity::new(),
          may_kill: false,
 diff --git a/naga/src/valid/expression.rs b/naga/src/valid/expression.rs
-index 3972ca1fb0..e3aead44dc 100644
+index 3972ca1fb0..d28152adb4 100644
 --- a/naga/src/valid/expression.rs
 +++ b/naga/src/valid/expression.rs
 @@ -1,4 +1,4 @@
@@ -12974,7 +12974,7 @@ index 3972ca1fb0..e3aead44dc 100644
      UnsupportedWidth(crate::MathFunction, crate::ScalarKind, crate::Bytes),
      #[error("Invalid operand for cooperative op")]
      InvalidCooperativeOperand(Handle<crate::Expression>),
-@@ -156,6 +170,10 @@ pub enum ExpressionError {
+@@ -156,6 +170,12 @@ pub enum ExpressionError {
          lhs_type: crate::TypeInner,
          rhs_expr: Handle<crate::Expression>,
      },
@@ -12982,10 +12982,12 @@ index 3972ca1fb0..e3aead44dc 100644
 +    IntegerDivisionByZero,
 +    #[error("i32 division or modulo overflow in a constant expression")]
 +    IntegerDivisionOverflow,
++    #[error("Clamp lower bound is greater than its upper bound in a constant expression")]
++    InvalidClampBounds,
  }
  
  #[derive(Clone, Debug, thiserror::Error)]
-@@ -242,7 +260,7 @@ impl super::Validator {
+@@ -242,7 +262,7 @@ impl super::Validator {
                  _ => return Err(ConstExpressionError::InvalidSplatType(value)),
              },
              _ if global_expr_kind.is_const(handle) || self.overrides_resolved => {
@@ -12994,7 +12996,7 @@ index 3972ca1fb0..e3aead44dc 100644
              }
              // the constant evaluator will report errors about override-expressions
              _ => {}
-@@ -319,6 +337,115 @@ impl super::Validator {
+@@ -319,6 +339,189 @@ impl super::Validator {
          }
      }
  
@@ -13107,10 +13109,84 @@ index 3972ca1fb0..e3aead44dc 100644
 +        Ok(())
 +    }
 +
++    fn validate_constant_clamp_bounds(
++        low: Handle<crate::Expression>,
++        high: Handle<crate::Expression>,
++        module: &crate::Module,
++        function: &crate::Function,
++    ) -> Result<(), ExpressionError> {
++        use crate::{Expression as E, Literal as L};
++
++        fn values(
++            expr: Handle<E>,
++            expressions: &crate::Arena<E>,
++            module: &crate::Module,
++        ) -> Option<alloc::vec::Vec<L>> {
++            match expressions[expr] {
++                E::Literal(value) => Some(alloc::vec![value]),
++                E::Constant(constant) => values(
++                    module.constants[constant].init,
++                    &module.global_expressions,
++                    module,
++                ),
++                E::Compose {
++                    components: ref parts,
++                    ..
++                } => {
++                    let mut result = alloc::vec::Vec::new();
++                    for &part in parts {
++                        result.extend(values(part, expressions, module)?);
++                    }
++                    Some(result)
++                }
++                E::Splat { value, size } => {
++                    Some(alloc::vec![values(value, expressions, module)?[0]; size as usize])
++                }
++                E::ZeroValue(ty) => {
++                    let (scalar, count) = match module.types[ty].inner {
++                        crate::TypeInner::Scalar(scalar) => (scalar, 1),
++                        crate::TypeInner::Vector { size, scalar } => (scalar, size as usize),
++                        _ => return None,
++                    };
++                    let zero = L::zero(scalar)?;
++                    Some(alloc::vec![zero; count])
++                }
++                _ => None,
++            }
++        }
++
++        fn is_greater(low: L, high: L) -> bool {
++            match (low, high) {
++                (L::AbstractInt(a), L::AbstractInt(b)) => a > b,
++                (L::I32(a), L::I32(b)) => a > b,
++                (L::U32(a), L::U32(b)) => a > b,
++                (L::F32(a), L::F32(b)) => a > b,
++                (L::F16(a), L::F16(b)) => a > b,
++                (L::AbstractFloat(a), L::AbstractFloat(b)) => a > b,
++                _ => false,
++            }
++        }
++
++        if let (Some(low), Some(high)) = (
++            values(low, &function.expressions, module),
++            values(high, &function.expressions, module),
++        ) {
++            if low.len() == high.len()
++                && low
++                    .into_iter()
++                    .zip(high)
++                    .any(|(low, high)| is_greater(low, high))
++            {
++                return Err(ExpressionError::InvalidClampBounds);
++            }
++        }
++        Ok(())
++    }
++
      #[allow(clippy::too_many_arguments)]
      pub(super) fn validate_expression(
          &self,
-@@ -365,31 +492,36 @@ impl super::Validator {
+@@ -365,31 +568,36 @@ impl super::Validator {
                      }
                  }
  
@@ -13170,7 +13246,7 @@ index 3972ca1fb0..e3aead44dc 100644
                      }
                  }
  
-@@ -486,10 +618,14 @@ impl super::Validator {
+@@ -486,10 +694,14 @@ impl super::Validator {
              E::LocalVariable(_handle) => ShaderStages::all(),
              E::Load { pointer } => {
                  match resolver[pointer] {
@@ -13188,7 +13264,7 @@ index 3972ca1fb0..e3aead44dc 100644
                      Ti::ValuePointer { .. } => {}
                      ref other => {
                          log::debug!("Loading {other:?}");
-@@ -620,7 +756,7 @@ impl super::Validator {
+@@ -620,7 +832,7 @@ impl super::Validator {
                      match dim {
                          crate::ImageDimension::D2 | crate::ImageDimension::Cube => {}
                          crate::ImageDimension::D1 | crate::ImageDimension::D3 => {
@@ -13197,7 +13273,7 @@ index 3972ca1fb0..e3aead44dc 100644
                          }
                      };
                      let max_component = match class {
-@@ -699,7 +835,7 @@ impl super::Validator {
+@@ -699,7 +911,7 @@ impl super::Validator {
                                      ..
                                  }) => {}
                                  _ => {
@@ -13206,7 +13282,7 @@ index 3972ca1fb0..e3aead44dc 100644
                                  }
                              },
                              _ => match resolver[expr] {
-@@ -707,7 +843,7 @@ impl super::Validator {
+@@ -707,7 +919,7 @@ impl super::Validator {
                                      kind: Sk::Float, ..
                                  }) => {}
                                  _ => {
@@ -13215,7 +13291,7 @@ index 3972ca1fb0..e3aead44dc 100644
                                  }
                              },
                          }
-@@ -748,7 +884,9 @@ impl super::Validator {
+@@ -748,7 +960,9 @@ impl super::Validator {
                                      },
                              } if size as u32 == num_components => {}
                              _ => {
@@ -13226,7 +13302,7 @@ index 3972ca1fb0..e3aead44dc 100644
                              }
                          }
                          match resolver[y] {
-@@ -763,7 +901,9 @@ impl super::Validator {
+@@ -763,7 +977,9 @@ impl super::Validator {
                                      },
                              } if size as u32 == num_components => {}
                              _ => {
@@ -13237,7 +13313,7 @@ index 3972ca1fb0..e3aead44dc 100644
                              }
                          }
                          ShaderStages::all()
-@@ -846,7 +986,7 @@ impl super::Validator {
+@@ -846,7 +1062,7 @@ impl super::Validator {
                                      _ => {
                                          return Err(ExpressionError::InvalidImageOtherIndexType(
                                              level,
@@ -13246,7 +13322,7 @@ index 3972ca1fb0..e3aead44dc 100644
                                      }
                                  }
                                  class.is_mipmapped()
-@@ -992,11 +1132,7 @@ impl super::Validator {
+@@ -992,11 +1208,7 @@ impl super::Validator {
                          }
                      }
                      Bo::LogicalAnd | Bo::LogicalOr => match *left_inner {
@@ -13259,7 +13335,7 @@ index 3972ca1fb0..e3aead44dc 100644
                          ref other => {
                              log::debug!("Op {op:?} left type {other:?}");
                              false
-@@ -1071,6 +1207,11 @@ impl super::Validator {
+@@ -1071,6 +1283,11 @@ impl super::Validator {
                  if matches!(op, Bo::ShiftLeft | Bo::ShiftRight) {
                      Self::validate_constant_shift_amounts(left_inner, right, module, function)?;
                  }
@@ -13271,7 +13347,22 @@ index 3972ca1fb0..e3aead44dc 100644
                  ShaderStages::all()
              }
              E::Select {
-@@ -1297,6 +1438,108 @@ impl super::Validator {
+@@ -1236,6 +1453,14 @@ impl super::Validator {
+                     return Err(ExpressionError::WrongArgumentCount(fun));
+                 }
+ 
++                if fun == crate::MathFunction::Clamp {
++                    if let [_, low, high] = actuals {
++                        Self::validate_constant_clamp_bounds(
++                            *low, *high, module, function,
++                        )?;
++                    }
++                }
++
+                 ShaderStages::all()
+             }
+             E::As {
+@@ -1297,6 +1522,108 @@ impl super::Validator {
                      return Err(ExpressionError::InvalidArrayType(expr));
                  }
              },

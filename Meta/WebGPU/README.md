@@ -337,3 +337,8 @@ integer division and remainder by zero even when the other operand is runtime,
 and constant `i32::MIN / -1` and `% -1` overflow during constant evaluation.
 The Naga library suite passes 167/167, including a regression test for both
 overflowing operations.
+
+The CTS `clamp` validation group passes 226/226. Naga checks constant lower
+and upper bounds independently of the clamped value and rechecks them after
+pipeline override substitution, matching WGSL's shader-creation and
+pipeline-creation error requirements.
