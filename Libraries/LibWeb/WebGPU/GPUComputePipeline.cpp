@@ -24,6 +24,10 @@ GPUComputePipeline::~GPUComputePipeline()
 // https://www.w3.org/TR/webgpu/#dom-gpupipelinebase-getbindgrouplayout
 GC::Ref<GPUBindGroupLayout> GPUComputePipeline::get_bind_group_layout(u32 index)
 {
+    // Invalid pipelines are still WebGPU objects. Do not pass their null native
+    // handles through wgpu-native's FFI, which treats a null handle as a bug.
+    if (!m_handle)
+        return GPUBindGroupLayout::create(nullptr);
     return GPUBindGroupLayout::create(wgpuComputePipelineGetBindGroupLayout(m_handle, index));
 }
 

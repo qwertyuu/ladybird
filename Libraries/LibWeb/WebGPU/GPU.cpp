@@ -119,6 +119,7 @@ GC::Ref<WGSLLanguageFeatures> GPU::wgsl_language_features()
     OrderedHashTable<Utf16FlyString> features;
     features.set("packed_4x8_integer_dot_product"_utf16_fly_string);
     features.set("unrestricted_pointer_parameters"_utf16_fly_string);
+    features.set("buffer_view"_utf16_fly_string);
     // Naga 29 accepts these WGSL language features and the WebGPU backend lowers
     // their expressions and storage texture access modes.
     features.set("pointer_composite_access"_utf16_fly_string);

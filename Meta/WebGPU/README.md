@@ -201,19 +201,27 @@ It implements the extension directive and removes the Function/Private-only
 restriction on function pointer parameters while keeping the existing pointer
 type validation. Naga's WGSL-enabled library tests pass 106/106 with the patch.
 
-Latest local `buffer_view` progress (December 2, 2026): the companion wgpu
-29.0.4 worktree now parses and validates opaque `buffer<N>` types and
-`bufferLength`, and lowers size metadata through nested function parameters.
-The CTS-sized/unsized parameter matrix is covered for `uniform`, read-only
-storage, read-write storage, and `workgroup`. The Naga WGSL/SPIR-V library suite
-passes 143/143, and `cargo check -p wgpu --features wgsl` succeeds. A release
-`wgpu-native` DLL was built against that worktree. Separately, a headless wgpu
-Vulkan execution on an NVIDIA RTX 3090 produced the expected sizes
-`[128, 128, 128, 128, 64, 64, 64, 64]` for those eight parameter cases. This
-executes the patched wgpu crate directly; the existing Ladybird binary has not
-yet been rebuilt with the new DLL, and the browser CTS group has not yet been
-run against it. `spirv-val` is not installed, and Naga's own SPIR-V reader
-cannot round-trip the matrix's unused `Uniform` runtime-array pointer type.
-The refreshed `wgpu-29.0.4-linear-indexing.patch` applies cleanly to a clean
-worktree at the matching base commit. `buffer_view` remains incomplete and is
-not yet advertised by the current Ladybird build.
+Latest local `buffer_view` progress (December 2, 2026): WGSL's current spec
+states that supported language extensions are automatically available and
+`requires` only documents a portability requirement. Naga now follows that
+rule for `buffer_view` and `unrestricted_pointer_parameters`; shaders without
+those directives parse and validate. Naga's WGSL/SPIR-V library suite passes
+143/143, and `cargo check -p wgpu --features wgsl` succeeds. `wgpu-core` now
+represents the minimum binding size of a dynamically sized `buffer` as absent,
+instead of unwrapping a zero size and panicking. Ladybird avoids forwarding an
+invalid compute-pipeline handle to wgpu-native.
+
+The rebuilt Windows release DLL is installed in the Ladybird release package.
+On an NVIDIA RTX 3090, Ladybird's headless CTS runs pass all five `sized_buffer`
+sizes (24 subcases each), all five `unsized_buffer` sizes (16 subcases each),
+and all six applicable `max_size_buffer` cases. The file-level CTS invocation
+reached its 10-minute timeout without a summary, so these results come from
+isolated CTS queries. The earlier direct Vulkan execution also produced the
+expected `[128, 128, 128, 128, 64, 64, 64, 64]` results for sized and unsized
+parameters in `uniform`, read-only storage, read-write storage, and `workgroup`
+address spaces. `buffer_view` remains partial: other WGSL constructs and
+non-Vulkan backend writers still need implementation and CTS coverage.
+`spirv-val` is not installed, and Naga's SPIR-V reader cannot round-trip the
+matrix's unused `Uniform` runtime-array pointer type. The refreshed
+`wgpu-29.0.4-linear-indexing.patch` is the reproducible source patch for the
+modified wgpu 29.0.4 worktree.

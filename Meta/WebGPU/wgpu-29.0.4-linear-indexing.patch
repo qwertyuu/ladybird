@@ -2455,7 +2455,7 @@ index f8408695..184b793c 100644
          }
      }
 diff --git a/naga/src/front/wgsl/lower/mod.rs b/naga/src/front/wgsl/lower/mod.rs
-index e7fb73e8..973e49d2 100644
+index e7fb73e8..a7f76e42 100644
 --- a/naga/src/front/wgsl/lower/mod.rs
 +++ b/naga/src/front/wgsl/lower/mod.rs
 @@ -3,15 +3,18 @@ use alloc::{
@@ -2560,7 +2560,7 @@ index e7fb73e8..973e49d2 100644
  impl Components {
      const fn letter_component(letter: char) -> Option<ir::SwizzleComponent> {
          use ir::SwizzleComponent as Sc;
-@@ -1256,14 +1319,28 @@ impl From<bool> for MustUse {
+@@ -1256,14 +1319,27 @@ impl From<bool> for MustUse {
  
  pub struct Lowerer<'source, 'temp> {
      index: &'temp Index<'source>,
@@ -2575,22 +2575,21 @@ index e7fb73e8..973e49d2 100644
 +        Self {
 +            index,
 +            swizzle_assignment_enabled: true,
-+            buffer_view_enabled: false,
-+            unrestricted_pointer_parameters_enabled: false,
++            // WGSL language extensions are automatically available when the
++            // implementation supports them. `requires` documents the
++            // portability requirement; it does not enable the extension.
++            buffer_view_enabled: true,
++            unrestricted_pointer_parameters_enabled: true,
 +        }
      }
  
      pub fn lower(&mut self, tu: ast::TranslationUnit<'source>) -> Result<'source, ir::Module> {
-+        self.buffer_view_enabled = tu.required_language_extensions.contains(
-+            &super::parse::directive::language_extension::ImplementedLanguageExtension::BufferView,
-+        );
-+        self.unrestricted_pointer_parameters_enabled = tu.required_language_extensions.contains(
-+            &super::parse::directive::language_extension::ImplementedLanguageExtension::UnrestrictedPointerParameters,
-+        );
++        self.buffer_view_enabled = true;
++        self.unrestricted_pointer_parameters_enabled = true;
          let mut module = ir::Module {
              diagnostic_filters: tu.diagnostic_filters,
              diagnostic_filter_leaf: tu.diagnostic_filter_leaf,
-@@ -1570,6 +1647,16 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1570,6 +1646,16 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              .enumerate()
              .map(|(i, arg)| -> Result<'_, _> {
                  let ty = self.resolve_ast_type(&arg.ty, &mut ctx.as_const())?;
@@ -2607,7 +2606,7 @@ index e7fb73e8..973e49d2 100644
                  let expr =
                      expressions.append(ir::Expression::FunctionArgument(i as u32), arg.name.span);
                  local_table.insert(arg.handle, Declared::Runtime(Typed::Plain(expr)));
-@@ -1617,6 +1704,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1617,6 +1703,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              typifier: &mut typifier,
              layouter: ctx.layouter,
              function: &mut function,
@@ -2615,7 +2614,7 @@ index e7fb73e8..973e49d2 100644
              named_expressions: &mut named_expressions,
              module: ctx.module,
              local_expression_kind_tracker: &mut local_expression_kind_tracker,
-@@ -1779,11 +1867,36 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1779,11 +1866,36 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          ctx: &mut StatementContext<'source, '_, '_>,
      ) -> Result<'source, ir::Block> {
          let mut block = ir::Block::default();
@@ -2652,7 +2651,7 @@ index e7fb73e8..973e49d2 100644
          Ok(block)
      }
  
-@@ -1793,6 +1906,39 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1793,6 +1905,39 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          block: &mut ir::Block,
          is_inside_loop: bool,
          ctx: &mut StatementContext<'source, '_, '_>,
@@ -2692,7 +2691,7 @@ index e7fb73e8..973e49d2 100644
      ) -> Result<'source, ()> {
          let out = match stmt.kind {
              ast::StatementKind::Block(ref block) => {
-@@ -1827,9 +1973,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1827,9 +1972,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      // distinguish whether override-sized is allowed. The error ought to use
                      // the type's span, but `module.types.get_span(ty)` is `Span::UNDEFINED`
                      // (see <https://github.com/gfx-rs/wgpu/issues/7951>).
@@ -2704,7 +2703,7 @@ index e7fb73e8..973e49d2 100644
                      {
                          return Err(Box::new(Error::TypeNotConstructible(l.name.span)));
                      }
-@@ -1839,19 +1985,62 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1839,19 +1984,62 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      let initializer =
                          initializer.expect("type_and_init did not return an initializer");
  
@@ -2780,7 +2779,7 @@ index e7fb73e8..973e49d2 100644
  
                      return Ok(());
                  }
-@@ -1971,6 +2160,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1971,6 +2159,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              ast::StatementKind::Switch {
                  selector,
                  ref cases,
@@ -2788,7 +2787,7 @@ index e7fb73e8..973e49d2 100644
              } => {
                  let mut emitter = proc::Emitter::default();
                  emitter.start(&ctx.function.expressions);
-@@ -2021,9 +2211,34 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2021,9 +2210,34 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      .next()
                      .expect("First element should be selector expression");
  
@@ -2823,7 +2822,7 @@ index e7fb73e8..973e49d2 100644
                          Ok(ir::SwitchCase {
                              value: match case.value {
                                  ast::SwitchValue::Expr(expr) => {
-@@ -2047,12 +2262,14 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2047,12 +2261,14 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                                  }
                                  ast::SwitchValue::Default => ir::SwitchValue::Default,
                              },
@@ -2839,7 +2838,7 @@ index e7fb73e8..973e49d2 100644
                  ir::Statement::Switch { selector, cases }
              }
              ast::StatementKind::Loop {
-@@ -2125,6 +2342,362 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2125,6 +2341,362 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                  op,
                  value,
              } => {
@@ -3202,7 +3201,7 @@ index e7fb73e8..973e49d2 100644
                  let mut emitter = proc::Emitter::default();
                  emitter.start(&ctx.function.expressions);
                  let target_span = ctx.ast_expressions.get_span(ast_target);
-@@ -2559,6 +3132,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2559,6 +3131,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          );
  
          if ctx.is_runtime() {
@@ -3231,7 +3230,7 @@ index e7fb73e8..973e49d2 100644
              // To simulate short-circuiting behavior, we want to generate IR
              // like the following for `&&`. For `||`, the condition is `!_lhs`
              // and the else value is `true`.
-@@ -2649,13 +3244,23 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2649,13 +3243,23 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                  op == crate::BinaryOperator::LogicalAnd && !left_val
                      || op == crate::BinaryOperator::LogicalOr && left_val
              }) {
@@ -3262,7 +3261,7 @@ index e7fb73e8..973e49d2 100644
  
                  Ok(Typed::Plain(ctx.get(left).clone()))
              } else {
-@@ -2672,6 +3277,42 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2672,6 +3276,42 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          }
      }
  
@@ -3305,7 +3304,7 @@ index e7fb73e8..973e49d2 100644
      fn type_expression(
          &mut self,
          expr: Handle<ast::Expression<'source>>,
-@@ -2710,6 +3351,13 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2710,6 +3350,13 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
          };
  
@@ -3319,7 +3318,7 @@ index e7fb73e8..973e49d2 100644
          let mut tl = TemplateListIter::new(ident_span, template_list);
  
          if let Some(global) = ctx.globals.get(ident) {
-@@ -2823,6 +3471,21 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2823,6 +3470,21 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
  
                          ir::TypeInner::Array { base, size, stride }
                      }
@@ -3341,7 +3340,7 @@ index e7fb73e8..973e49d2 100644
                      conv::TypeGenerator::Atomic => {
                          let (scalar, _) = tl.scalar_ty(self, ctx)?;
                          ir::TypeInner::Atomic(scalar)
-@@ -3007,9 +3670,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3007,9 +3669,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
          } else if let Some((axis, ctrl)) = conv::map_derivative(function_name) {
              let mut args = ctx.prepare_args(arguments, 1, function_span);
@@ -3371,7 +3370,7 @@ index e7fb73e8..973e49d2 100644
              (
                  ir::Expression::Derivative { axis, ctrl, expr },
                  MustUse::Yes,
-@@ -3040,6 +3722,12 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3040,6 +3721,12 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                  .map(|result| (result, MustUse::No)));
          } else {
              match function_name {
@@ -3384,7 +3383,7 @@ index e7fb73e8..973e49d2 100644
                  "bitcast" => {
                      let ty = template_params.ty(self, ctx)?;
  
-@@ -3193,6 +3881,13 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3193,6 +3880,13 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
  
                      (ir::Expression::ArrayLength(expr), MustUse::Yes)
                  }
@@ -3398,7 +3397,7 @@ index e7fb73e8..973e49d2 100644
                  "atomicLoad" => {
                      let mut args = ctx.prepare_args(arguments, 1, function_span);
                      let (pointer, _scalar) = self.atomic_pointer(args.next()?, ctx)?;
-@@ -4525,7 +5220,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4525,7 +5219,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          let mode = if let Sg::BroadcastFirst = mode {
              ir::GatherMode::BroadcastFirst
          } else {
@@ -4161,7 +4160,7 @@ index ea3e43e3..381c0cf1 100644
              Ok(num) => Ok(Number::F32(num)),
              // can only be ParseHexfErrorKind::Inexact but we can't check since it's private
 diff --git a/naga/src/front/wgsl/tests.rs b/naga/src/front/wgsl/tests.rs
-index c94ea1d0..9f16cf9b 100644
+index c94ea1d0..5668a0c4 100644
 --- a/naga/src/front/wgsl/tests.rs
 +++ b/naga/src/front/wgsl/tests.rs
 @@ -28,6 +28,82 @@ fn parse_types() {
@@ -4263,7 +4262,7 @@ index c94ea1d0..9f16cf9b 100644
      parse_str(
          "
          @group(0) @binding(0)
-@@ -801,52 +877,399 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
+@@ -801,52 +877,402 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
          );
      }
  
@@ -4341,7 +4340,7 @@ index c94ea1d0..9f16cf9b 100644
 +        #[test]
 +        fn buffer_view_language_extension_is_recognized() {
 +            crate::front::wgsl::parse_str("requires buffer_view; fn myfunc() { }").unwrap();
-+            assert!(crate::front::wgsl::parse_str("var<storage> b : buffer;").is_err());
++            crate::front::wgsl::parse_str("var<storage> b : buffer;").unwrap();
 +        }
 +
 +        #[test]
@@ -4406,13 +4405,18 @@ index c94ea1d0..9f16cf9b 100644
 +
 +        #[test]
 +        fn buffer_length_accepts_only_buffer_pointers() {
-+            let missing_pointer_extension = crate::front::wgsl::parse_str(
-+                "requires buffer_view;
-+                 fn byte_count(p: ptr<storage, buffer, read>) -> u32 {
++            let non_buffer_pointer = crate::front::wgsl::parse_str(
++                "fn byte_count(p: ptr<storage, array<u32>>) -> u32 {
 +                     return bufferLength(p);
 +                 }",
-+            );
-+            assert!(missing_pointer_extension.is_err());
++            )
++            .unwrap();
++            assert!(crate::valid::Validator::new(
++                crate::valid::ValidationFlags::all(),
++                crate::valid::Capabilities::all(),
++            )
++            .validate(&non_buffer_pointer)
++            .is_err());
 +
 +            let pointer_extension_enabled = crate::front::wgsl::parse_str(
 +                "requires buffer_view;
@@ -4425,9 +4429,7 @@ index c94ea1d0..9f16cf9b 100644
 +            assert_eq!(pointer_extension_enabled.functions.len(), 1);
 +
 +            let runtime_parameter = crate::front::wgsl::parse_str(
-+                "requires buffer_view;
-+                 requires unrestricted_pointer_parameters;
-+                 @group(0) @binding(0) var<storage, read_write> data : buffer;
++                "@group(0) @binding(0) var<storage, read_write> data : buffer;
 +                 @group(0) @binding(1) var<storage, read_write> output : u32;
 +                 fn byte_count(p: ptr<storage, buffer, read_write>) -> u32 {
 +                     return bufferLength(p);
@@ -6951,9 +6953,18 @@ index a9d3ad0a..56844f01 100644
      /// The `label` from the descriptor used to create the resource.
      pub(crate) label: String,
 diff --git a/wgpu-core/src/validation.rs b/wgpu-core/src/validation.rs
-index ff467be6..7e4f339b 100644
+index ff467be6..29144ff0 100644
 --- a/wgpu-core/src/validation.rs
 +++ b/wgpu-core/src/validation.rs
+@@ -25,7 +25,7 @@ pub mod shader_io_deductions;
+ #[derive(Debug)]
+ enum ResourceType {
+     Buffer {
+-        size: wgt::BufferSize,
++        size: Option<wgt::BufferSize>,
+     },
+     Texture {
+         dim: naga::ImageDimension,
 @@ -178,6 +178,8 @@ struct EntryPoint {
      spec_constants: Vec<SpecializationConstant>,
      sampling_pairs: FastHashSet<(naga::Handle<Resource>, naga::Handle<Resource>)>,
@@ -6973,6 +6984,27 @@ index ff467be6..7e4f339b 100644
  }
  
  #[derive(Clone, Debug, Error)]
+@@ -481,9 +486,9 @@ impl Resource {
+                     }
+                 };
+                 match min_size {
+-                    Some(non_zero) if non_zero < size => {
++                    Some(non_zero) if size.is_some_and(|size| non_zero < size) => {
+                         return Err(BindingError::WrongBufferSize {
+-                            buffer_size: size,
++                            buffer_size: size.unwrap(),
+                             min_binding_size: non_zero,
+                         })
+                     }
+@@ -660,7 +665,7 @@ impl Resource {
+                     _ => return Err(BindingError::WrongBufferAddressSpace { space: self.class }),
+                 },
+                 has_dynamic_offset: false,
+-                min_binding_size: Some(size),
++                min_binding_size: size,
+             },
+             ResourceType::Sampler { comparison } => BindingType::Sampler(if comparison {
+                 wgt::SamplerBindingType::Comparison
 @@ -1003,7 +1008,42 @@ impl Interface {
          list.push(varying);
      }
@@ -7017,6 +7049,15 @@ index ff467be6..7e4f339b 100644
          let mut resources = naga::Arena::new();
          let mut resource_mapping = FastHashMap::default();
          for (var_handle, var) in module.global_variables.iter() {
+@@ -1033,7 +1073,7 @@ impl Interface {
+                     ResourceType::AccelerationStructure { vertex_return }
+                 }
+                 ref other => ResourceType::Buffer {
+-                    size: wgt::BufferSize::new(other.size(module.to_ctx()) as u64).unwrap(),
++                    size: wgt::BufferSize::new(other.size(module.to_ctx()) as u64),
+                 },
+             };
+             let handle = resources.append(
 @@ -1055,6 +1095,21 @@ impl Interface {
              let mut ep = EntryPoint::default();
              for arg in entry_point.function.arguments.iter() {
@@ -7047,6 +7088,15 @@ index ff467be6..7e4f339b 100644
          }
      }
  
+@@ -1164,7 +1220,7 @@ impl Interface {
+                 match layouts {
+                     BindingLayoutSource::Provided(pipeline_layout) => {
+                         // update the required binding size for this buffer
+-                        if let ResourceType::Buffer { size } = res.ty {
++                        if let ResourceType::Buffer { size: Some(size) } = res.ty {
+                             match shader_binding_sizes.entry(res.bind) {
+                                 Entry::Occupied(e) => {
+                                     *e.into_mut() = size.max(*e.get());
 @@ -1679,6 +1735,57 @@ impl Interface {
              .ok_or(StageError::MissingEntryPoint(pair.1))
              .map(|ep| ep.dual_source_blending)
@@ -7204,10 +7254,10 @@ index 91a200bd..aa0d2365 100644
  }
  
 diff --git a/wgpu/src/api/instance.rs b/wgpu/src/api/instance.rs
-index 673f0179..37b20b88 100644
+index 673f0179..3c16bb6d 100644
 --- a/wgpu/src/api/instance.rs
 +++ b/wgpu/src/api/instance.rs
-@@ -17,6 +17,12 @@ bitflags::bitflags! {
+@@ -17,6 +17,14 @@ bitflags::bitflags! {
          const UnrestrictedPointerParameters = 1 << 2;
          /// <https://www.w3.org/TR/WGSL/#language_extension-pointer_composite_access>
          const PointerCompositeAccess = 1 << 3;
@@ -7217,28 +7267,31 @@ index 673f0179..37b20b88 100644
 +        const SwizzleAssignment = 1 << 5;
 +        /// <https://www.w3.org/TR/WGSL/#language_extension-subgroup_uniformity>
 +        const SubgroupUniformity = 1 << 6;
++        /// <https://www.w3.org/TR/WGSL/#language_extension-buffer_view>
++        const BufferView = 1 << 7;
      }
  }
  
 diff --git a/wgpu/src/backend/webgpu.rs b/wgpu/src/backend/webgpu.rs
-index 4796bdb7..ea106971 100644
+index 4796bdb7..3f1dc99d 100644
 --- a/wgpu/src/backend/webgpu.rs
 +++ b/wgpu/src/backend/webgpu.rs
-@@ -1658,6 +1658,9 @@ impl dispatch::InstanceInterface for ContextWebGpu {
+@@ -1658,6 +1658,10 @@ impl dispatch::InstanceInterface for ContextWebGpu {
                      "pointer_composite_access" => {
                          Some(crate::WgslLanguageFeatures::PointerCompositeAccess)
                      }
 +                    "linear_indexing" => Some(crate::WgslLanguageFeatures::LinearIndexing),
 +                    "swizzle_assignment" => Some(crate::WgslLanguageFeatures::SwizzleAssignment),
 +                    "subgroup_uniformity" => Some(crate::WgslLanguageFeatures::SubgroupUniformity),
++                    "buffer_view" => Some(crate::WgslLanguageFeatures::BufferView),
                      _ => None,
                  })
                  .for_each(|wlf| {
 diff --git a/wgpu/src/backend/wgpu_core.rs b/wgpu/src/backend/wgpu_core.rs
-index 612a2267..5fbe8591 100644
+index 612a2267..f528eb91 100644
 --- a/wgpu/src/backend/wgpu_core.rs
 +++ b/wgpu/src/backend/wgpu_core.rs
-@@ -902,6 +902,16 @@ impl dispatch::InstanceInterface for ContextWgpuCore {
+@@ -902,6 +902,19 @@ impl dispatch::InstanceInterface for ContextWgpuCore {
                      ImplementedLanguageExtension::PointerCompositeAccess => {
                          crate::WgslLanguageFeatures::PointerCompositeAccess
                      }
@@ -7250,6 +7303,9 @@ index 612a2267..5fbe8591 100644
 +                    }
 +                    ImplementedLanguageExtension::SubgroupUniformity => {
 +                        crate::WgslLanguageFeatures::SubgroupUniformity
++                    }
++                    ImplementedLanguageExtension::BufferView => {
++                        crate::WgslLanguageFeatures::BufferView
 +                    }
 +                    _ => crate::WgslLanguageFeatures::empty(),
                  }
