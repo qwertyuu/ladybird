@@ -1079,6 +1079,41 @@ index 4023024..1b2347d 100644
      },
      Loop {
          body: Block<'a>,
+diff --git a/src/front/wgsl/parse/lexer.rs b/src/front/wgsl/parse/lexer.rs
+index e11d181..f560a24 100644
+--- a/src/front/wgsl/parse/lexer.rs
++++ b/src/front/wgsl/parse/lexer.rs
+@@ -777,11 +777,9 @@ fn test_numbers() {
+             Token::Number(Ok(Number::AbstractFloat(43.75))),
+             Token::Number(Ok(Number::F32(16.))),
+             Token::Number(Ok(Number::AbstractFloat(0.1875))),
+-            // https://github.com/gfx-rs/wgpu/issues/7046
+-            Token::Number(Err(NumberError::NotRepresentable)), // Should be 0.75
++            Token::Number(Ok(Number::F16(f16::from_f32(12.0)))),
+             Token::Number(Ok(Number::AbstractFloat(0.12109375))),
+-            // https://github.com/gfx-rs/wgpu/issues/7046
+-            Token::Number(Err(NumberError::NotRepresentable)), // Should be 12.5
++            Token::Number(Ok(Number::F16(f16::from_f32(12.5)))),
+         ],
+     );
+ 
+@@ -896,6 +894,16 @@ fn test_numbers() {
+             Token::Number(Err(NumberError::NotRepresentable)),
+         ],
+     );
++    sub_test(
++        "0xep2h 0xEp-2h 0x3p+2h 0x3.2p+2h 0x1.0001p0h",
++        &[
++            Token::Number(Ok(Number::F16(f16::from_f32(56.0)))),
++            Token::Number(Ok(Number::F16(f16::from_f32(3.5)))),
++            Token::Number(Ok(Number::F16(f16::from_f32(12.0)))),
++            Token::Number(Ok(Number::F16(f16::from_f32(12.5)))),
++            Token::Number(Err(NumberError::NotRepresentable)),
++        ],
++    );
+ }
+ 
+ #[test]
 diff --git a/src/front/wgsl/parse/mod.rs b/src/front/wgsl/parse/mod.rs
 index 7da8f4d..13f9d37 100644
 --- a/src/front/wgsl/parse/mod.rs
@@ -1397,6 +1432,28 @@ index 7da8f4d..13f9d37 100644
                  Some(ast::GlobalDeclKind::Fn(ast::Function {
                      entry_point: if let Some(stage) = stage.value {
                          if stage.compute_like() && workgroup_size.value.is_none() {
+diff --git a/src/front/wgsl/parse/number.rs b/src/front/wgsl/parse/number.rs
+index ea3e43e..381c0cf 100644
+--- a/src/front/wgsl/parse/number.rs
++++ b/src/front/wgsl/parse/number.rs
+@@ -382,8 +382,15 @@ fn parse_hex_float(input: &str, kind: Option<FloatKind>) -> Result<Number, Numbe
+             // can only be ParseHexfErrorKind::Inexact but we can't check since it's private
+             _ => Err(NumberError::NotRepresentable),
+         },
+-        // TODO: f16 is not supported by hexf_parse
+-        Some(FloatKind::F16) => Err(NumberError::NotRepresentable),
++        Some(FloatKind::F16) => match hexf_parse::parse_hexf64(input, false) {
++            Ok(num) => {
++                let half = f16::from_f64(num);
++                (half.is_finite() && half.to_f64() == num)
++                    .then_some(Number::F16(half))
++                    .ok_or(NumberError::NotRepresentable)
++            }
++            Err(_) => Err(NumberError::NotRepresentable),
++        },
+         Some(FloatKind::F32) => match hexf_parse::parse_hexf32(input, false) {
+             Ok(num) => Ok(Number::F32(num)),
+             // can only be ParseHexfErrorKind::Inexact but we can't check since it's private
 diff --git a/src/front/wgsl/tests.rs b/src/front/wgsl/tests.rs
 index c94ea1d..4948bad 100644
 --- a/src/front/wgsl/tests.rs
