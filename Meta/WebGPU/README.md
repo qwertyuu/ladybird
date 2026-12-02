@@ -279,6 +279,11 @@ pointer parameters; the SPIR-V writer threads buffer-length metadata through
 those calls. Both forms pass SPIR-V round-trip validation. A Vulkan shader
 reads metadata and an `array<f32>` view, writes an element, and reads it back
 through helper functions on an NVIDIA RTX 3090, producing `[21.5, 99.25]`.
-This focused shader-harness result does not yet validate the Cornell sample or
-WebGPU CTS. Array-of-vector/struct elements, non-storage pointer parameters,
-and complete CTS coverage remain unimplemented for this path.
+Fixed-size arrays of 32-bit `vec2`, `vec3`, and `vec4` elements are now indexed
+using their element stride; vector reads and writes pass SPIR-V round-trip
+validation, and a Vulkan `array<vec4f, 1>` store/readback produces
+`[1.0, 2.0, 3.0, 4.0]`. The full Naga WGSL/SPIR-V library suite passes 156/156
+and the Naga multi-backend check succeeds. These focused shader tests do not
+yet validate the Cornell sample or WebGPU CTS. Arrays of structures, vectors
+with 16-bit components, non-storage pointer parameters, and complete CTS
+coverage remain unimplemented for this path.
