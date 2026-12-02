@@ -267,8 +267,10 @@ arrays of 32-bit scalar or vector elements on sized and unsized storage
 buffers. It rounds dynamic offsets down to the required alignment and sizes
 down to whole element strides, checks the view range against `bufferLength`,
 guards the element index, and bitcasts signed/float values to and from the
-backend's `u32` words. Emitted SPIR-V round-trips through Naga's reader and
-validator, and the Naga multi-backend check succeeds. Vulkan execution writes
+backend's `u32` words. Fixed-size uniform and workgroup buffers are also
+supported; uniform offsets are rounded down to the required 16-byte minimum
+alignment. Emitted SPIR-V round-trips through Naga's reader and validator, and
+the Naga multi-backend check succeeds. Vulkan execution writes
 99.25 through the scalar view and reads it back, and reads/writes a vector view
 as `[9.0, 8.0, 7.0, 6.0]`. Direct `bufferView`
 reads and writes for 32-bit vectors load/store each word with the type-required
@@ -289,9 +291,9 @@ alignment. Reads and writes bitcast values through backend words. A Vulkan
 shader stores through vector and structure views, exercises a direct scalar
 view, and reads back `[1.0, 77.0, 5.5, -7.0]`, verifying the resulting
 addresses and values. The Vulkan harness also stores and reads a dynamic
-`bufferArrayView<array<vec4f>>`, producing `[9.0, 8.0, 7.0, 6.0]`. The full
-Naga WGSL/SPIR-V library suite passes 162/162 and the Naga multi-backend check
-succeeds. These focused shader tests do not yet validate the Cornell sample or
-WebGPU CTS. Other struct member types, vectors with 16-bit components,
-non-storage pointer parameters, and complete CTS coverage remain unimplemented
-for this path.
+`bufferArrayView<array<vec4f>>`, producing `[9.0, 8.0, 7.0, 6.0]`. Naga's
+WGSL/SPIR-V library suite passes 164/164 and the multi-backend check succeeds.
+These focused shader tests do not yet validate the Cornell sample or WebGPU
+CTS. Other struct member types, vectors with 16-bit components, non-storage
+pointer parameters, and complete CTS coverage remain unimplemented for this
+path.
