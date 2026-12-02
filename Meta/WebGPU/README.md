@@ -331,3 +331,9 @@ constraints now match the CTS. The complete `types,*` validation group passes
 1538/1600 with 24 skipped; its remaining 38 failures require
 `texture_external` or normalized 16-bit storage-texture capabilities absent
 from the test adapter.
+
+The WGSL `div_rem` validation group passes 864/864. Naga now rejects constant
+integer division and remainder by zero even when the other operand is runtime,
+and constant `i32::MIN / -1` and `% -1` overflow during constant evaluation.
+The Naga library suite passes 167/167, including a regression test for both
+overflowing operations.

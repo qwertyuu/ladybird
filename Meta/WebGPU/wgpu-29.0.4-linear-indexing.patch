@@ -10280,13 +10280,23 @@ index ea3e43e3dd..381c0cf1d8 100644
              Ok(num) => Ok(Number::F32(num)),
              // can only be ParseHexfErrorKind::Inexact but we can't check since it's private
 diff --git a/naga/src/front/wgsl/tests.rs b/naga/src/front/wgsl/tests.rs
-index c94ea1d0ae..4e4a084f51 100644
+index c94ea1d0ae..85710d2e9d 100644
 --- a/naga/src/front/wgsl/tests.rs
 +++ b/naga/src/front/wgsl/tests.rs
-@@ -28,6 +28,82 @@ fn parse_types() {
+@@ -28,6 +28,92 @@ fn parse_types() {
      parse_str("var t: texture_storage_3d<r32float,read>;").unwrap();
  }
  
++#[test]
++fn i32_division_and_remainder_overflow_are_errors() {
++    for op in ["/", "%"] {
++        let source = format!(
++            "const left = i32(-2147483648); const right = i32(-1); fn f() {{ _ = left {op} right; }}"
++        );
++        assert!(parse_str(&source).is_err(), "expected `{op}` overflow to fail");
++    }
++}
++
 +#[test]
 +fn texture_and_sampler_let() {
 +    let module = parse_str(
@@ -10366,7 +10376,7 @@ index c94ea1d0ae..4e4a084f51 100644
  #[test]
  fn parse_type_inference() {
      parse_str(
-@@ -640,13 +716,13 @@ fn parse_storage_buffers() {
+@@ -640,13 +726,13 @@ fn parse_storage_buffers() {
          ",
      )
      .unwrap();
@@ -10382,7 +10392,7 @@ index c94ea1d0ae..4e4a084f51 100644
      parse_str(
          "
          @group(0) @binding(0)
-@@ -801,52 +877,1433 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
+@@ -801,52 +887,1433 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
          );
      }
  
@@ -10495,9 +10505,8 @@ index c94ea1d0ae..4e4a084f51 100644
 +            )
 +            .validate(&module)
 +            .unwrap();
-         }
--    }
- 
++        }
++
 +        #[test]
 +        fn buffer_view_builtins_lower_to_typed_pointer_ir() {
 +            let module = crate::front::wgsl::parse_str(
@@ -11263,8 +11272,9 @@ index c94ea1d0ae..4e4a084f51 100644
 +            )
 +            .validate(&round_tripped)
 +            .unwrap();
-+        }
-+
+         }
+-    }
+ 
 +        #[cfg(feature = "spv-out")]
 +        #[test]
 +        fn buffer_array_view_reads_fixed_uniform_buffer_with_uniform_alignment() {
@@ -11925,7 +11935,7 @@ index f63ebf3ae7..862fac3e2c 100644
      ///
      /// Naga IR does not have "phi" instructions. If you need to use
 diff --git a/naga/src/proc/constant_evaluator.rs b/naga/src/proc/constant_evaluator.rs
-index f14d7026f4..3f0f362418 100644
+index f14d7026f4..7dc218832e 100644
 --- a/naga/src/proc/constant_evaluator.rs
 +++ b/naga/src/proc/constant_evaluator.rs
 @@ -807,6 +807,10 @@ impl ExpressionKindTracker {
@@ -12178,6 +12188,39 @@ index f14d7026f4..3f0f362418 100644
              | crate::MathFunction::QuantizeToF16
              | crate::MathFunction::ExtractBits
              | crate::MathFunction::InsertBits
+@@ -2681,18 +2880,22 @@ impl<'a> ConstantEvaluator<'a> {
+                             BinaryOperator::Subtract => a.wrapping_sub(b),
+                             BinaryOperator::Multiply => a.wrapping_mul(b),
+                             BinaryOperator::Divide => {
+-                                if b == 0 {
+-                                    return Err(ConstantEvaluatorError::DivisionByZero);
+-                                } else {
+-                                    a.wrapping_div(b)
+-                                }
++                                a.checked_div(b).ok_or_else(|| {
++                                    if b == 0 {
++                                        ConstantEvaluatorError::DivisionByZero
++                                    } else {
++                                        ConstantEvaluatorError::Overflow("division".to_string())
++                                    }
++                                })?
+                             }
+                             BinaryOperator::Modulo => {
+-                                if b == 0 {
+-                                    return Err(ConstantEvaluatorError::RemainderByZero);
+-                                } else {
+-                                    a.wrapping_rem(b)
+-                                }
++                                a.checked_rem(b).ok_or_else(|| {
++                                    if b == 0 {
++                                        ConstantEvaluatorError::RemainderByZero
++                                    } else {
++                                        ConstantEvaluatorError::Overflow("remainder".to_string())
++                                    }
++                                })?
+                             }
+                             BinaryOperator::And => a & b,
+                             BinaryOperator::ExclusiveOr => a ^ b,
 diff --git a/naga/src/proc/layouter.rs b/naga/src/proc/layouter.rs
 index b4b32b8bd5..1be362502b 100644
 --- a/naga/src/proc/layouter.rs
@@ -12865,7 +12908,7 @@ index 30ab11aef9..b441cc716b 100644
          uniformity: Uniformity::new(),
          may_kill: false,
 diff --git a/naga/src/valid/expression.rs b/naga/src/valid/expression.rs
-index 3972ca1fb0..c231c053d4 100644
+index 3972ca1fb0..e3aead44dc 100644
 --- a/naga/src/valid/expression.rs
 +++ b/naga/src/valid/expression.rs
 @@ -1,4 +1,4 @@
@@ -12931,7 +12974,18 @@ index 3972ca1fb0..c231c053d4 100644
      UnsupportedWidth(crate::MathFunction, crate::ScalarKind, crate::Bytes),
      #[error("Invalid operand for cooperative op")]
      InvalidCooperativeOperand(Handle<crate::Expression>),
-@@ -242,7 +256,7 @@ impl super::Validator {
+@@ -156,6 +170,10 @@ pub enum ExpressionError {
+         lhs_type: crate::TypeInner,
+         rhs_expr: Handle<crate::Expression>,
+     },
++    #[error("Integer division or modulo by zero in a constant expression")]
++    IntegerDivisionByZero,
++    #[error("i32 division or modulo overflow in a constant expression")]
++    IntegerDivisionOverflow,
+ }
+ 
+ #[derive(Clone, Debug, thiserror::Error)]
+@@ -242,7 +260,7 @@ impl super::Validator {
                  _ => return Err(ConstExpressionError::InvalidSplatType(value)),
              },
              _ if global_expr_kind.is_const(handle) || self.overrides_resolved => {
@@ -12940,7 +12994,123 @@ index 3972ca1fb0..c231c053d4 100644
              }
              // the constant evaluator will report errors about override-expressions
              _ => {}
-@@ -365,31 +379,36 @@ impl super::Validator {
+@@ -319,6 +337,115 @@ impl super::Validator {
+         }
+     }
+ 
++    fn validate_integer_division_constants(
++        op: crate::BinaryOperator,
++        left: Handle<crate::Expression>,
++        right: Handle<crate::Expression>,
++        left_ty: &crate::TypeInner,
++        module: &crate::Module,
++        function: &crate::Function,
++    ) -> Result<(), ExpressionError> {
++        use crate::{BinaryOperator as Bo, Expression as E, Literal as L, ScalarKind as Sk};
++
++        if !matches!(op, Bo::Divide | Bo::Modulo) {
++            return Ok(());
++        }
++        let Some((_, scalar)) = left_ty.vector_size_and_scalar() else {
++            return Ok(());
++        };
++        if !matches!(scalar.kind, Sk::Sint | Sk::Uint) {
++            return Ok(());
++        }
++
++        fn literal(
++            expr: Handle<E>,
++            expressions: &crate::Arena<E>,
++            module: &crate::Module,
++        ) -> Option<L> {
++            match expressions[expr] {
++                E::Literal(value) => Some(value),
++                E::Constant(constant) => literal(
++                    module.constants[constant].init,
++                    &module.global_expressions,
++                    module,
++                ),
++                E::As {
++                    expr,
++                    kind,
++                    convert: Some(_),
++                } => match literal(expr, expressions, module)? {
++                    L::AbstractInt(value) if kind == crate::ScalarKind::Sint => {
++                        i32::try_from(value).ok().map(L::I32)
++                    }
++                    L::AbstractInt(value) if kind == crate::ScalarKind::Uint => {
++                        u32::try_from(value).ok().map(L::U32)
++                    }
++                    value => Some(value),
++                },
++                E::Unary {
++                    op: crate::UnaryOperator::Negate,
++                    expr,
++                } => match literal(expr, expressions, module)? {
++                    L::AbstractInt(value) => value.checked_neg().map(L::AbstractInt),
++                    L::I32(value) => value.checked_neg().map(L::I32),
++                    _ => None,
++                },
++                E::ZeroValue(ty) => match module.types[ty].inner {
++                    crate::TypeInner::Scalar(s) => L::zero(s),
++                    _ => None,
++                },
++                _ => None,
++            }
++        }
++
++        fn components(
++            expr: Handle<E>,
++            expressions: &crate::Arena<E>,
++            module: &crate::Module,
++        ) -> alloc::vec::Vec<Option<L>> {
++            match expressions[expr] {
++                E::Constant(constant) => components(
++                    module.constants[constant].init,
++                    &module.global_expressions,
++                    module,
++                ),
++                E::Compose { components: ref parts, .. } => parts
++                    .iter()
++                    .flat_map(|&component| components(component, expressions, module))
++                    .collect(),
++                E::Splat { value, size } => alloc::vec![
++                    literal(value, expressions, module);
++                    size as usize
++                ],
++                _ => alloc::vec![literal(expr, expressions, module)],
++            }
++        }
++
++        let rhs_components = components(right, &function.expressions, module);
++        if rhs_components.iter().flatten().any(|value| match value {
++            L::I32(value) => *value == 0,
++            L::U32(value) => *value == 0,
++            _ => false,
++        }) {
++            return Err(ExpressionError::IntegerDivisionByZero);
++        }
++
++        if scalar.kind == Sk::Sint {
++            let lhs_components = components(left, &function.expressions, module);
++            let is_min = |value: &Option<L>| matches!(value, Some(L::I32(i32::MIN)));
++            let is_neg_one = |value: &Option<L>| matches!(value, Some(L::I32(-1)));
++            let count = lhs_components.len().max(rhs_components.len());
++            if (0..count).any(|index| {
++                let lhs = &lhs_components[index.min(lhs_components.len() - 1)];
++                let rhs = &rhs_components[index.min(rhs_components.len() - 1)];
++                is_min(lhs) && is_neg_one(rhs)
++            }) {
++                return Err(ExpressionError::IntegerDivisionOverflow);
++            }
++        }
++        Ok(())
++    }
++
+     #[allow(clippy::too_many_arguments)]
+     pub(super) fn validate_expression(
+         &self,
+@@ -365,31 +492,36 @@ impl super::Validator {
                      }
                  }
  
@@ -13000,7 +13170,7 @@ index 3972ca1fb0..c231c053d4 100644
                      }
                  }
  
-@@ -486,10 +505,14 @@ impl super::Validator {
+@@ -486,10 +618,14 @@ impl super::Validator {
              E::LocalVariable(_handle) => ShaderStages::all(),
              E::Load { pointer } => {
                  match resolver[pointer] {
@@ -13018,7 +13188,7 @@ index 3972ca1fb0..c231c053d4 100644
                      Ti::ValuePointer { .. } => {}
                      ref other => {
                          log::debug!("Loading {other:?}");
-@@ -620,7 +643,7 @@ impl super::Validator {
+@@ -620,7 +756,7 @@ impl super::Validator {
                      match dim {
                          crate::ImageDimension::D2 | crate::ImageDimension::Cube => {}
                          crate::ImageDimension::D1 | crate::ImageDimension::D3 => {
@@ -13027,7 +13197,7 @@ index 3972ca1fb0..c231c053d4 100644
                          }
                      };
                      let max_component = match class {
-@@ -699,7 +722,7 @@ impl super::Validator {
+@@ -699,7 +835,7 @@ impl super::Validator {
                                      ..
                                  }) => {}
                                  _ => {
@@ -13036,7 +13206,7 @@ index 3972ca1fb0..c231c053d4 100644
                                  }
                              },
                              _ => match resolver[expr] {
-@@ -707,7 +730,7 @@ impl super::Validator {
+@@ -707,7 +843,7 @@ impl super::Validator {
                                      kind: Sk::Float, ..
                                  }) => {}
                                  _ => {
@@ -13045,7 +13215,7 @@ index 3972ca1fb0..c231c053d4 100644
                                  }
                              },
                          }
-@@ -748,7 +771,9 @@ impl super::Validator {
+@@ -748,7 +884,9 @@ impl super::Validator {
                                      },
                              } if size as u32 == num_components => {}
                              _ => {
@@ -13056,7 +13226,7 @@ index 3972ca1fb0..c231c053d4 100644
                              }
                          }
                          match resolver[y] {
-@@ -763,7 +788,9 @@ impl super::Validator {
+@@ -763,7 +901,9 @@ impl super::Validator {
                                      },
                              } if size as u32 == num_components => {}
                              _ => {
@@ -13067,7 +13237,7 @@ index 3972ca1fb0..c231c053d4 100644
                              }
                          }
                          ShaderStages::all()
-@@ -846,7 +873,7 @@ impl super::Validator {
+@@ -846,7 +986,7 @@ impl super::Validator {
                                      _ => {
                                          return Err(ExpressionError::InvalidImageOtherIndexType(
                                              level,
@@ -13076,7 +13246,7 @@ index 3972ca1fb0..c231c053d4 100644
                                      }
                                  }
                                  class.is_mipmapped()
-@@ -992,11 +1019,7 @@ impl super::Validator {
+@@ -992,11 +1132,7 @@ impl super::Validator {
                          }
                      }
                      Bo::LogicalAnd | Bo::LogicalOr => match *left_inner {
@@ -13089,7 +13259,19 @@ index 3972ca1fb0..c231c053d4 100644
                          ref other => {
                              log::debug!("Op {op:?} left type {other:?}");
                              false
-@@ -1297,6 +1320,108 @@ impl super::Validator {
+@@ -1071,6 +1207,11 @@ impl super::Validator {
+                 if matches!(op, Bo::ShiftLeft | Bo::ShiftRight) {
+                     Self::validate_constant_shift_amounts(left_inner, right, module, function)?;
+                 }
++                if matches!(op, Bo::Divide | Bo::Modulo) {
++                    Self::validate_integer_division_constants(
++                        op, left, right, left_inner, module, function,
++                    )?;
++                }
+                 ShaderStages::all()
+             }
+             E::Select {
+@@ -1297,6 +1438,108 @@ impl super::Validator {
                      return Err(ExpressionError::InvalidArrayType(expr));
                  }
              },
