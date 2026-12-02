@@ -1,14 +1,90 @@
+diff --git a/src/back/dot/mod.rs b/src/back/dot/mod.rs
+index 9c617a3..920e484 100644
+--- a/src/back/dot/mod.rs
++++ b/src/back/dot/mod.rs
+@@ -114,7 +114,7 @@ impl StatementGraph {
+                 }
+                 S::ControlBarrier(_flags) => "ControlBarrier",
+                 S::MemoryBarrier(_flags) => "MemoryBarrier",
+-                S::Block(ref b) => {
++                S::Block(ref b) | S::DiagnosticFilterBlock { block: ref b, .. } => {
+                     let (other, last) = self.add(b, targets);
+                     self.flow.push((id, other, ""));
+                     // All following nodes should connect to the end of the block
+diff --git a/src/back/glsl/writer.rs b/src/back/glsl/writer.rs
+index 7232605..f0d2772 100644
+--- a/src/back/glsl/writer.rs
++++ b/src/back/glsl/writer.rs
+@@ -1646,7 +1646,10 @@ impl<'a, W: Write> Writer<'a, W> {
+             // Blocks are simple we just need to write the block statements between braces
+             // We could also just print the statements but this is more readable and maps more
+             // closely to the IR
+-            Statement::Block(ref block) => {
++            Statement::Block(ref block)
++            | Statement::DiagnosticFilterBlock {
++                block: ref block, ..
++            } => {
+                 write!(self.out, "{level}")?;
+                 writeln!(self.out, "{{")?;
+                 for sta in block.iter() {
+diff --git a/src/back/hlsl/writer.rs b/src/back/hlsl/writer.rs
+index 55675c6..b3fb976 100644
+--- a/src/back/hlsl/writer.rs
++++ b/src/back/hlsl/writer.rs
+@@ -2062,7 +2062,10 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+                 }
+             }
+             // TODO: copy-paste from glsl-out
+-            Statement::Block(ref block) => {
++            Statement::Block(ref block)
++            | Statement::DiagnosticFilterBlock {
++                block: ref block, ..
++            } => {
+                 write!(self.out, "{level}")?;
+                 writeln!(self.out, "{{")?;
+                 for sta in block.iter() {
+diff --git a/src/back/msl/writer.rs b/src/back/msl/writer.rs
+index 3eaa14e..63b858a 100644
+--- a/src/back/msl/writer.rs
++++ b/src/back/msl/writer.rs
+@@ -3764,7 +3764,10 @@ impl<W: Write> Writer<W> {
+                         }
+                     }
+                 }
+-                crate::Statement::Block(ref block) => {
++                crate::Statement::Block(ref block)
++                | crate::Statement::DiagnosticFilterBlock {
++                    block: ref block, ..
++                } => {
+                     if !block.is_empty() {
+                         writeln!(self.out, "{level}{{")?;
+                         self.put_block(level.next(), block, context)?;
 diff --git a/src/back/pipeline_constants.rs b/src/back/pipeline_constants.rs
-index 6e86ee3..9d2606a 100644
+index 6e86ee3..6842059 100644
 --- a/src/back/pipeline_constants.rs
 +++ b/src/back/pipeline_constants.rs
-@@ -8 +8 @@ use core::mem;
+@@ -5,7 +5,7 @@ use alloc::{
+ };
+ use core::mem;
+ 
 -use hashbrown::HashSet;
 +use hashbrown::{HashMap, HashSet};
-@@ -144,0 +145,2 @@ pub fn process_overrides<'a>(
+ use thiserror::Error;
+ 
+ use super::PipelineConstants;
+@@ -142,6 +142,8 @@ pub fn process_overrides<'a>(
+ 
+     let mut global_expression_kind_tracker = crate::proc::ExpressionKindTracker::new();
+     let mut layouter = crate::proc::Layouter::default();
 +    let skipped_global_expressions =
 +        find_short_circuited_global_expressions(&module, pipeline_constants);
-@@ -180,0 +183,14 @@ pub fn process_overrides<'a>(
+ 
+     // An iterator through the original overrides table, consumed in
+     // approximate tandem with the global expressions.
+@@ -178,6 +180,18 @@ pub fn process_overrides<'a>(
+     // `Override` expressions we encounter can only have initializers
+     // referring to global expressions we've already simplified.
+     for (old_h, expr, span) in module.global_expressions.drain() {
 +        if skipped_global_expressions.contains(&old_h) {
 +            let mut evaluator = ConstantEvaluator::for_wgsl_module(
 +                &mut module,
@@ -16,14 +92,18 @@ index 6e86ee3..9d2606a 100644
 +                &mut layouter,
 +                false,
 +            );
-+            let placeholder = evaluator.try_eval_and_append(
-+                Expression::Literal(Literal::Bool(false)),
-+                span,
-+            )?;
++            let placeholder =
++                evaluator.try_eval_and_append(Expression::Literal(Literal::Bool(false)), span)?;
 +            adjusted_global_expressions.insert(old_h, placeholder);
 +            continue;
 +        }
-@@ -287,0 +304,124 @@ pub fn process_overrides<'a>(
+         let mut expr = match expr {
+             Expression::Override(h) => {
+                 let c_h = if let Some(new_h) = override_map.get(h) {
+@@ -285,6 +299,143 @@ pub fn process_overrides<'a>(
+     revalidate(module)
+ }
+ 
 +fn find_short_circuited_global_expressions(
 +    module: &Module,
 +    pipeline_constants: &PipelineConstants,
@@ -83,11 +163,9 @@ index 6e86ee3..9d2606a 100644
 +) -> Option<bool> {
 +    match module.global_expressions[expression] {
 +        Expression::Literal(Literal::Bool(value)) => Some(value),
-+        Expression::Constant(constant) => global_bool_value_with_overrides(
-+            module,
-+            overrides,
-+            module.constants[constant].init,
-+        ),
++        Expression::Constant(constant) => {
++            global_bool_value_with_overrides(module, overrides, module.constants[constant].init)
++        }
 +        Expression::Override(override_) => overrides.get(&override_).copied(),
 +        Expression::Unary {
 +            op: crate::UnaryOperator::LogicalNot,
@@ -117,7 +195,12 @@ index 6e86ee3..9d2606a 100644
 +        return;
 +    }
 +    match &expressions[expression] {
-+        Expression::Access { base, index } | Expression::Binary { left: base, right: index, .. } => {
++        Expression::Access { base, index }
++        | Expression::Binary {
++            left: base,
++            right: index,
++            ..
++        } => {
 +            collect_global_expression_dependencies(expressions, *base, output);
 +            collect_global_expression_dependencies(expressions, *index, output);
 +        }
@@ -134,12 +217,22 @@ index 6e86ee3..9d2606a 100644
 +                collect_global_expression_dependencies(expressions, component, output);
 +            }
 +        }
-+        Expression::Math { arg, arg1, arg2, arg3, .. } => {
++        Expression::Math {
++            arg,
++            arg1,
++            arg2,
++            arg3,
++            ..
++        } => {
 +            for argument in [Some(*arg), *arg1, *arg2, *arg3].into_iter().flatten() {
 +                collect_global_expression_dependencies(expressions, argument, output);
 +            }
 +        }
-+        Expression::Select { condition, accept, reject } => {
++        Expression::Select {
++            condition,
++            accept,
++            reject,
++        } => {
 +            for argument in [*condition, *accept, *reject] {
 +                collect_global_expression_dependencies(expressions, argument, output);
 +            }
@@ -148,7 +241,13 @@ index 6e86ee3..9d2606a 100644
 +    }
 +}
 +
-@@ -420,0 +561,17 @@ fn process_function(
+ fn revalidate(
+     module: Module,
+ ) -> Result<(Cow<'static, Module>, Cow<'static, ModuleInfo>), PipelineConstantError> {
+@@ -418,6 +569,23 @@ fn process_function(
+     layouter: &mut crate::proc::Layouter,
+     function: &mut Function,
+ ) -> Result<(), ConstantEvaluatorError> {
 +    // Override values can make short-circuit branches statically unreachable.
 +    // Remove those branches before evaluating their expressions: a division by
 +    // zero in an unevaluated RHS must not fail pipeline creation.
@@ -166,26 +265,40 @@ index 6e86ee3..9d2606a 100644
 +    collect_emitted_expressions(&function.body, &mut live_expressions);
 +    skipped_expressions.retain(|handle| !live_expressions.contains(handle));
 +
-@@ -449,0 +607,11 @@ fn process_function(
+     // A map from original local expression handles to
+     // handles in the new, local expression arena.
+     let mut adjusted_local_expressions = HandleVec::with_capacity(function.expressions.len());
+@@ -447,6 +615,15 @@ fn process_function(
+     );
+ 
+     for (old_h, mut expr, span) in expressions.drain() {
 +        if skipped_expressions.contains(&old_h) {
 +            // Keep the old-to-new handle table aligned. The branch using this
 +            // expression has already been removed, so a harmless placeholder is
 +            // sufficient for references that are no longer reachable.
-+            let placeholder = evaluator.try_eval_and_append(
-+                Expression::Literal(Literal::Bool(false)),
-+                span,
-+            )?;
++            let placeholder =
++                evaluator.try_eval_and_append(Expression::Literal(Literal::Bool(false)), span)?;
 +            adjusted_local_expressions.insert(old_h, placeholder);
 +            continue;
 +        }
-@@ -473,3 +641,3 @@ fn process_function(
+         if let Expression::Override(h) = expr {
+             expr = Expression::Constant(override_map[h]);
+         }
+@@ -470,14 +647,203 @@ fn process_function(
+     // rebuild it from scratch.
+     let named_expressions = mem::take(&mut function.named_expressions);
+     for (expr_h, name) in named_expressions {
 -        function
 -            .named_expressions
 -            .insert(adjusted_local_expressions[expr_h], name);
 +        if let Some(&adjusted) = adjusted_local_expressions.get(expr_h) {
 +            function.named_expressions.insert(adjusted, name);
 +        }
-@@ -480,0 +649,150 @@ fn process_function(
+     }
+ 
+     Ok(())
+ }
+ 
 +fn global_bool_value(module: &Module, expression: Handle<Expression>) -> Option<bool> {
 +    match module.global_expressions[expression] {
 +        Expression::Literal(Literal::Bool(value)) => Some(value),
@@ -229,7 +342,9 @@ index 6e86ee3..9d2606a 100644
 +    for statement in block {
 +        match statement {
 +            Statement::Emit(range) => output.extend(range.clone()),
-+            Statement::Block(inner) => collect_emitted_expressions(inner, output),
++            Statement::Block(inner) | Statement::DiagnosticFilterBlock { block: inner, .. } => {
++                collect_emitted_expressions(inner, output)
++            }
 +            Statement::If { accept, reject, .. } => {
 +                collect_emitted_expressions(accept, output);
 +                collect_emitted_expressions(reject, output);
@@ -239,7 +354,9 @@ index 6e86ee3..9d2606a 100644
 +                    collect_emitted_expressions(&case.body, output);
 +                }
 +            }
-+            Statement::Loop { body, continuing, .. } => {
++            Statement::Loop {
++                body, continuing, ..
++            } => {
 +                collect_emitted_expressions(body, output);
 +                collect_emitted_expressions(continuing, output);
 +            }
@@ -270,13 +387,23 @@ index 6e86ee3..9d2606a 100644
 +                    if value {
 +                        collect_emitted_expressions(&reject, skipped);
 +                        prune_constant_branches(
-+                            module, expressions, overrides, &mut accept, locals, skipped,
++                            module,
++                            expressions,
++                            overrides,
++                            &mut accept,
++                            locals,
++                            skipped,
 +                        );
 +                        block.extend_block(accept);
 +                    } else {
 +                        collect_emitted_expressions(&accept, skipped);
 +                        prune_constant_branches(
-+                            module, expressions, overrides, &mut reject, locals, skipped,
++                            module,
++                            expressions,
++                            overrides,
++                            &mut reject,
++                            locals,
++                            skipped,
 +                        );
 +                        block.extend_block(reject);
 +                    }
@@ -315,15 +442,40 @@ index 6e86ee3..9d2606a 100644
 +            }
 +            Statement::Block(mut inner) => {
 +                prune_constant_branches(
-+                    module, expressions, overrides, &mut inner, locals, skipped,
++                    module,
++                    expressions,
++                    overrides,
++                    &mut inner,
++                    locals,
++                    skipped,
 +                );
 +                block.push(Statement::Block(inner), span);
 +            }
++            Statement::DiagnosticFilterBlock {
++                block: mut inner,
++                diagnostic_filter_leaf,
++            } => {
++                prune_constant_branches(
++                    module,
++                    expressions,
++                    overrides,
++                    &mut inner,
++                    locals,
++                    skipped,
++                );
++                block.push(
++                    Statement::DiagnosticFilterBlock {
++                        block: inner,
++                        diagnostic_filter_leaf,
++                    },
++                    span,
++                );
++            }
 +            Statement::Store { pointer, value } => {
 +                if let Expression::LocalVariable(local) = expressions[pointer] {
-+                    if let Some(value) = expression_bool_value(
-+                        module, expressions, overrides, locals, value,
-+                    ) {
++                    if let Some(value) =
++                        expression_bool_value(module, expressions, overrides, locals, value)
++                    {
 +                        locals.insert(local, value);
 +                    } else {
 +                        locals.remove(&local);
@@ -336,25 +488,181 @@ index 6e86ee3..9d2606a 100644
 +    }
 +}
 +
+ /// Replace every expression handle in `expr` with its counterpart
+ /// given by `new_pos`.
+ fn adjust_expr(new_pos: &HandleVec<Expression, Handle<Expression>>, expr: &mut Expression) {
+@@ -728,6 +1094,10 @@ fn adjust_stmt(new_pos: &HandleVec<Expression, Handle<Expression>>, stmt: &mut S
+         Statement::Block(ref mut block) => {
+             adjust_block(new_pos, block);
+         }
++        Statement::DiagnosticFilterBlock {
++            block: ref mut block,
++            ..
++        } => adjust_block(new_pos, block),
+         Statement::If {
+             ref mut condition,
+             ref mut accept,
+@@ -972,6 +1342,19 @@ fn filter_emits_in_block(block: &mut Block, expressions: &Arena<Expression>) {
+                 filter_emits_in_block(&mut child, expressions);
+                 block.push(Statement::Block(child), span);
+             }
++            Statement::DiagnosticFilterBlock {
++                block: mut child,
++                diagnostic_filter_leaf,
++            } => {
++                filter_emits_in_block(&mut child, expressions);
++                block.push(
++                    Statement::DiagnosticFilterBlock {
++                        block: child,
++                        diagnostic_filter_leaf,
++                    },
++                    span,
++                );
++            }
+             Statement::If {
+                 condition,
+                 mut accept,
+diff --git a/src/back/spv/block.rs b/src/back/spv/block.rs
+index f83d892..8fe7f08 100644
+--- a/src/back/spv/block.rs
++++ b/src/back/spv/block.rs
+@@ -3446,6 +3446,7 @@ impl BlockContext<'_> {
+                 matches!(
+                     statement,
+                     &(Statement::Block(..)
++                        | Statement::DiagnosticFilterBlock { .. }
+                         | Statement::Break
+                         | Statement::Continue
+                         | Statement::Kill
+@@ -3469,7 +3470,11 @@ impl BlockContext<'_> {
+                         }
+                     }
+                 }
+-                Statement::Block(ref block_statements) => {
++                Statement::Block(ref block_statements)
++                | Statement::DiagnosticFilterBlock {
++                    block: ref block_statements,
++                    ..
++                } => {
+                     let scope_id = self.gen_id();
+                     self.function.consume(block, Instruction::branch(scope_id));
+ 
+diff --git a/src/back/wgsl/writer.rs b/src/back/wgsl/writer.rs
+index b328a91..6eb1f47 100644
+--- a/src/back/wgsl/writer.rs
++++ b/src/back/wgsl/writer.rs
+@@ -903,7 +903,10 @@ impl<W: Write> Writer<W> {
+                 writeln!(self.out, ");")?;
+             }
+             // TODO: copy-paste from glsl-out
+-            Statement::Block(ref block) => {
++            Statement::Block(ref block)
++            | Statement::DiagnosticFilterBlock {
++                block: ref block, ..
++            } => {
+                 write!(self.out, "{level}")?;
+                 writeln!(self.out, "{{")?;
+                 for sta in block.iter() {
+diff --git a/src/compact/statements.rs b/src/compact/statements.rs
+index 4b9dd13..077fd43 100644
+--- a/src/compact/statements.rs
++++ b/src/compact/statements.rs
+@@ -19,7 +19,9 @@ impl FunctionTracer<'_> {
+                         // effect, we don't need to assume that everything
+                         // emitted is live.
+                     }
+-                    St::Block(ref block) => worklist.push(block),
++                    St::Block(ref block) | St::DiagnosticFilterBlock { ref block, .. } => {
++                        worklist.push(block)
++                    }
+                     St::If {
+                         condition,
+                         ref accept,
+@@ -244,7 +246,9 @@ impl FunctionMap {
+                     St::Emit(ref mut range) => {
+                         self.expressions.adjust_range(range, &function.expressions);
+                     }
+-                    St::Block(ref mut block) => worklist.push(block),
++                    St::Block(ref mut block) | St::DiagnosticFilterBlock { ref mut block, .. } => {
++                        worklist.push(block)
++                    }
+                     St::If {
+                         ref mut condition,
+                         ref mut accept,
+diff --git a/src/front/spv/mod.rs b/src/front/spv/mod.rs
+index 0ddb20b..9cdc2f4 100644
+--- a/src/front/spv/mod.rs
++++ b/src/front/spv/mod.rs
+@@ -1591,7 +1591,11 @@ impl<I: Iterator<Item = u32>> Frontend<I> {
+         while i < statements.len() {
+             match statements[i] {
+                 S::Emit(_) => {}
+-                S::Block(ref mut block) => {
++                S::Block(ref mut block)
++                | S::DiagnosticFilterBlock {
++                    block: ref mut block,
++                    ..
++                } => {
+                     self.patch_statements(block, expressions, fun_parameter_sampling)?;
+                 }
+                 S::If {
 diff --git a/src/front/wgsl/error.rs b/src/front/wgsl/error.rs
 index ec7de54..b099aa3 100644
 --- a/src/front/wgsl/error.rs
 +++ b/src/front/wgsl/error.rs
-@@ -188,0 +189 @@ pub(crate) enum Error<'a> {
+@@ -186,6 +186,7 @@ pub(crate) enum Error<'a> {
+     BadNumber(Span, NumberError),
+     BadMatrixScalarKind(Span, Scalar),
+     BadAccessor(Span),
 +    InvalidStorageAccessMode(Span),
-@@ -588,0 +590,5 @@ impl<'a> Error<'a> {
+     BadTexture(Span),
+     BadTypeCast {
+         span: Span,
+@@ -586,6 +587,11 @@ impl<'a> Error<'a> {
+                 labels: vec![(accessor_span, "invalid accessor".into())],
+                 notes: vec![],
+             },
 +            Error::InvalidStorageAccessMode(span) => ParseError {
 +                message: "storage access mode must be `read` or `read_write`".into(),
 +                labels: vec![(span, "`write` is not a valid storage access mode".into())],
 +                notes: vec![],
 +            },
+             Error::UnknownIdent(ident_span, ident) => ParseError {
+                 message: format!("no definition in scope for identifier: `{ident}`"),
+                 labels: vec![(ident_span, "unknown identifier".into())],
 diff --git a/src/front/wgsl/lower/mod.rs b/src/front/wgsl/lower/mod.rs
-index e7fb73e..a8c6a63 100644
+index e7fb73e..5a054db 100644
 --- a/src/front/wgsl/lower/mod.rs
 +++ b/src/front/wgsl/lower/mod.rs
-@@ -5,0 +6 @@ use alloc::{
+@@ -3,6 +3,7 @@ use alloc::{
+     boxed::Box,
+     format,
+     string::{String, ToString},
 +    vec,
-@@ -903,0 +905,10 @@ impl<'source, 'temp, 'out> ExpressionContext<'source, 'temp, 'out> {
+     vec::Vec,
+ };
+ use core::num::NonZeroU32;
+@@ -11,7 +12,7 @@ use crate::front::wgsl::error::{Error, ExpectedToken, InvalidAssignmentType};
+ use crate::front::wgsl::index::Index;
+ use crate::front::wgsl::parse::directive::enable_extension::EnableExtensions;
+ use crate::front::wgsl::parse::number::Number;
+-use crate::front::wgsl::parse::{ast, conv};
++use crate::front::wgsl::parse::{ast, conv, Parser};
+ use crate::front::wgsl::Result;
+ use crate::front::Typifier;
+ use crate::{
+@@ -183,6 +184,7 @@ pub struct StatementContext<'source, 'temp, 'out> {
+     typifier: &'temp mut Typifier,
+     layouter: &'temp mut proc::Layouter,
+     function: &'out mut ir::Function,
++    diagnostic_filter_leaf: Option<Handle<crate::diagnostic_filter::DiagnosticFilterNode>>,
+     /// Stores the names of expressions that are assigned in `let` statement
+     /// Also stores the spans of the names, for use in errors.
+     named_expressions: &'out mut FastIndexMap<Handle<ir::Expression>, (String, Span)>,
+@@ -901,6 +903,16 @@ impl<'source, 'temp, 'out> ExpressionContext<'source, 'temp, 'out> {
+     ) -> Result<'source, Handle<ir::Expression>> {
+         match expr {
+             Typed::Reference(pointer) => {
 +                if let Some(base) = resolve_inner!(self, pointer).pointer_base_type() {
 +                    if matches!(
 +                        *base.inner_with(&self.module.types),
@@ -365,13 +673,70 @@ index e7fb73e..a8c6a63 100644
 +                        )));
 +                    }
 +                }
-@@ -1830 +1841 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+                 let load = ir::Expression::Load { pointer };
+                 let span = self.get_expression_span(pointer);
+                 self.append_expression(load, span)
+@@ -1617,6 +1629,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+             typifier: &mut typifier,
+             layouter: ctx.layouter,
+             function: &mut function,
++            diagnostic_filter_leaf: f.diagnostic_filter_leaf,
+             named_expressions: &mut named_expressions,
+             module: ctx.module,
+             local_expression_kind_tracker: &mut local_expression_kind_tracker,
+@@ -1779,11 +1792,36 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+         ctx: &mut StatementContext<'source, '_, '_>,
+     ) -> Result<'source, ir::Block> {
+         let mut block = ir::Block::default();
++        let parent_filter_leaf = ctx.diagnostic_filter_leaf;
++        let diagnostic_filter_leaf = if b.diagnostic_filters.is_empty() {
++            parent_filter_leaf
++        } else {
++            Parser::write_diagnostic_filters(
++                &mut ctx.module.diagnostic_filters,
++                b.diagnostic_filters.clone(),
++                parent_filter_leaf,
++            )
++        };
++        ctx.diagnostic_filter_leaf = diagnostic_filter_leaf;
+ 
+         for stmt in b.stmts.iter() {
+             self.statement(stmt, &mut block, is_inside_loop, ctx)?;
+         }
+ 
++        ctx.diagnostic_filter_leaf = parent_filter_leaf;
++
++        if !b.diagnostic_filters.is_empty() {
++            let mut scoped_block = ir::Block::default();
++            scoped_block.push(
++                ir::Statement::DiagnosticFilterBlock {
++                    block,
++                    diagnostic_filter_leaf: diagnostic_filter_leaf.expect("filters have a leaf"),
++                },
++                Span::UNDEFINED,
++            );
++            return Ok(scoped_block);
++        }
++
+         Ok(block)
+     }
+ 
+@@ -1827,9 +1865,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+                     // distinguish whether override-sized is allowed. The error ought to use
+                     // the type's span, but `module.types.get_span(ty)` is `Span::UNDEFINED`
+                     // (see <https://github.com/gfx-rs/wgpu/issues/7951>).
 -                    if ctx.module.types[ty]
 +                    if ectx.module.types[ty]
-@@ -1832 +1843 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+                         .inner
 -                        .is_dynamically_sized(&ctx.module.types)
 +                        .is_dynamically_sized(&ectx.module.types)
-@@ -1842,13 +1853,54 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+                     {
+                         return Err(Box::new(Error::TypeNotConstructible(l.name.span)));
+                     }
+@@ -1839,19 +1877,62 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+                     let initializer =
+                         initializer.expect("type_and_init did not return an initializer");
+ 
 -                    // The WGSL spec says that any expression that refers to a
 -                    // `let`-bound variable is not a const expression. This
 -                    // affects when errors must be reported, so we can't even
@@ -400,18 +765,20 @@ index e7fb73e..a8c6a63 100644
 +                        })
 +                    );
 +                    if is_integer_scalar {
-+                        let var = ectx.runtime_expression_ctx(l.name.span)?.function.local_variables.append(
-+                            ir::LocalVariable {
-+                                name: Some(l.name.name.to_string()),
-+                                ty,
-+                                init: None,
-+                            },
-+                            stmt.span,
-+                        );
-+                        let pointer = ectx.interrupt_emitter(
-+                            ir::Expression::LocalVariable(var),
-+                            l.name.span,
-+                        )?;
++                        let var = ectx
++                            .runtime_expression_ctx(l.name.span)?
++                            .function
++                            .local_variables
++                            .append(
++                                ir::LocalVariable {
++                                    name: Some(l.name.name.to_string()),
++                                    ty,
++                                    init: None,
++                                },
++                                stmt.span,
++                            );
++                        let pointer = ectx
++                            .interrupt_emitter(ir::Expression::LocalVariable(var), l.name.span)?;
 +                        ectx.runtime_expression_ctx(l.name.span)?.block.push(
 +                            ir::Statement::Store {
 +                                pointer,
@@ -439,7 +806,13 @@ index e7fb73e..a8c6a63 100644
 +                        ctx.named_expressions
 +                            .insert(initializer, (l.name.name.to_string(), l.name.span));
 +                    }
-@@ -2561,0 +2614,22 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+ 
+                     return Ok(());
+                 }
+@@ -2559,6 +2640,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+         );
+ 
+         if ctx.is_runtime() {
 +            let left_val: Option<bool> = ctx.get_const_val(left).ok();
 +            if left_val.is_some_and(|left_val| {
 +                op == crate::BinaryOperator::LogicalAnd && !left_val
@@ -462,7 +835,13 @@ index e7fb73e..a8c6a63 100644
 +                return Ok(Typed::Plain(ctx.get(left).clone()));
 +            }
 +
-@@ -2652,7 +2726,17 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+             // To simulate short-circuiting behavior, we want to generate IR
+             // like the following for `&&`. For `||`, the condition is `!_lhs`
+             // and the else value is `true`.
+@@ -2649,13 +2752,23 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+                 op == crate::BinaryOperator::LogicalAnd && !left_val
+                     || op == crate::BinaryOperator::LogicalOr && left_val
+             }) {
 -                // Short-circuit behavior: don't evaluate the RHS.
 -
 -                // TODO(https://github.com/gfx-rs/wgpu/issues/8440): We shouldn't ignore the
@@ -487,7 +866,13 @@ index e7fb73e..a8c6a63 100644
 +                        return Ok(Typed::Plain(crate::Expression::Binary { op, left, right }));
 +                    }
 +                }
-@@ -2674,0 +2759,36 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+ 
+                 Ok(Typed::Plain(ctx.get(left).clone()))
+             } else {
+@@ -2672,6 +2785,42 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+         }
+     }
+ 
 +    fn validate_short_circuited_type_arguments(
 +        &mut self,
 +        root: Handle<ast::Expression<'source>>,
@@ -524,51 +909,216 @@ index e7fb73e..a8c6a63 100644
 +        Ok(())
 +    }
 +
+     fn type_expression(
+         &mut self,
+         expr: Handle<ast::Expression<'source>>,
 diff --git a/src/front/wgsl/lower/template_list.rs b/src/front/wgsl/lower/template_list.rs
 index 3ad1eea..d4d9e09 100644
 --- a/src/front/wgsl/lower/template_list.rs
 +++ b/src/front/wgsl/lower/template_list.rs
-@@ -159,0 +160,3 @@ impl<'iter, 'source> TemplateListIter<'iter, 'source> {
+@@ -157,6 +157,9 @@ impl<'iter, 'source> TemplateListIter<'iter, 'source> {
+             if let Some(expr) = self.template_list.next() {
+                 let (enumerant, span) = ctx.enumerant(*expr)?;
+                 let access_mode = conv::map_access_mode(enumerant, span)?;
 +                if access_mode == ir::StorageAccess::STORE {
 +                    return Err(Box::new(Error::InvalidStorageAccessMode(span)));
 +                }
+                 *access = access_mode;
+             } else {
+                 // defaulting to `read`
 diff --git a/src/front/wgsl/parse/ast.rs b/src/front/wgsl/parse/ast.rs
-index 4023024..3b24eb2 100644
+index 4023024..686c21f 100644
 --- a/src/front/wgsl/parse/ast.rs
 +++ b/src/front/wgsl/parse/ast.rs
-@@ -55 +55 @@ pub struct Ident<'a> {
+@@ -1,7 +1,7 @@
+ use alloc::vec::Vec;
+ use core::hash::Hash;
+ 
+-use crate::diagnostic_filter::DiagnosticFilterNode;
++use crate::diagnostic_filter::{DiagnosticFilterMap, DiagnosticFilterNode};
+ use crate::front::wgsl::parse::directive::enable_extension::EnableExtensions;
+ use crate::front::wgsl::parse::number::Number;
+ use crate::{Arena, FastIndexSet, Handle, Span};
+@@ -52,7 +52,7 @@ pub struct Ident<'a> {
+ /// parsed, so they never need to appear as identifiers in the AST.
+ ///
+ /// [resolves]: https://gpuweb.github.io/gpuweb/wgsl/#resolves
 -#[derive(Debug)]
 +#[derive(Debug, Clone)]
-@@ -121 +121 @@ pub enum IdentExpr<'a> {
+ pub enum IdentExpr<'a> {
+     /// An identifier referring to a module-scope declaration or predeclared
+     /// object.
+@@ -118,7 +118,7 @@ pub enum IdentExpr<'a> {
+ /// [IEU]: IdentExpr::Unresolved
+ /// [EI]: Expression::Ident
+ /// [indexing]: crate::front::wgsl::index::Index::generate
 -#[derive(Debug)]
 +#[derive(Debug, Clone)]
+ pub struct TemplateElaboratedIdent<'a> {
+     pub ident: IdentExpr<'a>,
+     pub ident_span: Span,
+@@ -316,6 +316,7 @@ pub struct Override<'a> {
+ #[derive(Debug, Default)]
+ pub struct Block<'a> {
+     pub stmts: Vec<Statement<'a>>,
++    pub diagnostic_filters: DiagnosticFilterMap,
+ }
+ 
+ #[derive(Debug)]
 diff --git a/src/front/wgsl/parse/mod.rs b/src/front/wgsl/parse/mod.rs
-index 7da8f4d..a8c6dd2 100644
+index 7da8f4d..31411b2 100644
 --- a/src/front/wgsl/parse/mod.rs
 +++ b/src/front/wgsl/parse/mod.rs
-@@ -2143,0 +2144,9 @@ impl Parser {
+@@ -1656,15 +1656,6 @@ impl Parser {
+         }
+         self.pop_rule_span(lexer);
+ 
+-        if !diagnostic_filters.is_empty() {
+-            return Err(Box::new(
+-                Error::DiagnosticAttributeNotYetImplementedAtParseSite {
+-                    site_name_plural: "compound statements",
+-                    spans: diagnostic_filters.spans().collect(),
+-                },
+-            ));
+-        }
+-
+         let brace_span = lexer.expect_span(Token::Paren('{'))?;
+         let brace_nesting_level = Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
+         let mut block = ast::Block::default();
+@@ -1675,7 +1666,13 @@ impl Parser {
+         ctx.local_table.pop_scope();
+ 
+         let span = self.pop_rule_span(lexer);
+-        Ok((block, span))
++        Ok((
++            ast::Block {
++                stmts: block.stmts,
++                diagnostic_filters,
++            },
++            span,
++        ))
+     }
+ 
+     fn varying_binding<'a>(
+@@ -2141,6 +2138,14 @@ impl Parser {
+                     out,
+                     &mut dependencies,
+                 )?;
 +                // `@id` is only valid on overrides, while `@workgroup_size` is
 +                // only valid on compute entry points. Do not silently discard
 +                // either attribute when lowering an ordinary function.
 +                if id.value.is_some()
-+                    || (workgroup_size.value.is_some()
-+                        && stage.value != Some(ShaderStage::Compute))
++                    || (workgroup_size.value.is_some() && stage.value != Some(ShaderStage::Compute))
 +                {
 +                    return Err(Box::new(Error::UnknownAttribute(attrib_span)));
 +                }
+                 Some(ast::GlobalDeclKind::Fn(ast::Function {
+                     entry_point: if let Some(stage) = stage.value {
+                         if stage.compute_like() && workgroup_size.value.is_none() {
+diff --git a/src/front/wgsl/tests.rs b/src/front/wgsl/tests.rs
+index c94ea1d..730081b 100644
+--- a/src/front/wgsl/tests.rs
++++ b/src/front/wgsl/tests.rs
+@@ -801,52 +801,29 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
+         );
+     }
+ 
+-    mod parse_sites_not_yet_supported {
+-        use crate::front::wgsl::assert_parse_err;
+-
++    mod compound_statement_scopes {
+         #[test]
+-        fn user_rules() {
+-            let shader = "
+-fn myfunc() {
+-    if (true) @diagnostic(off, my.lint) {
+-        //    ^^^^^^^^^^^^^^^^^^^^^^^^^ not yet supported, should report an error
+-    }
+-}
+-";
+-            assert_parse_err(shader, "\
+-error: `@diagnostic(…)` attribute(s) not yet implemented
+-  ┌─ wgsl:3:15
+-  │
+-3 │     if (true) @diagnostic(off, my.lint) {
+-  │               ^^^^^^^^^^^^^^^^^^^^^^^^^ can't use this on compound statements (yet)
+-  │
+-  = note: Let Naga maintainers know that you ran into this at <https://github.com/gfx-rs/wgpu/issues/5320>, so they can prioritize it!
+-
+-");
++        fn user_rules_parse_and_lower() {
++            let shader = "fn myfunc() { if (true) @diagnostic(off, my.lint) { return; } }";
++            let module = crate::front::wgsl::parse_str(shader).unwrap();
++            assert!(matches!(
++                module.functions.iter().next().unwrap().1.body[0],
++                crate::Statement::If { ref accept, .. }
++                    if matches!(accept[0], crate::Statement::DiagnosticFilterBlock { .. })
++            ));
+         }
+ 
+         #[test]
+-        fn unknown_rules() {
+-            let shader = "
+-fn myfunc() {
+-	if (true) @diagnostic(off, wat_is_this) {
+-		//    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ should emit a warning
+-	}
+-}
+-";
+-            assert_parse_err(shader, "\
+-error: `@diagnostic(…)` attribute(s) not yet implemented
+-  ┌─ wgsl:3:12
+-  │
+-3 │     if (true) @diagnostic(off, wat_is_this) {
+-  │               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ can't use this on compound statements (yet)
+-  │
+-  = note: Let Naga maintainers know that you ran into this at <https://github.com/gfx-rs/wgpu/issues/5320>, so they can prioritize it!
+-
+-");
++        fn unknown_rules_parse_and_lower() {
++            let shader = "fn myfunc() { if (true) @diagnostic(off, wat_is_this) { } }";
++            let module = crate::front::wgsl::parse_str(shader).unwrap();
++            assert!(matches!(
++                module.functions.iter().next().unwrap().1.body[0],
++                crate::Statement::If { ref accept, .. }
++                    if matches!(accept[0], crate::Statement::DiagnosticFilterBlock { .. })
++            ));
+         }
+     }
+-
+     mod directive_conflict {
+         use crate::front::wgsl::assert_parse_err;
+ 
+diff --git a/src/ir/mod.rs b/src/ir/mod.rs
+index f63ebf3..6e56c77 100644
+--- a/src/ir/mod.rs
++++ b/src/ir/mod.rs
+@@ -2056,6 +2056,11 @@ pub enum Statement {
+     Emit(Range<Expression>),
+     /// A block containing more statements, to be executed sequentially.
+     Block(Block),
++    /// A WGSL statement block with a scoped diagnostic filter chain.
++    DiagnosticFilterBlock {
++        block: Block,
++        diagnostic_filter_leaf: Handle<DiagnosticFilterNode>,
++    },
+     /// Conditionally executes one of two blocks, based on the value of the condition.
+     ///
+     /// Naga IR does not have "phi" instructions. If you need to use
 diff --git a/src/proc/constant_evaluator.rs b/src/proc/constant_evaluator.rs
-index f14d702..4183ae0 100644
+index f14d702..ed5706f 100644
 --- a/src/proc/constant_evaluator.rs
 +++ b/src/proc/constant_evaluator.rs
-@@ -1249,0 +1250,18 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1247,6 +1247,22 @@ impl<'a> ConstantEvaluator<'a> {
+             }
+             Expression::Binary { left, right, op } => {
+                 let left = self.check_and_get(left)?;
 +                if let Expression::Literal(Literal::Bool(value)) = &self.expressions[left] {
 +                    if (op == BinaryOperator::LogicalAnd && !value)
 +                        || (op == BinaryOperator::LogicalOr && *value)
 +                    {
-+                        let right_has_invalid_type = self
-+                            .resolve_type(right)
-+                            .ok()
-+                            .is_some_and(|ty| {
++                        let right_has_invalid_type =
++                            self.resolve_type(right).ok().is_some_and(|ty| {
 +                                !matches!(
 +                                    ty.inner_with(self.types),
 +                                    TypeInner::Scalar(crate::Scalar::BOOL)
@@ -579,11 +1129,60 @@ index f14d702..4183ae0 100644
 +                        }
 +                    }
 +                }
+                 let right = self.check_and_get(right)?;
+ 
+                 self.binary_op(op, left, right, span)
+diff --git a/src/proc/terminator.rs b/src/proc/terminator.rs
+index 3e3e32f..39ba448 100644
+--- a/src/proc/terminator.rs
++++ b/src/proc/terminator.rs
+@@ -7,7 +7,10 @@
+ pub fn ensure_block_returns(block: &mut crate::Block) {
+     use crate::Statement as S;
+     match block.last_mut() {
+-        Some(&mut S::Block(ref mut b)) => {
++        Some(&mut S::Block(ref mut b))
++        | Some(&mut S::DiagnosticFilterBlock {
++            block: ref mut b, ..
++        }) => {
+             ensure_block_returns(b);
+         }
+         Some(&mut S::If {
+diff --git a/src/valid/analyzer.rs b/src/valid/analyzer.rs
+index 30ab11a..7e042c1 100644
+--- a/src/valid/analyzer.rs
++++ b/src/valid/analyzer.rs
+@@ -975,6 +975,22 @@ impl FunctionInfo {
+                     expression_arena,
+                     diagnostic_filter_arena,
+                 )?,
++                S::DiagnosticFilterBlock {
++                    ref block,
++                    diagnostic_filter_leaf,
++                } => {
++                    let parent_filter_leaf = self.diagnostic_filter_leaf;
++                    self.diagnostic_filter_leaf = Some(diagnostic_filter_leaf);
++                    let result = self.process_block(
++                        block,
++                        other_functions,
++                        disruptor,
++                        expression_arena,
++                        diagnostic_filter_arena,
++                    );
++                    self.diagnostic_filter_leaf = parent_filter_leaf;
++                    result?
++                }
+                 S::If {
+                     condition,
+                     ref accept,
 diff --git a/src/valid/expression.rs b/src/valid/expression.rs
 index 3972ca1..8dad869 100644
 --- a/src/valid/expression.rs
 +++ b/src/valid/expression.rs
-@@ -368,16 +368,21 @@ impl super::Validator {
+@@ -365,31 +365,36 @@ impl super::Validator {
+                     }
+                 }
+ 
 -                // If index is const we can do check for non-negative index
 -                match module
 -                    .to_ctx()
@@ -621,7 +1220,8 @@ index 3972ca1..8dad869 100644
 +                                if value >= known_length {
 +                                    return Err(ExpressionError::IndexOutOfBounds(base, value));
 +                                }
-@@ -386,7 +391,7 @@ impl super::Validator {
+                             }
+                         }
 -                    }
 -                    Err(crate::proc::ConstValueError::Negative) => {
 -                        return Err(ExpressionError::NegativeIndex(base))
@@ -636,33 +1236,112 @@ index 3972ca1..8dad869 100644
 +                        Err(crate::proc::ConstValueError::InvalidType) => {
 +                            return Err(ExpressionError::InvalidIndexType(index))
 +                        }
-@@ -489,2 +494,2 @@ impl super::Validator {
+                     }
+                 }
+ 
+@@ -486,10 +491,14 @@ impl super::Validator {
+             E::LocalVariable(_handle) => ShaderStages::all(),
+             E::Load { pointer } => {
+                 match resolver[pointer] {
 -                    Ti::Pointer { base, .. }
 -                        if self.types[base.index()]
 +                    Ti::Pointer { base, .. } => {
 +                        if !self.types[base.index()]
-@@ -492 +497,5 @@ impl super::Validator {
+                             .flags
 -                            .contains(TypeFlags::SIZED | TypeFlags::DATA) => {}
 +                            .contains(TypeFlags::SIZED | TypeFlags::DATA)
 +                        {
 +                            return Err(ExpressionError::InvalidPointerType(pointer));
 +                        }
 +                    }
-@@ -995,5 +1004 @@ impl super::Validator {
+                     Ti::ValuePointer { .. } => {}
+                     ref other => {
+                         log::debug!("Loading {other:?}");
+@@ -992,11 +1001,7 @@ impl super::Validator {
+                         }
+                     }
+                     Bo::LogicalAnd | Bo::LogicalOr => match *left_inner {
 -                        Ti::Scalar(Sc { kind: Sk::Bool, .. })
 -                        | Ti::Vector {
 -                            scalar: Sc { kind: Sk::Bool, .. },
 -                            ..
 -                        } => left_inner == right_inner,
 +                        Ti::Scalar(Sc { kind: Sk::Bool, .. }) => left_inner == right_inner,
+                         ref other => {
+                             log::debug!("Op {op:?} left type {other:?}");
+                             false
+diff --git a/src/valid/function.rs b/src/valid/function.rs
+index a03564c..923d977 100644
+--- a/src/valid/function.rs
++++ b/src/valid/function.rs
+@@ -834,6 +834,10 @@ impl super::Validator {
+                     let info = self.validate_block(block, context)?;
+                     stages &= info.stages;
+                 }
++                S::DiagnosticFilterBlock { ref block, .. } => {
++                    let info = self.validate_block(block, context)?;
++                    stages &= info.stages;
++                }
+                 S::If {
+                     condition,
+                     ref accept,
+diff --git a/src/valid/handles.rs b/src/valid/handles.rs
+index 93af8a6..0f7ada8 100644
+--- a/src/valid/handles.rs
++++ b/src/valid/handles.rs
+@@ -218,7 +218,7 @@ impl super::Validator {
+                 )?;
+             }
+ 
+-            Self::validate_block_handles(body, expressions, functions)?;
++            Self::validate_block_handles(body, expressions, functions, diagnostic_filters)?;
+ 
+             if let Some(handle) = *diagnostic_filter_leaf {
+                 handle.check_valid_for(diagnostic_filters)?;
+@@ -678,8 +678,10 @@ impl super::Validator {
+         block: &crate::Block,
+         expressions: &Arena<crate::Expression>,
+         functions: &Arena<crate::Function>,
++        diagnostic_filters: &Arena<DiagnosticFilterNode>,
+     ) -> Result<(), InvalidHandleError> {
+-        let validate_block = |block| Self::validate_block_handles(block, expressions, functions);
++        let validate_block =
++            |block| Self::validate_block_handles(block, expressions, functions, diagnostic_filters);
+         let validate_expr = |handle| Self::validate_expression_handle(handle, expressions);
+         let validate_expr_opt = |handle_opt| {
+             if let Some(handle) = handle_opt {
+@@ -697,6 +699,14 @@ impl super::Validator {
+                 validate_block(block)?;
+                 Ok(())
+             }
++            crate::Statement::DiagnosticFilterBlock {
++                ref block,
++                diagnostic_filter_leaf,
++            } => {
++                validate_block(block)?;
++                diagnostic_filter_leaf.check_valid_for(diagnostic_filters)?;
++                Ok(())
++            }
+             crate::Statement::If {
+                 condition,
+                 ref accept,
 diff --git a/src/valid/interface.rs b/src/valid/interface.rs
 index 98924cb..4817565 100644
 --- a/src/valid/interface.rs
 +++ b/src/valid/interface.rs
-@@ -18,0 +19,2 @@ pub enum GlobalVariableError {
+@@ -16,6 +16,8 @@ const MAX_WORKGROUP_SIZE: u32 = 0x4000;
+ pub enum GlobalVariableError {
+     #[error("Usage isn't compatible with address space {0:?}")]
+     InvalidUsage(crate::AddressSpace),
 +    #[error("Atomic types may only be instantiated in `workgroup` or read-write `storage` address space, not `{0:?}`")]
 +    InvalidAtomicAddressSpace(crate::AddressSpace),
-@@ -57,0 +60,13 @@ pub enum GlobalVariableError {
+     #[error("Type isn't compatible with address space {0:?}")]
+     InvalidType(crate::AddressSpace),
+     #[error("Type {0:?} isn't compatible with binding arrays")]
+@@ -55,6 +57,19 @@ pub enum GlobalVariableError {
+     VolatileNotSupported,
+ }
+ 
 +fn type_contains_atomic(types: &UniqueArena<crate::Type>, handle: Handle<crate::Type>) -> bool {
 +    match &types[handle].inner {
 +        crate::TypeInner::Atomic(_) => true,
@@ -676,7 +1355,13 @@ index 98924cb..4817565 100644
 +    }
 +}
 +
-@@ -989,0 +1005,12 @@ impl super::Validator {
+ #[derive(Clone, Debug, thiserror::Error)]
+ #[cfg_attr(test, derive(PartialEq))]
+ pub enum VaryingError {
+@@ -987,6 +1002,18 @@ impl super::Validator {
+             },
+             _ => var.ty,
+         };
 +        if type_contains_atomic(gctx.types, inner_ty) {
 +            let valid_atomic_space = match var.space {
 +                crate::AddressSpace::WorkGroup => true,
@@ -689,20 +1374,31 @@ index 98924cb..4817565 100644
 +                return Err(GlobalVariableError::InvalidAtomicAddressSpace(var.space));
 +            }
 +        }
+         let type_info = &self.types[inner_ty.index()];
+ 
+         let (required_type_flags, is_resource) = match var.space {
 diff --git a/src/valid/type.rs b/src/valid/type.rs
-index b78a18c..a72bbb0 100644
+index b78a18c..916c5f8 100644
 --- a/src/valid/type.rs
 +++ b/src/valid/type.rs
-@@ -120,0 +121,2 @@ pub enum TypeError {
+@@ -118,6 +118,8 @@ pub enum TypeError {
+         base: Handle<crate::Type>,
+         space: crate::AddressSpace,
+     },
 +    #[error("Atomic types may only be pointed to in the `workgroup` or read-write `storage` address space, not `{0:?}`")]
 +    InvalidAtomicPointerAddressSpace(crate::AddressSpace),
-@@ -493,0 +496,13 @@ impl super::Validator {
+     #[error("Expected data type, found {0:?}")]
+     InvalidData(Handle<crate::Type>),
+     #[error("Base type {0:?} for the array is invalid")]
+@@ -491,6 +493,18 @@ impl super::Validator {
+             Ti::Pointer { base, space } => {
+                 use crate::AddressSpace as As;
+ 
 +                if matches!(gctx.types[base].inner, Ti::Atomic(_)) {
 +                    let valid_atomic_space = match space {
 +                        As::WorkGroup => true,
-+                        As::Storage { access } => {
-+                            access.contains(crate::StorageAccess::LOAD | crate::StorageAccess::STORE)
-+                        }
++                        As::Storage { access } => access
++                            .contains(crate::StorageAccess::LOAD | crate::StorageAccess::STORE),
 +                        _ => false,
 +                    };
 +                    if !valid_atomic_space {
@@ -710,3 +1406,6 @@ index b78a18c..a72bbb0 100644
 +                    }
 +                }
 +
+                 let base_info = &self.types[base.index()];
+                 if !base_info.flags.contains(TypeFlags::DATA) {
+                     return Err(TypeError::InvalidPointerBase(base));

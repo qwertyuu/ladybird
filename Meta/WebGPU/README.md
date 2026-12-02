@@ -39,8 +39,8 @@ validation diagnostics, including source locations, on the shader module. It
 also captures Naga's unknown-diagnostic-rule warnings, and LibWeb preserves
 the warning/info/error type when converting native compilation messages.
 Apply it from the root of the matching `wgpu-native` checkout before building
-the DLL used by Ladybird. The CTS `parse` family currently reports 3,147 pass,
-3 feature skips, and 184 failures; the six `warning_unknown_rule` cases now
+the DLL used by Ladybird. The CTS `parse` family currently reports 3,192 pass,
+3 feature skips, and 139 failures; the six `warning_unknown_rule` cases now
 pass. Remaining parse failures include statement-level `@diagnostic`
 attributes, which Naga 29.0.4 does not yet implement.
 
@@ -103,9 +103,8 @@ Unknown-rule warnings now surface through `GPUShaderModule.getCompilationInfo()`
 and pass all six CTS cases. Upstream tracks statement-level diagnostic
 attributes in [gfx-rs/wgpu#5320](https://github.com/gfx-rs/wgpu/issues/5320);
 the parse family remains incomplete. Focused CTS runs currently show
-`valid_locations`: 38 pass, 30 fail, and `diagnostic_scoping`: 6 pass, 12 fail.
-The 30 location failures cover 15 statement/block placements for each of the
-two standard diagnostic rules. Upstream Naga still represents diagnostic
-filters only at module and function scope in its IR and uniformity analyzer, so
-full statement-scope support requires carrying filter scopes through IR and
-validation, not only changing parser acceptance.
+`valid_locations`: 52 pass, 16 fail, and `diagnostic_scoping`: 6 pass, 12 fail.
+Naga now carries filters on compound, branch, case, and loop-body blocks into
+the IR and applies them during uniformity analysis. The remaining location
+failures are attributes placed directly on control statements or switch bodies;
+full scoping semantics for those positions are still outstanding.
