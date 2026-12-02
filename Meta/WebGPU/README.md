@@ -162,12 +162,16 @@ premature `max_bind_groups` rejection from shader-module creation. The limit is
 checked later when pipelines/bind groups are created. The corresponding
 backport is `wgpu-29.0.4-shader-module-group-limit.patch`.
 The CTS `have_all_language_features` check now reports the normative
-`uniform_buffer_standard_layout` and `linear_indexing` features as supported.
-Remaining unsupported normative WGSL language features are `subgroup_uniformity`,
-`swizzle_assignment`, and `buffer_view`. The CTS-only `unrestricted_aliasing`
+`uniform_buffer_standard_layout`, `linear_indexing`, and `swizzle_assignment`
+features as supported. Naga lowers swizzle-view assignments, including chained
+views, static and dynamic indexing, compound operators, and the required
+read/write ordering. Ladybird's focused CTS runs pass all swizzle-assignment
+validation and execution cases, including 30/30 dynamic-index execution cases
+and the evaluation-order cases. Remaining unsupported normative WGSL language
+features are `subgroup_uniformity` and `buffer_view`. The CTS-only `unrestricted_aliasing`
 case is absent from the current WGSL spec's language-extension list. Full
-semantics and API exposure for the three remaining normative features are
-unfinished. `unrestricted_pointer_parameters` is now accepted and advertised. The
+semantics and API exposure for these remaining normative features are unfinished.
+`unrestricted_pointer_parameters` is now accepted and advertised. The
 focused CTS parameter-type group passes
 79/79; parameter matching passes 62 cases with one failure involving a generated
 workgroup-buffer identifier.

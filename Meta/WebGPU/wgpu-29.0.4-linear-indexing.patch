@@ -1,4 +1,4 @@
-﻿diff --git a/naga/src/back/dot/mod.rs b/naga/src/back/dot/mod.rs
+diff --git a/naga/src/back/dot/mod.rs b/naga/src/back/dot/mod.rs
 index 9c617a3b..920e4842 100644
 --- a/naga/src/back/dot/mod.rs
 +++ b/naga/src/back/dot/mod.rs
@@ -114,7 +114,7 @@ index 55675c68..fc519769 100644
      index: u32,
 +    synthetic: bool,
  }
- 
+
  /// Structure contains information required for generating
 @@ -640,11 +641,25 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
              if is_subgroup_builtin_binding(&m.binding) {
@@ -226,7 +226,7 @@ index 55675c68..fc519769 100644
 +                synthetic: false,
              });
          }
- 
+
 @@ -810,9 +888,27 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
          ep_name: &str,
          frag_ep: Option<&FragmentEntryPoint<'_>>,
@@ -303,7 +303,7 @@ index 55675c68..fc519769 100644
 @@ -865,6 +999,17 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
          Ok(())
      }
- 
+
 +    fn write_num_workgroups_for_linear_indexing(&mut self) -> Result<String, Error> {
 +        if self.options.special_constants_binding.is_none() {
 +            return Err(Error::Unimplemented(
@@ -342,7 +342,7 @@ index 55675c68..fc519769 100644
 @@ -4641,6 +4789,47 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
      }
  }
- 
+
 +#[cfg(test)]
 +mod linear_indexing_tests {
 +    use super::*;
@@ -394,10 +394,10 @@ index 24b3ec83..326bef77 100644
 @@ -24,7 +24,6 @@ pub mod spv;
  #[cfg(wgsl_out)]
  pub mod wgsl;
- 
+
 -#[cfg(any(hlsl_out, msl_out, spv_out, glsl_out))]
  pub mod pipeline_constants;
- 
+
  #[cfg(any(hlsl_out, glsl_out))]
 diff --git a/naga/src/back/msl/mod.rs b/naga/src/back/msl/mod.rs
 index 39b508df..21df1d2e 100644
@@ -431,7 +431,7 @@ index 3eaa14e6..64bb5a21 100644
                          self.put_block(level.next(), block, context)?;
 @@ -7255,12 +7258,51 @@ template <typename A>
              }
- 
+
              let mut local_invocation_id = None;
 +            let needs_global_invocation_index =
 +                flattened_arguments.iter().any(|(_, _, binding)| {
@@ -454,7 +454,7 @@ index 3eaa14e6..64bb5a21 100644
 +                needs_workgroup_index.then(|| self.namer.call("linear_workgroup_id"));
 +            let num_workgroups_name = (needs_global_invocation_index || needs_workgroup_index)
 +                .then(|| self.namer.call("linear_num_workgroups"));
- 
+
              // Then pass the remaining arguments not included in the varyings
              // struct.
              for &(ref name_key, ty, binding) in flattened_arguments.iter() {
@@ -484,7 +484,7 @@ index 3eaa14e6..64bb5a21 100644
 @@ -7297,6 +7339,28 @@ template <typename A>
                  writeln!(self.out)?;
              }
- 
+
 +            if let Some(name) = &global_invocation_id_name {
 +                writeln!(
 +                    self.out,
@@ -509,11 +509,11 @@ index 3eaa14e6..64bb5a21 100644
 +
              let need_workgroup_variables_initialization =
                  self.need_workgroup_variables_initialization(options, ep, module, fun_info);
- 
+
 @@ -7563,6 +7627,76 @@ template <typename A>
              // end of the entry point argument list
              writeln!(self.out, ") {{")?;
- 
+
 +            let workgroup_size = ep.workgroup_size;
 +            for (name_key, _, binding) in &flattened_arguments {
 +                let name = match *name_key {
@@ -590,7 +590,7 @@ index 3eaa14e6..64bb5a21 100644
 @@ -8150,6 +8284,55 @@ mod workgroup_mem_init {
      }
  }
- 
+
 +#[cfg(test)]
 +mod linear_indexing_tests {
 +    #[test]
@@ -650,19 +650,19 @@ index 6e86ee36..6842059f 100644
 @@ -5,7 +5,7 @@ use alloc::{
  };
  use core::mem;
- 
+
 -use hashbrown::HashSet;
 +use hashbrown::{HashMap, HashSet};
  use thiserror::Error;
- 
+
  use super::PipelineConstants;
 @@ -142,6 +142,8 @@ pub fn process_overrides<'a>(
- 
+
      let mut global_expression_kind_tracker = crate::proc::ExpressionKindTracker::new();
      let mut layouter = crate::proc::Layouter::default();
 +    let skipped_global_expressions =
 +        find_short_circuited_global_expressions(&module, pipeline_constants);
- 
+
      // An iterator through the original overrides table, consumed in
      // approximate tandem with the global expressions.
 @@ -178,6 +180,18 @@ pub fn process_overrides<'a>(
@@ -687,7 +687,7 @@ index 6e86ee36..6842059f 100644
 @@ -285,6 +299,143 @@ pub fn process_overrides<'a>(
      revalidate(module)
  }
- 
+
 +fn find_short_circuited_global_expressions(
 +    module: &Module,
 +    pipeline_constants: &PipelineConstants,
@@ -854,7 +854,7 @@ index 6e86ee36..6842059f 100644
      let mut adjusted_local_expressions = HandleVec::with_capacity(function.expressions.len());
 @@ -447,6 +615,15 @@ fn process_function(
      );
- 
+
      for (old_h, mut expr, span) in expressions.drain() {
 +        if skipped_expressions.contains(&old_h) {
 +            // Keep the old-to-new handle table aligned. The branch using this
@@ -879,10 +879,10 @@ index 6e86ee36..6842059f 100644
 +            function.named_expressions.insert(adjusted, name);
 +        }
      }
- 
+
      Ok(())
  }
- 
+
 +fn global_bool_value(module: &Module, expression: Handle<Expression>) -> Option<bool> {
 +    match module.global_expressions[expression] {
 +        Expression::Literal(Literal::Bool(value)) => Some(value),
@@ -1130,7 +1130,7 @@ index f83d8920..8fe7f080 100644
 +                } => {
                      let scope_id = self.gen_id();
                      self.function.consume(block, Instruction::branch(scope_id));
- 
+
 diff --git a/naga/src/back/spv/writer.rs b/naga/src/back/spv/writer.rs
 index 5fc74350..3a88b70f 100644
 --- a/naga/src/back/spv/writer.rs
@@ -1138,7 +1138,7 @@ index 5fc74350..3a88b70f 100644
 @@ -1186,6 +1186,146 @@ impl Writer {
          Ok(())
      }
- 
+
 +    fn write_synthetic_compute_input(
 +        &mut self,
 +        builtin: spirv::BuiltIn,
@@ -1285,7 +1285,7 @@ index 5fc74350..3a88b70f 100644
 @@ -1217,6 +1357,51 @@ impl Writer {
          let mut local_invocation_index_var_id = None;
          let mut local_invocation_index_id = None;
- 
+
 +        let has_entry_builtin = |built_in| {
 +            ir_function.arguments.iter().any(|argument| {
 +                argument.binding == Some(crate::Binding::BuiltIn(built_in))
@@ -1410,7 +1410,7 @@ index 5fc74350..3a88b70f 100644
 -                        local_invocation_index_var_id = Some(varying_id);
 +                        local_invocation_index_var_id = varying_id_for_argument;
                      }
- 
+
                      id
 @@ -1259,22 +1481,63 @@ impl Writer {
                          let type_id = self.get_handle_type_id(member.ty);
@@ -1672,7 +1672,7 @@ index f8408695..d58ef645 100644
              };
              let expr_span = self.get_expression_span(expr);
 diff --git a/naga/src/front/wgsl/lower/mod.rs b/naga/src/front/wgsl/lower/mod.rs
-index e7fb73e8..8de3e61a 100644
+index e7fb73e8..716ac381 100644
 --- a/naga/src/front/wgsl/lower/mod.rs
 +++ b/naga/src/front/wgsl/lower/mod.rs
 @@ -3,6 +3,7 @@ use alloc::{
@@ -1717,7 +1717,80 @@ index e7fb73e8..8de3e61a 100644
                  let load = ir::Expression::Load { pointer };
                  let span = self.get_expression_span(pointer);
                  self.append_expression(load, span)
-@@ -1617,6 +1629,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1097,6 +1109,55 @@ enum Components {
+     },
+ }
+
++enum SwizzleAssignmentPathPart<'a> {
++    Components(Vec<u32>),
++    Index(Handle<ast::Expression<'a>>),
++}
++
++fn collect_swizzle_assignment_path<'a>(
++    expr: Handle<ast::Expression<'a>>,
++    ast_expressions: &Arena<ast::Expression<'a>>,
++    parts: &mut Vec<SwizzleAssignmentPathPart<'a>>,
++) -> Handle<ast::Expression<'a>> {
++    match ast_expressions[expr] {
++        ast::Expression::Member { base, field } => {
++            let start = parts.len();
++            let root = collect_swizzle_assignment_path(base, ast_expressions, parts);
++            let has_swizzle_base = parts.len() > start;
++            match Components::new(field.name, field.span) {
++                Ok(Components::Single(index)) if has_swizzle_base => {
++                    parts.push(SwizzleAssignmentPathPart::Components(vec![index]));
++                    root
++                }
++                Ok(Components::Swizzle { size, pattern }) => {
++                    parts.push(SwizzleAssignmentPathPart::Components(
++                        pattern[..size as usize]
++                            .iter()
++                            .map(|component| *component as u32)
++                            .collect(),
++                    ));
++                    root
++                }
++                _ => {
++                    parts.truncate(start);
++                    expr
++                }
++            }
++        }
++        ast::Expression::Index { base, index } => {
++            let start = parts.len();
++            let root = collect_swizzle_assignment_path(base, ast_expressions, parts);
++            if parts.len() > start {
++                parts.push(SwizzleAssignmentPathPart::Index(index));
++                root
++            } else {
++                expr
++            }
++        }
++        _ => expr,
++    }
++}
++
+ impl Components {
+     const fn letter_component(letter: char) -> Option<ir::SwizzleComponent> {
+         use ir::SwizzleComponent as Sc;
+@@ -1256,11 +1317,15 @@ impl From<bool> for MustUse {
+
+ pub struct Lowerer<'source, 'temp> {
+     index: &'temp Index<'source>,
++    swizzle_assignment_enabled: bool,
+ }
+
+ impl<'source, 'temp> Lowerer<'source, 'temp> {
+     pub const fn new(index: &'temp Index<'source>) -> Self {
+-        Self { index }
++        Self {
++            index,
++            swizzle_assignment_enabled: true,
++        }
+     }
+
+     pub fn lower(&mut self, tu: ast::TranslationUnit<'source>) -> Result<'source, ir::Module> {
+@@ -1617,6 +1682,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              typifier: &mut typifier,
              layouter: ctx.layouter,
              function: &mut function,
@@ -1725,7 +1798,7 @@ index e7fb73e8..8de3e61a 100644
              named_expressions: &mut named_expressions,
              module: ctx.module,
              local_expression_kind_tracker: &mut local_expression_kind_tracker,
-@@ -1779,11 +1792,36 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1779,11 +1845,36 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          ctx: &mut StatementContext<'source, '_, '_>,
      ) -> Result<'source, ir::Block> {
          let mut block = ir::Block::default();
@@ -1740,11 +1813,11 @@ index e7fb73e8..8de3e61a 100644
 +            )
 +        };
 +        ctx.diagnostic_filter_leaf = diagnostic_filter_leaf;
- 
+
          for stmt in b.stmts.iter() {
              self.statement(stmt, &mut block, is_inside_loop, ctx)?;
          }
- 
+
 +        ctx.diagnostic_filter_leaf = parent_filter_leaf;
 +
 +        if !b.diagnostic_filters.is_empty() {
@@ -1761,8 +1834,8 @@ index e7fb73e8..8de3e61a 100644
 +
          Ok(block)
      }
- 
-@@ -1793,6 +1831,39 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+
+@@ -1793,6 +1884,39 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          block: &mut ir::Block,
          is_inside_loop: bool,
          ctx: &mut StatementContext<'source, '_, '_>,
@@ -1802,7 +1875,7 @@ index e7fb73e8..8de3e61a 100644
      ) -> Result<'source, ()> {
          let out = match stmt.kind {
              ast::StatementKind::Block(ref block) => {
-@@ -1827,9 +1898,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1827,9 +1951,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      // distinguish whether override-sized is allowed. The error ought to use
                      // the type's span, but `module.types.get_span(ty)` is `Span::UNDEFINED`
                      // (see <https://github.com/gfx-rs/wgpu/issues/7951>).
@@ -1814,10 +1887,10 @@ index e7fb73e8..8de3e61a 100644
                      {
                          return Err(Box::new(Error::TypeNotConstructible(l.name.span)));
                      }
-@@ -1839,19 +1910,62 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1839,19 +1963,62 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      let initializer =
                          initializer.expect("type_and_init did not return an initializer");
- 
+
 -                    // The WGSL spec says that any expression that refers to a
 -                    // `let`-bound variable is not a const expression. This
 -                    // affects when errors must be reported, so we can't even
@@ -1887,10 +1960,10 @@ index e7fb73e8..8de3e61a 100644
 +                        ctx.named_expressions
 +                            .insert(initializer, (l.name.name.to_string(), l.name.span));
 +                    }
- 
+
                      return Ok(());
                  }
-@@ -1971,6 +2085,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1971,6 +2138,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              ast::StatementKind::Switch {
                  selector,
                  ref cases,
@@ -1898,10 +1971,10 @@ index e7fb73e8..8de3e61a 100644
              } => {
                  let mut emitter = proc::Emitter::default();
                  emitter.start(&ctx.function.expressions);
-@@ -2021,9 +2136,34 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2021,9 +2189,34 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      .next()
                      .expect("First element should be selector expression");
- 
+
 +                let parent_filter_leaf = ctx.diagnostic_filter_leaf;
 +                let switch_filter_leaf = if body_diagnostic_filters.is_empty() {
 +                    parent_filter_leaf
@@ -1933,7 +2006,7 @@ index e7fb73e8..8de3e61a 100644
                          Ok(ir::SwitchCase {
                              value: match case.value {
                                  ast::SwitchValue::Expr(expr) => {
-@@ -2047,12 +2187,14 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2047,12 +2240,14 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                                  }
                                  ast::SwitchValue::Default => ir::SwitchValue::Default,
                              },
@@ -1943,15 +2016,378 @@ index e7fb73e8..8de3e61a 100644
                          })
                      })
                      .collect::<Result<_>>()?;
- 
+
 +                ctx.diagnostic_filter_leaf = parent_filter_leaf;
 +
                  ir::Statement::Switch { selector, cases }
              }
              ast::StatementKind::Loop {
-@@ -2559,6 +2701,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2125,6 +2320,362 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+                 op,
+                 value,
+             } => {
++                // WGSL swizzle assignment reads the complete vector after
++                // evaluating the RHS, then writes the complete vector once.
++                if self.swizzle_assignment_enabled {
++                    let mut path = Vec::new();
++                    let root =
++                        collect_swizzle_assignment_path(ast_target, ctx.ast_expressions, &mut path);
++                    if !path.is_empty() {
++                        let target_span = ctx.ast_expressions.get_span(ast_target);
++                        let index_spans: Vec<_> = path
++                            .iter()
++                            .filter_map(|part| match part {
++                                SwizzleAssignmentPathPart::Index(expr) => {
++                                    Some(ctx.ast_expressions.get_span(*expr))
++                                }
++                                SwizzleAssignmentPathPart::Components(_) => None,
++                            })
++                            .collect();
++                        let mut index_spans = index_spans.into_iter();
++                        let mut emitter = proc::Emitter::default();
++                        emitter.start(&ctx.function.expressions);
++                        let mut ectx = ctx.as_expression(block, &mut emitter);
++                        let mut target = self.expression_for_reference(root, &mut ectx)?;
++                        if let Typed::Plain(handle) = target {
++                            if resolve_inner!(ectx, handle).pointer_space().is_some() {
++                                target = Typed::Reference(handle);
++                            }
++                        }
++                        if let Typed::Reference(pointer) = target {
++                            let vector_ty = match *resolve_inner!(ectx, pointer) {
++                                ir::TypeInner::Pointer { base, .. } => base,
++                                _ => {
++                                    return Err(Box::new(Error::NotReference(
++                                        "swizzle assignment target",
++                                        target_span,
++                                    )))
++                                }
++                            };
++                            let (vector_size, scalar) = match ectx.module.types[vector_ty].inner {
++                                ir::TypeInner::Vector { size, scalar } => (size, scalar),
++                                _ => return Err(Box::new(Error::BadAccessor(target_span))),
++                            };
++                            let mut mapping: Vec<u32> = (0..vector_size as u32).collect();
++                            let mut dynamic_selection = None;
++                            for part in path {
++                                match part {
++                                    SwizzleAssignmentPathPart::Components(components) => {
++                                        if components
++                                            .iter()
++                                            .any(|component| *component as usize >= mapping.len())
++                                        {
++                                            return Err(Box::new(Error::UnexpectedComponents(
++                                                target_span,
++                                            )));
++                                        }
++                                        mapping = components
++                                            .into_iter()
++                                            .map(|component| mapping[component as usize])
++                                            .collect();
++                                    }
++                                    SwizzleAssignmentPathPart::Index(index_expr) => {
++                                        let index_span = index_spans.next().unwrap();
++                                        let index = self.expression(index_expr, &mut ectx)?;
++                                        match ectx.get_const_val::<u32>(index) {
++                                            Ok(index) => {
++                                                let mapped =
++                                                    mapping.get(index as usize).copied().ok_or(
++                                                        Error::UnexpectedComponents(target_span),
++                                                    )?;
++                                                mapping = vec![mapped];
++                                            }
++                                            Err(proc::ConstValueError::Negative) => {
++                                                return Err(Box::new(Error::ExpectedNonNegative(
++                                                    index_span,
++                                                )))
++                                            }
++                                            Err(_) => {
++                                                if dynamic_selection.is_some() {
++                                                    return Err(Box::new(
++                                                        Error::UnexpectedComponents(target_span),
++                                                    ));
++                                                }
++                                                dynamic_selection = Some((index, mapping.clone()));
++                                            }
++                                        }
++                                    }
++                                }
++                            }
++                            let selection_len = if dynamic_selection.is_some() {
++                                1
++                            } else {
++                                mapping.len()
++                            };
++                            let mut seen = [false; 4];
++                            for &component in &mapping {
++                                let index = component as usize;
++                                if index >= vector_size as usize
++                                    || (dynamic_selection.is_none() && seen[index])
++                                {
++                                    return Err(Box::new(Error::UnexpectedComponents(target_span)));
++                                }
++                                seen[index] = true;
++                            }
++
++                            let op_assign = if let Some(op) = op {
++                                let old_vector = ectx.append_expression(
++                                    ir::Expression::Load { pointer },
++                                    stmt.span,
++                                )?;
++                                let old_selection = if let Some((index, selection)) =
++                                    dynamic_selection.as_ref()
++                                {
++                                    let selected = if selection.len() == 1 {
++                                        old_vector
++                                    } else {
++                                        let size = match selection.len() {
++                                            2 => ir::VectorSize::Bi,
++                                            3 => ir::VectorSize::Tri,
++                                            4 => ir::VectorSize::Quad,
++                                            _ => unreachable!(),
++                                        };
++                                        let mut pattern = [ir::SwizzleComponent::X; 4];
++                                        for (dst, &src) in pattern.iter_mut().zip(selection.iter())
++                                        {
++                                            *dst = ir::SwizzleComponent::XYZW[src as usize];
++                                        }
++                                        ectx.append_expression(
++                                            ir::Expression::Swizzle {
++                                                size,
++                                                vector: old_vector,
++                                                pattern,
++                                            },
++                                            stmt.span,
++                                        )?
++                                    };
++                                    ectx.append_expression(
++                                        ir::Expression::Access {
++                                            base: selected,
++                                            index: *index,
++                                        },
++                                        stmt.span,
++                                    )?
++                                } else if selection_len == 1 {
++                                    ectx.append_expression(
++                                        ir::Expression::AccessIndex {
++                                            base: old_vector,
++                                            index: mapping[0],
++                                        },
++                                        stmt.span,
++                                    )?
++                                } else {
++                                    let size = match selection_len {
++                                        2 => ir::VectorSize::Bi,
++                                        3 => ir::VectorSize::Tri,
++                                        4 => ir::VectorSize::Quad,
++                                        _ => unreachable!(),
++                                    };
++                                    let mut pattern = [ir::SwizzleComponent::X; 4];
++                                    for (dst, &src) in pattern.iter_mut().zip(mapping.iter()) {
++                                        *dst = ir::SwizzleComponent::XYZW[src as usize];
++                                    }
++                                    ectx.append_expression(
++                                        ir::Expression::Swizzle {
++                                            size,
++                                            vector: old_vector,
++                                            pattern,
++                                        },
++                                        stmt.span,
++                                    )?
++                                };
++                                Some((op, old_selection))
++                            } else {
++                                None
++                            };
++                            let value = self.expression_for_abstract(value, &mut ectx)?;
++                            let value_scalar = if matches!(
++                                op,
++                                Some(
++                                    ir::BinaryOperator::ShiftLeft | ir::BinaryOperator::ShiftRight
++                                )
++                            ) {
++                                ir::Scalar::U32
++                            } else {
++                                scalar
++                            };
++                            let actual_type = resolve_inner!(ectx, value);
++                            let actual_size = match actual_type {
++                                ir::TypeInner::Scalar(_) => 1,
++                                ir::TypeInner::Vector { size, .. } => *size as usize,
++                                _ => 0,
++                            };
++                            if actual_size != selection_len {
++                                return Err(Box::new(Error::InitializationTypeMismatch {
++                                    name: target_span,
++                                    expected: format!("value with {selection_len} component(s)"),
++                                    got: ectx.type_resolution_to_string(&ectx.typifier()[value]),
++                                }));
++                            }
++                            let value_inner = if selection_len == 1 {
++                                ir::TypeInner::Scalar(value_scalar)
++                            } else {
++                                let size = match selection_len {
++                                    2 => ir::VectorSize::Bi,
++                                    3 => ir::VectorSize::Tri,
++                                    4 => ir::VectorSize::Quad,
++                                    _ => unreachable!(),
++                                };
++                                ir::TypeInner::Vector {
++                                    size,
++                                    scalar: value_scalar,
++                                }
++                            };
++                            let mut value = ectx.try_automatic_conversions(
++                                value,
++                                &proc::TypeResolution::Value(value_inner),
++                                target_span,
++                            )?;
++                            let value = if let Some((op, mut left)) = op_assign {
++                                ectx.binary_op_splat(op, &mut left, &mut value)?;
++                                ectx.append_expression(
++                                    ir::Expression::Binary {
++                                        op,
++                                        left,
++                                        right: value,
++                                    },
++                                    stmt.span,
++                                )?
++                            } else {
++                                value
++                            };
++                            let old_vector = ectx
++                                .append_expression(ir::Expression::Load { pointer }, stmt.span)?;
++                            let mut components = Vec::with_capacity(vector_size as usize);
++                            for index in 0..vector_size as u32 {
++                                let source = mapping
++                                    .iter()
++                                    .position(|component| *component == index)
++                                    .map(|rhs_index| {
++                                        if let Some((selector, selection)) =
++                                            dynamic_selection.as_ref()
++                                        {
++                                            let selector_kind =
++                                                match *resolve_inner!(ectx, *selector) {
++                                                    ir::TypeInner::Scalar(scalar)
++                                                        if scalar.kind == ir::ScalarKind::Sint =>
++                                                    {
++                                                        ir::ScalarKind::Sint
++                                                    }
++                                                    ir::TypeInner::Scalar(scalar)
++                                                        if scalar.kind == ir::ScalarKind::Uint =>
++                                                    {
++                                                        ir::ScalarKind::Uint
++                                                    }
++                                                    _ => {
++                                                        return Err(Box::new(Error::BadAccessor(
++                                                            target_span,
++                                                        )))
++                                                    }
++                                                };
++                                            let rhs_component = value;
++                                            let mut condition = None;
++                                            for (position, component) in
++                                                selection.iter().enumerate()
++                                            {
++                                                if *component != index {
++                                                    continue;
++                                                }
++                                                let literal = match selector_kind {
++                                                    ir::ScalarKind::Sint => {
++                                                        ir::Literal::I32(position as i32)
++                                                    }
++                                                    _ => ir::Literal::U32(position as u32),
++                                                };
++                                                let literal = ectx.append_expression(
++                                                    ir::Expression::Literal(literal),
++                                                    stmt.span,
++                                                )?;
++                                                let next = ectx.append_expression(
++                                                    ir::Expression::Binary {
++                                                        op: ir::BinaryOperator::Equal,
++                                                        left: *selector,
++                                                        right: literal,
++                                                    },
++                                                    stmt.span,
++                                                )?;
++                                                condition = Some(match condition {
++                                                    Some(previous) => ectx.append_expression(
++                                                        ir::Expression::Binary {
++                                                            op: ir::BinaryOperator::LogicalOr,
++                                                            left: previous,
++                                                            right: next,
++                                                        },
++                                                        stmt.span,
++                                                    )?,
++                                                    None => next,
++                                                });
++                                            }
++                                            let condition = condition.unwrap();
++                                            let old_component = ectx.append_expression(
++                                                ir::Expression::AccessIndex {
++                                                    base: old_vector,
++                                                    index,
++                                                },
++                                                stmt.span,
++                                            )?;
++                                            ectx.append_expression(
++                                                ir::Expression::Select {
++                                                    condition,
++                                                    accept: rhs_component,
++                                                    reject: old_component,
++                                                },
++                                                stmt.span,
++                                            )
++                                        } else if selection_len == 1 {
++                                            Ok(value)
++                                        } else {
++                                            ectx.append_expression(
++                                                ir::Expression::AccessIndex {
++                                                    base: value,
++                                                    index: rhs_index as u32,
++                                                },
++                                                stmt.span,
++                                            )
++                                        }
++                                    });
++                                let component = match source {
++                                    Some(component) => component?,
++                                    None => ectx.append_expression(
++                                        ir::Expression::AccessIndex {
++                                            base: old_vector,
++                                            index,
++                                        },
++                                        stmt.span,
++                                    )?,
++                                };
++                                components.push(component);
++                            }
++                            let updated = ectx.append_expression(
++                                ir::Expression::Compose {
++                                    ty: vector_ty,
++                                    components,
++                                },
++                                stmt.span,
++                            )?;
++                            block.extend(emitter.finish(&ctx.function.expressions));
++                            block.push(
++                                ir::Statement::Store {
++                                    pointer,
++                                    value: updated,
++                                },
++                                stmt.span,
++                            );
++                            return Ok(());
++                        }
++                    }
++                }
++
+                 let mut emitter = proc::Emitter::default();
+                 emitter.start(&ctx.function.expressions);
+                 let target_span = ctx.ast_expressions.get_span(ast_target);
+@@ -2559,6 +3110,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          );
- 
+
          if ctx.is_runtime() {
 +            let left_val: Option<bool> = ctx.get_const_val(left).ok();
 +            if left_val.is_some_and(|left_val| {
@@ -1978,7 +2414,7 @@ index e7fb73e8..8de3e61a 100644
              // To simulate short-circuiting behavior, we want to generate IR
              // like the following for `&&`. For `||`, the condition is `!_lhs`
              // and the else value is `true`.
-@@ -2649,13 +2813,23 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2649,13 +3222,23 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                  op == crate::BinaryOperator::LogicalAnd && !left_val
                      || op == crate::BinaryOperator::LogicalOr && left_val
              }) {
@@ -2006,13 +2442,13 @@ index e7fb73e8..8de3e61a 100644
 +                        return Ok(Typed::Plain(crate::Expression::Binary { op, left, right }));
 +                    }
 +                }
- 
+
                  Ok(Typed::Plain(ctx.get(left).clone()))
              } else {
-@@ -2672,6 +2846,42 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2672,6 +3255,42 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          }
      }
- 
+
 +    fn validate_short_circuited_type_arguments(
 +        &mut self,
 +        root: Handle<ast::Expression<'source>>,
@@ -2052,14 +2488,14 @@ index e7fb73e8..8de3e61a 100644
      fn type_expression(
          &mut self,
          expr: Handle<ast::Expression<'source>>,
-@@ -3007,9 +3217,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3007,9 +3626,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
          } else if let Some((axis, ctrl)) = conv::map_derivative(function_name) {
              let mut args = ctx.prepare_args(arguments, 1, function_span);
 -            let expr = self.expression(args.next()?, ctx)?;
 +            let mut expr = self.expression_for_abstract(args.next()?, ctx)?;
              args.finish()?;
- 
+
 +            let scalar = match resolve_inner!(ctx, expr) {
 +                ir::TypeInner::Scalar(scalar) | ir::TypeInner::Vector { scalar, .. } => {
 +                    Some(scalar)
@@ -2103,7 +2539,7 @@ index 40230242..1b2347dd 100644
 @@ -1,7 +1,7 @@
  use alloc::vec::Vec;
  use core::hash::Hash;
- 
+
 -use crate::diagnostic_filter::DiagnosticFilterNode;
 +use crate::diagnostic_filter::{DiagnosticFilterMap, DiagnosticFilterNode};
  use crate::front::wgsl::parse::directive::enable_extension::EnableExtensions;
@@ -2133,14 +2569,14 @@ index 40230242..1b2347dd 100644
      pub stmts: Vec<Statement<'a>>,
 +    pub diagnostic_filters: DiagnosticFilterMap,
  }
- 
+
  #[derive(Debug)]
  pub struct Statement<'a> {
      pub kind: StatementKind<'a>,
      pub span: Span,
 +    pub diagnostic_filters: DiagnosticFilterMap,
  }
- 
+
  #[derive(Debug)]
 @@ -336,6 +338,7 @@ pub enum StatementKind<'a> {
      Switch {
@@ -2167,10 +2603,10 @@ index 775a3972..b741475b 100644
          // subgroup
          "num_subgroups" => crate::BuiltIn::NumSubgroups,
 diff --git a/naga/src/front/wgsl/parse/directive/language_extension.rs b/naga/src/front/wgsl/parse/directive/language_extension.rs
-index c4b003ac..36fb63e5 100644
+index c4b003ac..c48f5ba8 100644
 --- a/naga/src/front/wgsl/parse/directive/language_extension.rs
 +++ b/naga/src/front/wgsl/parse/directive/language_extension.rs
-@@ -17,6 +17,13 @@ impl LanguageExtension {
+@@ -17,6 +17,14 @@ impl LanguageExtension {
      const PACKED4X8_INTEGER_DOT_PRODUCT: &'static str = "packed_4x8_integer_dot_product";
      const UNRESTRICTED_POINTER_PARAMETERS: &'static str = "unrestricted_pointer_parameters";
      const POINTER_COMPOSITE_ACCESS: &'static str = "pointer_composite_access";
@@ -2181,10 +2617,11 @@ index c4b003ac..36fb63e5 100644
 +    const TEXTURE_AND_SAMPLER_LET: &'static str = "texture_and_sampler_let";
 +    const LINEAR_INDEXING: &'static str = "linear_indexing";
 +    const UNIFORM_BUFFER_STANDARD_LAYOUT: &'static str = "uniform_buffer_standard_layout";
- 
++    const SWIZZLE_ASSIGNMENT: &'static str = "swizzle_assignment";
+
      /// Convert from a sentinel word in WGSL into its associated [`LanguageExtension`], if possible.
      pub fn from_ident(s: &str) -> Option<Self> {
-@@ -28,11 +35,28 @@ impl LanguageExtension {
+@@ -28,11 +36,31 @@ impl LanguageExtension {
                  Self::Implemented(ImplementedLanguageExtension::Packed4x8IntegerDotProduct)
              }
              Self::UNRESTRICTED_POINTER_PARAMETERS => {
@@ -2211,10 +2648,13 @@ index c4b003ac..36fb63e5 100644
 +            Self::UNIFORM_BUFFER_STANDARD_LAYOUT => {
 +                Self::Implemented(ImplementedLanguageExtension::UniformBufferStandardLayout)
 +            }
++            Self::SWIZZLE_ASSIGNMENT => {
++                Self::Implemented(ImplementedLanguageExtension::SwizzleAssignment)
++            }
              _ => return None,
          })
      }
-@@ -57,6 +81,14 @@ pub enum ImplementedLanguageExtension {
+@@ -57,6 +85,15 @@ pub enum ImplementedLanguageExtension {
      ReadOnlyAndReadWriteStorageTextures,
      Packed4x8IntegerDotProduct,
      PointerCompositeAccess,
@@ -2226,10 +2666,11 @@ index c4b003ac..36fb63e5 100644
 +    UnrestrictedPointerParameters,
 +    LinearIndexing,
 +    UniformBufferStandardLayout,
++    SwizzleAssignment,
  }
- 
+
  impl ImplementedLanguageExtension {
-@@ -65,6 +97,14 @@ impl ImplementedLanguageExtension {
+@@ -65,6 +102,15 @@ impl ImplementedLanguageExtension {
          Self::ReadOnlyAndReadWriteStorageTextures,
          Self::Packed4x8IntegerDotProduct,
          Self::PointerCompositeAccess,
@@ -2241,10 +2682,11 @@ index c4b003ac..36fb63e5 100644
 +        Self::UnrestrictedPointerParameters,
 +        Self::LinearIndexing,
 +        Self::UniformBufferStandardLayout,
++        Self::SwizzleAssignment,
      ];
- 
+
      /// Returns slice of all variants of [`ImplementedLanguageExtension`].
-@@ -84,6 +124,24 @@ impl ImplementedLanguageExtension {
+@@ -84,6 +130,27 @@ impl ImplementedLanguageExtension {
              ImplementedLanguageExtension::PointerCompositeAccess => {
                  LanguageExtension::POINTER_COMPOSITE_ACCESS
              }
@@ -2265,6 +2707,9 @@ index c4b003ac..36fb63e5 100644
 +            ImplementedLanguageExtension::LinearIndexing => LanguageExtension::LINEAR_INDEXING,
 +            ImplementedLanguageExtension::UniformBufferStandardLayout => {
 +                LanguageExtension::UNIFORM_BUFFER_STANDARD_LAYOUT
++            }
++            ImplementedLanguageExtension::SwizzleAssignment => {
++                LanguageExtension::SWIZZLE_ASSIGNMENT
 +            }
          }
      }
@@ -2289,7 +2734,7 @@ index e11d1815..35542f54 100644
 @@ -329,7 +335,10 @@ fn consume_token(
                      let mut depth = 1;
                      let mut prev = next_c;
- 
+
 -                    for c in &mut chars {
 +                    while let Some(c) = chars.next() {
 +                        if c == '\0' {
@@ -2301,7 +2746,7 @@ index e11d1815..35542f54 100644
 @@ -360,7 +369,7 @@ fn consume_token(
                          }
                      }
- 
+
 -                    (Token::End, "")
 +                    (Token::Unknown('/'), og_chars)
                  }
@@ -2320,7 +2765,7 @@ index e11d1815..35542f54 100644
 +            Token::Number(Ok(Number::F16(f16::from_f32(12.5)))),
          ],
      );
- 
+
 @@ -896,6 +903,16 @@ fn test_numbers() {
              Token::Number(Err(NumberError::NotRepresentable)),
          ],
@@ -2336,7 +2781,7 @@ index e11d1815..35542f54 100644
 +        ],
 +    );
  }
- 
+
  #[test]
 diff --git a/naga/src/front/wgsl/parse/mod.rs b/naga/src/front/wgsl/parse/mod.rs
 index 7da8f4db..8d44da03 100644
@@ -2372,7 +2817,7 @@ index 7da8f4db..8d44da03 100644
              span,
 +            diagnostic_filters: DiagnosticFilterMap::new(),
          });
- 
+
          self.pop_rule_span(lexer);
 @@ -1236,6 +1240,7 @@ impl Parser {
          block.stmts.push(ast::Statement {
@@ -2380,12 +2825,12 @@ index 7da8f4db..8d44da03 100644
              span,
 +            diagnostic_filters: DiagnosticFilterMap::new(),
          });
- 
+
          Ok(())
 @@ -1251,6 +1256,22 @@ impl Parser {
          self.track_recursion(|this| {
              this.push_rule_span(Rule::Statement, lexer);
- 
+
 +            let mut diagnostic_filters = DiagnosticFilterMap::new();
 +            while lexer.next_if(Token::Attribute) {
 +                let (name, name_span) = lexer.next_ident_with_span()?;
@@ -2422,7 +2867,7 @@ index 7da8f4db..8d44da03 100644
                      this.pop_rule_span(lexer);
                      return Ok(());
 @@ -1271,6 +1296,12 @@ impl Parser {
- 
+
              let kind = match lexer.next() {
                  (Token::Separator(';'), _) => {
 +                    if !diagnostic_filters.is_empty() {
@@ -2441,7 +2886,7 @@ index 7da8f4db..8d44da03 100644
 +                            diagnostic_filters: DiagnosticFilterMap::new(),
                          })
                      }
- 
+
 @@ -1333,6 +1365,21 @@ impl Parser {
                  }
                  (Token::Word("switch"), _) => {
@@ -2467,7 +2912,7 @@ index 7da8f4db..8d44da03 100644
 @@ -1392,7 +1439,11 @@ impl Parser {
                          }
                      }
- 
+
 -                    ast::StatementKind::Switch { selector, cases }
 +                    ast::StatementKind::Switch {
 +                        selector,
@@ -2483,7 +2928,7 @@ index 7da8f4db..8d44da03 100644
                          span,
 +                        diagnostic_filters: DiagnosticFilterMap::new(),
                      });
- 
+
                      body.stmts.push(ast::Statement {
 @@ -1413,12 +1465,14 @@ impl Parser {
                              reject,
@@ -2491,14 +2936,14 @@ index 7da8f4db..8d44da03 100644
                          span,
 +                        diagnostic_filters: DiagnosticFilterMap::new(),
                      });
- 
+
                      let (block, span) = this.block(lexer, ctx, brace_nesting_level)?;
                      body.stmts.push(ast::Statement {
                          kind: ast::StatementKind::Block(block),
                          span,
 +                        diagnostic_filters: DiagnosticFilterMap::new(),
                      });
- 
+
                      ast::StatementKind::Loop {
 @@ -1455,6 +1509,7 @@ impl Parser {
                          reject.stmts.push(ast::Statement {
@@ -2515,14 +2960,14 @@ index 7da8f4db..8d44da03 100644
 +                            diagnostic_filters: DiagnosticFilterMap::new(),
                          });
                      };
- 
+
 @@ -1483,6 +1539,7 @@ impl Parser {
                      body.stmts.push(ast::Statement {
                          kind: ast::StatementKind::Block(block),
                          span,
 +                        diagnostic_filters: DiagnosticFilterMap::new(),
                      });
- 
+
                      ctx.local_table.pop_scope();
 @@ -1527,6 +1584,12 @@ impl Parser {
                      ast::StatementKind::ConstAssert(condition)
@@ -2540,7 +2985,7 @@ index 7da8f4db..8d44da03 100644
 @@ -1540,8 +1603,26 @@ impl Parser {
                  }
              };
- 
+
 +            if !diagnostic_filters.is_empty()
 +                && !matches!(
 +                    &kind,
@@ -2562,13 +3007,13 @@ index 7da8f4db..8d44da03 100644
 +                span,
 +                diagnostic_filters,
 +            });
- 
+
              Ok(())
          })
 @@ -1557,6 +1638,21 @@ impl Parser {
          let mut continuing = ast::Block::default();
          let mut break_if = None;
- 
+
 +        while lexer.next_if(Token::Attribute) {
 +            let (name, name_span) = lexer.next_ident_with_span()?;
 +            if DirectiveKind::from_ident(name) != Some(DirectiveKind::Diagnostic) {
@@ -2586,11 +3031,11 @@ index 7da8f4db..8d44da03 100644
 +
          let brace_span = lexer.expect_span(Token::Paren('{'))?;
          let brace_nesting_level = Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
- 
+
 @@ -1567,6 +1663,22 @@ impl Parser {
                  // Branch for the `continuing` block, this must be
                  // the last thing in the loop body
- 
+
 +                while lexer.next_if(Token::Attribute) {
 +                    let (name, name_span) = lexer.next_ident_with_span()?;
 +                    if DirectiveKind::from_ident(name) != Some(DirectiveKind::Diagnostic) {
@@ -2613,7 +3058,7 @@ index 7da8f4db..8d44da03 100644
 @@ -1656,15 +1768,6 @@ impl Parser {
          }
          self.pop_rule_span(lexer);
- 
+
 -        if !diagnostic_filters.is_empty() {
 -            return Err(Box::new(
 -                Error::DiagnosticAttributeNotYetImplementedAtParseSite {
@@ -2628,7 +3073,7 @@ index 7da8f4db..8d44da03 100644
          let mut block = ast::Block::default();
 @@ -1675,7 +1778,13 @@ impl Parser {
          ctx.local_table.pop_scope();
- 
+
          let span = self.pop_rule_span(lexer);
 -        Ok((block, span))
 +        Ok((
@@ -2639,7 +3084,7 @@ index 7da8f4db..8d44da03 100644
 +            span,
 +        ))
      }
- 
+
      fn varying_binding<'a>(
 @@ -2120,6 +2229,9 @@ impl Parser {
              }
@@ -2648,7 +3093,7 @@ index 7da8f4db..8d44da03 100644
 +                if must_use.value.is_some() {
 +                    return Err(Box::new(Error::UnknownAttribute(attrib_span)));
 +                }
- 
+
                  let mut var = self.variable_decl(lexer, &mut ctx)?;
                  var.binding = binding.take();
 @@ -2141,6 +2253,14 @@ impl Parser {
@@ -2695,7 +3140,7 @@ index c94ea1d0..8b9abe0f 100644
 @@ -28,6 +28,82 @@ fn parse_types() {
      parse_str("var t: texture_storage_3d<r32float,read>;").unwrap();
  }
- 
+
 +#[test]
 +fn texture_and_sampler_let() {
 +    let module = parse_str(
@@ -2794,7 +3239,7 @@ index c94ea1d0..8b9abe0f 100644
 @@ -801,52 +877,60 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
          );
      }
- 
+
 -    mod parse_sites_not_yet_supported {
 -        use crate::front::wgsl::assert_parse_err;
 +    mod compound_statement_scopes {
@@ -2808,7 +3253,7 @@ index c94ea1d0..8b9abe0f 100644
 +                    if matches!(accept[0], crate::Statement::DiagnosticFilterBlock { .. })
 +            ));
 +        }
- 
+
          #[test]
 -        fn user_rules() {
 -            let shader = "
@@ -2835,7 +3280,7 @@ index c94ea1d0..8b9abe0f 100644
 -  │               ^^^^^^^^^^^^^^^^^^^^^^^^^ can't use this on compound statements (yet)
 -  │
 -  = note: Let Naga maintainers know that you ran into this at <https://github.com/gfx-rs/wgpu/issues/5320>, so they can prioritize it!
- 
+
 -");
 +    mod control_statement_scopes {
 +        #[test]
@@ -2848,7 +3293,7 @@ index c94ea1d0..8b9abe0f 100644
 +                    if matches!(&block[0], crate::Statement::If { .. })
 +            ));
          }
- 
+
          #[test]
 -        fn unknown_rules() {
 -            let shader = "
@@ -2888,7 +3333,7 @@ index c94ea1d0..8b9abe0f 100644
 -
      mod directive_conflict {
          use crate::front::wgsl::assert_parse_err;
- 
+
 diff --git a/naga/src/ir/mod.rs b/naga/src/ir/mod.rs
 index f63ebf3a..2c7321d1 100644
 --- a/naga/src/ir/mod.rs
@@ -2901,7 +3346,7 @@ index f63ebf3a..2c7321d1 100644
 +    GlobalInvocationIndex,
 +    /// Read in compute shaders when the `linear_indexing` WGSL extension is supported.
 +    WorkGroupIndex,
- 
+
      /// Read in compute, task, and mesh shaders
      NumSubgroups,
 @@ -2056,6 +2060,11 @@ pub enum Statement {
@@ -2941,12 +3386,12 @@ index f14d7026..fef1c876 100644
 +                    }
 +                }
                  let right = self.check_and_get(right)?;
- 
+
                  self.binary_op(op, left, right, span)
 @@ -1921,6 +1937,183 @@ impl<'a> ConstantEvaluator<'a> {
                  result.register_as_evaluated_expr(self, span)
              }
- 
+
 +            crate::MathFunction::Determinant => {
 +                let expr = self.eval_zero_value_and_splat(arg, span)?;
 +                let (ty, components) = match self.expressions[expr] {
@@ -3160,17 +3605,17 @@ index 30ab11ae..f2324788 100644
 --- a/naga/src/valid/analyzer.rs
 +++ b/naga/src/valid/analyzer.rs
 @@ -18,7 +18,7 @@ use crate::{
- 
+
  pub type NonUniformResult = Option<Handle<crate::Expression>>;
- 
+
 -const DISABLE_UNIFORMITY_REQ_FOR_FRAGMENT_STAGE: bool = true;
 +const DISABLE_UNIFORMITY_REQ_FOR_FRAGMENT_STAGE: bool = false;
- 
+
  bitflags::bitflags! {
      /// Kinds of expressions that require uniform control flow.
 @@ -884,7 +884,7 @@ impl FunctionInfo {
          use crate::Statement as S;
- 
+
          let mut combined_uniformity = FunctionUniformity::new();
 -        for statement in statements {
 +        for (statement, statement_span) in statements.span_iter() {
@@ -3235,7 +3680,7 @@ index 3972ca1f..8dad8694 100644
 @@ -365,31 +365,36 @@ impl super::Validator {
                      }
                  }
- 
+
 -                // If index is const we can do check for non-negative index
 -                match module
 -                    .to_ctx()
@@ -3291,7 +3736,7 @@ index 3972ca1f..8dad8694 100644
 +                        }
                      }
                  }
- 
+
 @@ -486,10 +491,14 @@ impl super::Validator {
              E::LocalVariable(_handle) => ShaderStages::all(),
              E::Load { pointer } => {
@@ -3351,7 +3796,7 @@ index a03564c0..c1361402 100644
                      ref accept,
 @@ -1831,17 +1839,6 @@ impl super::Validator {
          }
- 
+
          for (index, argument) in fun.arguments.iter().enumerate() {
 -            match module.types[argument.ty].inner.pointer_space() {
 -                Some(crate::AddressSpace::Private | crate::AddressSpace::Function) | None => {}
@@ -3374,10 +3819,10 @@ index 93af8a69..0f7ada8e 100644
 @@ -218,7 +218,7 @@ impl super::Validator {
                  )?;
              }
- 
+
 -            Self::validate_block_handles(body, expressions, functions)?;
 +            Self::validate_block_handles(body, expressions, functions, diagnostic_filters)?;
- 
+
              if let Some(handle) = *diagnostic_filter_leaf {
                  handle.check_valid_for(diagnostic_filters)?;
 @@ -678,8 +678,10 @@ impl super::Validator {
@@ -3423,7 +3868,7 @@ index 98924cbc..51945be0 100644
 @@ -55,6 +57,19 @@ pub enum GlobalVariableError {
      VolatileNotSupported,
  }
- 
+
 +fn type_contains_atomic(types: &UniqueArena<crate::Type>, handle: Handle<crate::Type>) -> bool {
 +    match &types[handle].inner {
 +        crate::TypeInner::Atomic(_) => true,
@@ -3468,7 +3913,7 @@ index 98924cbc..51945be0 100644
 +            }
 +        }
          let type_info = &self.types[inner_ty.index()];
- 
+
          let (required_type_flags, is_resource) = match var.space {
 diff --git a/naga/src/valid/mod.rs b/naga/src/valid/mod.rs
 index d772bf04..4de121a3 100644
@@ -3482,7 +3927,7 @@ index d772bf04..4de121a3 100644
 +        const UNIFORM_BUFFER_STANDARD_LAYOUT = 1 << 43;
      }
  }
- 
+
 @@ -904,3 +906,33 @@ fn validate_atomic_compare_exchange_struct(
          && members[1].name.as_deref() == Some("exchanged")
          && types[members[1].ty].inner == crate::TypeInner::Scalar(crate::Scalar::BOOL)
@@ -3553,7 +3998,7 @@ index b78a18c5..6df76172 100644
 +    let _ = space;
 +    TypeFlags::ARGUMENT
  }
- 
+
  #[derive(Clone, Debug)]
 @@ -288,7 +283,7 @@ impl super::Validator {
          &self,
@@ -3567,7 +4012,7 @@ index b78a18c5..6df76172 100644
 @@ -309,8 +304,6 @@ impl super::Validator {
                          });
                      }
- 
+
 -                    immediates_compatibility = Err(ImmediateError::InvalidScalar(scalar));
 -
                      true
@@ -3576,7 +4021,7 @@ index b78a18c5..6df76172 100644
 @@ -491,6 +484,18 @@ impl super::Validator {
              Ti::Pointer { base, space } => {
                  use crate::AddressSpace as As;
- 
+
 +                if matches!(gctx.types[base].inner, Ti::Atomic(_)) {
 +                    let valid_atomic_space = match space {
 +                        As::WorkGroup => true,
@@ -3625,7 +4070,7 @@ index b78a18c5..6df76172 100644
 +                } else {
 +                    Alignment::MIN_UNIFORM
 +                });
- 
+
                  let mut min_offset = 0;
                  let mut prev_struct_data: Option<(u32, u32)> = None;
 @@ -771,20 +790,22 @@ impl super::Validator {
@@ -3661,14 +4106,14 @@ index b78a18c5..6df76172 100644
                          }
 -                    };
 +                    }
- 
+
                      prev_struct_data = match gctx.types[member.ty].inner {
                          crate::TypeInner::Struct { span, .. } => Some((span, member.offset)),
 diff --git a/naga/tests/naga/wgsl_errors.rs b/naga/tests/naga/wgsl_errors.rs
-index d0ffd36d..9d4c618c 100644
+index d0ffd36d..4ceb253b 100644
 --- a/naga/tests/naga/wgsl_errors.rs
 +++ b/naga/tests/naga/wgsl_errors.rs
-@@ -1398,14 +1398,7 @@ fn float16_in_immediate() {
+@@ -1398,18 +1398,64 @@ fn float16_in_immediate() {
          "enable f16; var<immediate> input: mat4x4<f16>;",
          "enable f16; struct S { a: f16 }; var<immediate> input: S;",
          "enable f16; struct S1 { a: f16 }; struct S2 { a : S1 } var<immediate> input: S2;":
@@ -3684,6 +4129,63 @@ index d0ffd36d..9d4c618c 100644
          naga::valid::Capabilities::SHADER_FLOAT16 | naga::valid::Capabilities::IMMEDIATES
      }
  }
+
++#[test]
++fn swizzle_assignment_lowers_to_a_vector_store() {
++    check_validation! {
++        r#"
++            requires swizzle_assignment;
++            @compute @workgroup_size(1)
++            fn main() {
++                var value = vec4<u32>(1u, 2u, 3u, 4u);
++                value.xz = vec2<u32>(9u, 8u);
++                value.w = 5;
++                value.xz += vec2<u32>(1u, 2u);
++            }
++        "#:
++        Ok(_),
++        naga::valid::Capabilities::empty()
++    }
++
++    check_validation! {
++        r#"
++            @compute @workgroup_size(1)
++            fn main() {
++                var value = vec4<u32>(1u, 2u, 3u, 4u);
++                value.xz = vec2<u32>(9u, 8u);
++            }
++        "#:
++        Ok(_),
++        naga::valid::Capabilities::empty()
++    }
++
++    check_validation! {
++        r#"
++            @compute @workgroup_size(1)
++            fn main(@builtin(local_invocation_index) index: u32) {
++                var value = vec4<u32>(1u, 2u, 3u, 4u);
++                value.yx[index] = 9u;
++                value.xy[index] += 1u;
++            }
++        "#:
++        Ok(_),
++        naga::valid::Capabilities::empty()
++    }
++
++    let source = r#"requires swizzle_assignment; @compute @workgroup_size(1) fn main() {
++            var value = vec4<u32>(1u, 2u, 3u, 4u); value.xx = vec2<u32>(9u, 8u);
++        }"#;
++    assert!(naga::front::wgsl::parse_str(source).is_err());
++
++    let source = r#"@compute @workgroup_size(1) fn main() {
++            var value = vec4<f32>(); value.xy = vec3<f32>();
++        }"#;
++    assert!(naga::front::wgsl::parse_str(source).is_err());
++}
++
+ #[test]
+ fn float16_in_atomic() {
+     check_validation! {
 diff --git a/wgpu-core/src/command/compute.rs b/wgpu-core/src/command/compute.rs
 index 7ae15dd5..048d5e63 100644
 --- a/wgpu-core/src/command/compute.rs
@@ -3700,7 +4202,7 @@ index 7ae15dd5..048d5e63 100644
 @@ -508,6 +510,31 @@ impl Global {
      }
  }
- 
+
 +#[cfg(test)]
 +mod linear_indexing_tests {
 +    use super::linear_indexing_overflow;
@@ -3732,7 +4234,7 @@ index 7ae15dd5..048d5e63 100644
 @@ -855,12 +882,50 @@ fn dispatch(state: &mut State, groups: [u32; 3]) -> Result<(), ComputePassErrorI
          ));
      }
- 
+
 +    let pipeline = state.pipeline.as_ref().unwrap();
 +    let (workgroup_size, uses_global_index, uses_workgroup_index) = pipeline.linear_indexing;
 +    if let Some(builtin) = linear_indexing_overflow(
@@ -3751,7 +4253,7 @@ index 7ae15dd5..048d5e63 100644
      }
      Ok(())
  }
- 
+
 +fn linear_indexing_overflow(
 +    groups: [u32; 3],
 +    workgroup_size: [u32; 3],
@@ -3786,7 +4288,7 @@ index 7ae15dd5..048d5e63 100644
              buffer.size,
 +            state.pipeline.as_ref().unwrap().linear_indexing,
          );
- 
+
          unsafe {
 @@ -924,7 +990,7 @@ fn dispatch_indirect(
              state.pass.base.raw_encoder.set_immediates(
@@ -3796,7 +4298,7 @@ index 7ae15dd5..048d5e63 100644
 +                &params.immediates,
              );
          }
- 
+
 diff --git a/wgpu-core/src/device/resource.rs b/wgpu-core/src/device/resource.rs
 index e6f0a929..c11afd31 100644
 --- a/wgpu-core/src/device/resource.rs
@@ -3804,7 +4306,7 @@ index e6f0a929..c11afd31 100644
 @@ -2270,7 +2270,7 @@ impl Device {
      ) -> Result<Arc<pipeline::ShaderModule>, pipeline::CreateShaderModuleError> {
          self.check_is_valid()?;
- 
+
 -        let (module, source) = match source {
 +        let (module, source, wgsl_source) = match source {
              #[cfg(feature = "wgsl")]
@@ -3859,7 +4361,7 @@ index e6f0a929..c11afd31 100644
 @@ -2359,7 +2347,8 @@ impl Device {
              })
          })?;
- 
+
 -        let interface = validation::Interface::new(&module, &info, self.limits.clone());
 +        let interface =
 +            validation::Interface::new(&module, &info, self.limits.clone(), wgsl_source.as_deref());
@@ -3869,7 +4371,7 @@ index e6f0a929..c11afd31 100644
 @@ -3888,6 +3877,16 @@ impl Device {
              }
          }
- 
+
 +        let linear_indexing = shader_module
 +            .interface
 +            .as_ref()
@@ -3906,7 +4408,7 @@ index 06002e3d..9e703ac1 100644
 +    string::{String, ToString as _},
 +};
  use core::num::NonZeroU64;
- 
+
  /// This machinery requires the following limits:
 @@ -13,7 +17,7 @@ use core::num::NonZeroU64;
  /// - max_dynamic_storage_buffers_per_pipeline_layout: 1,
@@ -3924,7 +4426,7 @@ index 06002e3d..9e703ac1 100644
 -    pub offset_remainder: u64,
 +    pub immediates: [u32; 6],
  }
- 
+
 -impl Dispatch {
 -    pub(super) fn new(
 -        device: &dyn hal::DynDevice,
@@ -3950,7 +4452,7 @@ index 06002e3d..9e703ac1 100644
 +                uses_workgroup_index: u32,
              }}
              var<immediate> offset: OffsetPc;
- 
+
 @@ -61,18 +63,57 @@ impl Dispatch {
              fn main() {{
                  let src = vec3(src[offset.inner], src[offset.inner + 1], src[offset.inner + 2]);
@@ -4009,7 +4511,7 @@ index 06002e3d..9e703ac1 100644
 +        limits: &wgt::Limits,
 +    ) -> Result<Self, CreateIndirectValidationPipelineError> {
 +        let src = dispatch_validation_shader_source(limits.max_compute_workgroups_per_dimension);
- 
+
          // SAFETY: The value we are passing to `new_unchecked` is not zero, so this is safe.
          const SRC_BUFFER_SIZE: NonZeroU64 = NonZeroU64::new(size_of::<u32>() as u64 * 3).unwrap();
 @@ -186,7 +227,7 @@ impl Dispatch {
@@ -4024,7 +4526,7 @@ index 06002e3d..9e703ac1 100644
 @@ -314,7 +355,13 @@ impl Dispatch {
          }
      }
- 
+
 -    pub fn params<'a>(&'a self, limits: &wgt::Limits, offset: u64, buffer_size: u64) -> Params<'a> {
 +    pub fn params<'a>(
 +        &'a self,
@@ -4051,11 +4553,11 @@ index 06002e3d..9e703ac1 100644
 +            ],
          }
      }
- 
+
 @@ -370,6 +424,21 @@ impl Dispatch {
      }
  }
- 
+
 +#[cfg(test)]
 +mod linear_indexing_tests {
 +    #[test]
@@ -4073,7 +4575,7 @@ index 06002e3d..9e703ac1 100644
 +
  fn calculate_src_buffer_binding_size(buffer_size: u64, limits: &wgt::Limits) -> u64 {
      let alignment = limits.min_storage_buffer_offset_alignment as u64;
- 
+
 diff --git a/wgpu-core/src/pipeline.rs b/wgpu-core/src/pipeline.rs
 index a9d3ad0a..56844f01 100644
 --- a/wgpu-core/src/pipeline.rs
@@ -4094,9 +4596,9 @@ index a9d3ad0a..56844f01 100644
      NotCompiledForBackend,
  }
 @@ -145,7 +137,7 @@ impl WebGpuError for CreateShaderModuleError {
- 
+
              Self::Generation => ErrorType::Internal,
- 
+
 -            Self::Validation(..) | Self::InvalidGroupIndex { .. } => ErrorType::Validation,
 +            Self::Validation(..) => ErrorType::Validation,
              #[cfg(feature = "wgsl")]
@@ -4131,12 +4633,12 @@ index ff467be6..7e4f339b 100644
 +    // workgroup dimensions depend on pipeline-overridable constants.
 +    linear_indexing_wgsl: Option<String>,
  }
- 
+
  #[derive(Clone, Debug, Error)]
 @@ -1003,7 +1008,42 @@ impl Interface {
          list.push(varying);
      }
- 
+
 -    pub fn new(module: &naga::Module, info: &naga::valid::ModuleInfo, limits: wgt::Limits) -> Self {
 +    pub fn new(
 +        module: &naga::Module,
@@ -4206,7 +4708,7 @@ index ff467be6..7e4f339b 100644
 +            linear_indexing_wgsl,
          }
      }
- 
+
 @@ -1679,6 +1735,57 @@ impl Interface {
              .ok_or(StageError::MissingEntryPoint(pair.1))
              .map(|ep| ep.dual_source_blending)
@@ -4263,7 +4765,7 @@ index ff467be6..7e4f339b 100644
 +        ))
 +    }
  }
- 
+
  /// Validate a list of color attachment formats against `maxColorAttachmentBytesPerSample`.
 @@ -1746,3 +1853,32 @@ impl ShaderStageForValidation {
          }
@@ -4338,7 +4840,7 @@ index 025f2d32..8dfc2fb6 100644
 -
      // `VK_ATTACHMENT_STORE_OP_NONE` provided by `VK_VERSION_1_3`.
      store_op_none: bool,
- 
+
 diff --git a/wgpu-naga-bridge/src/lib.rs b/wgpu-naga-bridge/src/lib.rs
 index 91a200bd..4a34c77c 100644
 --- a/wgpu-naga-bridge/src/lib.rs
@@ -4354,40 +4856,46 @@ index 91a200bd..4a34c77c 100644
          Caps::IMMEDIATES,
          features.contains(wgt::Features::IMMEDIATES),
 diff --git a/wgpu/src/api/instance.rs b/wgpu/src/api/instance.rs
-index 673f0179..deace048 100644
+index 673f0179..f4a921f6 100644
 --- a/wgpu/src/api/instance.rs
 +++ b/wgpu/src/api/instance.rs
-@@ -17,6 +17,8 @@ bitflags::bitflags! {
+@@ -17,6 +17,10 @@ bitflags::bitflags! {
          const UnrestrictedPointerParameters = 1 << 2;
          /// <https://www.w3.org/TR/WGSL/#language_extension-pointer_composite_access>
          const PointerCompositeAccess = 1 << 3;
 +        /// <https://www.w3.org/TR/WGSL/#language_extension-linear_indexing>
 +        const LinearIndexing = 1 << 4;
++        /// <https://www.w3.org/TR/WGSL/#language_extension-swizzle_assignment>
++        const SwizzleAssignment = 1 << 5;
      }
  }
- 
+
 diff --git a/wgpu/src/backend/webgpu.rs b/wgpu/src/backend/webgpu.rs
-index 4796bdb7..65ccf6b7 100644
+index 4796bdb7..86b40982 100644
 --- a/wgpu/src/backend/webgpu.rs
 +++ b/wgpu/src/backend/webgpu.rs
-@@ -1658,6 +1658,7 @@ impl dispatch::InstanceInterface for ContextWebGpu {
+@@ -1658,6 +1658,8 @@ impl dispatch::InstanceInterface for ContextWebGpu {
                      "pointer_composite_access" => {
                          Some(crate::WgslLanguageFeatures::PointerCompositeAccess)
                      }
 +                    "linear_indexing" => Some(crate::WgslLanguageFeatures::LinearIndexing),
++                    "swizzle_assignment" => Some(crate::WgslLanguageFeatures::SwizzleAssignment),
                      _ => None,
                  })
                  .for_each(|wlf| {
 diff --git a/wgpu/src/backend/wgpu_core.rs b/wgpu/src/backend/wgpu_core.rs
-index 612a2267..d515a113 100644
+index 612a2267..6f3317c6 100644
 --- a/wgpu/src/backend/wgpu_core.rs
 +++ b/wgpu/src/backend/wgpu_core.rs
-@@ -902,6 +902,10 @@ impl dispatch::InstanceInterface for ContextWgpuCore {
+@@ -902,6 +902,13 @@ impl dispatch::InstanceInterface for ContextWgpuCore {
                      ImplementedLanguageExtension::PointerCompositeAccess => {
                          crate::WgslLanguageFeatures::PointerCompositeAccess
                      }
 +                    ImplementedLanguageExtension::LinearIndexing => {
 +                        crate::WgslLanguageFeatures::LinearIndexing
++                    }
++                    ImplementedLanguageExtension::SwizzleAssignment => {
++                        crate::WgslLanguageFeatures::SwizzleAssignment
 +                    }
 +                    _ => crate::WgslLanguageFeatures::empty(),
                  }
