@@ -13745,7 +13745,7 @@ index 93af8a69df..17d06cecd9 100644
  }
  
 diff --git a/naga/src/valid/interface.rs b/naga/src/valid/interface.rs
-index 98924cbc5c..e25ee5244d 100644
+index 98924cbc5c..dd8d901ea6 100644
 --- a/naga/src/valid/interface.rs
 +++ b/naga/src/valid/interface.rs
 @@ -3,8 +3,8 @@ use alloc::vec::Vec;
@@ -13981,6 +13981,15 @@ index 98924cbc5c..e25ee5244d 100644
              .map_err(WithSpan::into_other)?;
  
          // Validate the task shader payload.
+@@ -1483,7 +1554,7 @@ impl super::Validator {
+                             GlobalUse::empty()
+                         }
+                 }
+-                crate::AddressSpace::Immediate => GlobalUse::READ,
++                crate::AddressSpace::Immediate => GlobalUse::READ | GlobalUse::QUERY,
+                 crate::AddressSpace::RayPayload => {
+                     if !matches!(
+                         ep.stage,
 diff --git a/naga/src/valid/mod.rs b/naga/src/valid/mod.rs
 index d772bf04f9..361988d1c8 100644
 --- a/naga/src/valid/mod.rs
@@ -14280,7 +14289,7 @@ index d772bf04f9..361988d1c8 100644
 +    }
 +}
 diff --git a/naga/src/valid/type.rs b/naga/src/valid/type.rs
-index b78a18c51b..5cacd9b031 100644
+index b78a18c51b..e162129a70 100644
 --- a/naga/src/valid/type.rs
 +++ b/naga/src/valid/type.rs
 @@ -86,7 +86,9 @@ pub enum Disalignment {
@@ -14294,10 +14303,12 @@ index b78a18c51b..5cacd9b031 100644
      MemberOffset {
          index: u32,
          offset: u32,
-@@ -118,6 +120,12 @@ pub enum TypeError {
+@@ -118,6 +120,14 @@ pub enum TypeError {
          base: Handle<crate::Type>,
          space: crate::AddressSpace,
      },
++    #[error("Type {0:?} is not a valid immediate pointee type")]
++    InvalidImmediatePointerBase(Handle<crate::Type>),
 +    #[error("Override-sized buffer types cannot be pointed to in the `{0:?}` address space")]
 +    OverrideSizedBufferPointer(crate::AddressSpace),
 +    #[error(
@@ -14307,7 +14318,16 @@ index b78a18c51b..5cacd9b031 100644
      #[error("Expected data type, found {0:?}")]
      InvalidData(Handle<crate::Type>),
      #[error("Base type {0:?} for the array is invalid")]
-@@ -223,19 +231,12 @@ fn check_member_layout(
+@@ -185,6 +195,8 @@ pub enum WidthError {
+ pub enum ImmediateError {
+     #[error("The scalar type {0:?} is not supported in immediates")]
+     InvalidScalar(crate::Scalar),
++    #[error("Array types are not supported in immediates")]
++    Array,
+ }
+ 
+ // Only makes sense if `flags.contains(HOST_SHAREABLE)`
+@@ -223,19 +235,12 @@ fn check_member_layout(
  /// user-defined function, return `TypeFlags::ARGUMENT`. Otherwise, return
  /// `TypeFlags::empty()`.
  ///
@@ -14332,16 +14352,19 @@ index b78a18c51b..5cacd9b031 100644
  }
  
  #[derive(Clone, Debug)]
-@@ -288,7 +289,7 @@ impl super::Validator {
+@@ -288,7 +293,10 @@ impl super::Validator {
          &self,
          scalar: crate::Scalar,
      ) -> Result<ImmediateCompatibility, WidthError> {
 -        let mut immediates_compatibility = Ok(());
-+        let immediates_compatibility = Ok(());
++        let immediates_compatibility = match scalar.kind {
++            crate::ScalarKind::Bool => Err(ImmediateError::InvalidScalar(scalar)),
++            _ => Ok(()),
++        };
          let good = match scalar.kind {
              crate::ScalarKind::Bool => scalar.width == crate::BOOL_WIDTH,
              crate::ScalarKind::Float => match scalar.width {
-@@ -309,8 +310,6 @@ impl super::Validator {
+@@ -309,8 +317,6 @@ impl super::Validator {
                          });
                      }
  
@@ -14350,10 +14373,20 @@ index b78a18c51b..5cacd9b031 100644
                      true
                  }
                  _ => scalar.width == 4,
-@@ -491,8 +490,32 @@ impl super::Validator {
+@@ -491,25 +497,60 @@ impl super::Validator {
              Ti::Pointer { base, space } => {
                  use crate::AddressSpace as As;
  
++                if space == As::Immediate {
++                    let base_info = &self.types[base.index()];
++                    if !base_info.flags.contains(
++                        TypeFlags::HOST_SHAREABLE | TypeFlags::CONSTRUCTIBLE | TypeFlags::SIZED,
++                    ) || base_info.immediates_compatibility.is_err()
++                    {
++                        return Err(TypeError::InvalidImmediatePointerBase(base));
++                    }
++                }
++
 +                let override_sized_buffer = matches!(
 +                    gctx.types[base].inner,
 +                    Ti::Buffer {
@@ -14384,16 +14417,32 @@ index b78a18c51b..5cacd9b031 100644
                      return Err(TypeError::InvalidPointerBase(base));
                  }
  
-@@ -507,7 +530,7 @@ impl super::Validator {
+-                // Runtime-sized values can only live in the `Storage` address
+-                // space, so it's useless to have a pointer to such a type in
+-                // any other space.
++                // Runtime-sized values normally live in the `Storage`
++                // address space. With `buffer_view`, however, a view can
++                // produce a pointer to a runtime-sized type in `Uniform` or
++                // `WorkGroup`. Those pointers are validated at their use
++                // sites; function and private pointers remain invalid.
+                 //
+-                // Detecting this problem here prevents the definition of
+-                // functions like:
++                // Detecting this problem here prevents definitions like:
+                 //
+                 //     fn f(p: ptr<workgroup, UnsizedType>) -> ... { ... }
                  //
                  // which would otherwise be permitted, but uncallable. (They
                  // may also present difficulties in code generation).
 -                if !base_info.flags.contains(TypeFlags::SIZED) {
 +                if !base_info.flags.contains(TypeFlags::SIZED) && !is_buffer {
                      match space {
-                         As::Storage { .. } => {}
+-                        As::Storage { .. } => {}
++                        As::Storage { .. } | As::Uniform | As::WorkGroup => {}
                          _ => {
-@@ -584,9 +607,16 @@ impl super::Validator {
+                             return Err(TypeError::InvalidPointerToUnsized { base, space });
+                         }
+@@ -584,9 +625,16 @@ impl super::Validator {
                  let general_alignment = base_layout.alignment;
                  let uniform_layout = match base_info.uniform_layout {
                      Ok(base_alignment) => {
@@ -14413,7 +14462,16 @@ index b78a18c51b..5cacd9b031 100644
                          if alignment.is_aligned(stride) {
                              Ok(alignment)
                          } else {
-@@ -660,7 +690,14 @@ impl super::Validator {
+@@ -639,7 +687,7 @@ impl super::Validator {
+                     flags: base_info.flags & type_info_mask,
+                     uniform_layout,
+                     storage_layout,
+-                    immediates_compatibility: base_info.immediates_compatibility.clone(),
++                    immediates_compatibility: Err(ImmediateError::Array),
+                 }
+             }
+             Ti::Struct { ref members, span } => {
+@@ -660,7 +708,14 @@ impl super::Validator {
                          | TypeFlags::CREATION_RESOLVED,
                      Alignment::ONE,
                  );
@@ -14429,7 +14487,7 @@ index b78a18c51b..5cacd9b031 100644
  
                  let mut min_offset = 0;
                  let mut prev_struct_data: Option<(u32, u32)> = None;
-@@ -771,20 +808,22 @@ impl super::Validator {
+@@ -771,20 +826,22 @@ impl super::Validator {
                      // Validate rule: If a structure member itself has a structure type S,
                      // then the number of bytes between the start of that member and
                      // the start of any following member must be at least roundUp(16, SizeOf(S)).
@@ -14465,7 +14523,7 @@ index b78a18c51b..5cacd9b031 100644
  
                      prev_struct_data = match gctx.types[member.ty].inner {
                          crate::TypeInner::Struct { span, .. } => Some((span, member.offset)),
-@@ -965,6 +1004,26 @@ impl super::Validator {
+@@ -965,6 +1022,26 @@ impl super::Validator {
  
                  TypeInfo::new(base_info.flags & type_info_mask, Alignment::ONE)
              }

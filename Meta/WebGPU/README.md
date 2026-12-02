@@ -324,4 +324,10 @@ coverage validates the current buffer-view implementation, not overall WebGPU
 or WGSL conformance. The CTS `types,buffer` validation group passes 36/36;
 Naga's library tests pass 166/166. These runs caught and fixed missing
 compaction tracing for override-sized buffers and rejected override-sized
-buffer pointers in uniform and storage address spaces.
+buffer pointers in uniform and storage address spaces. The CTS pointer-type
+group passes 220/220, and immediate declaration validation passes 44/44;
+runtime-sized array pointers in uniform/workgroup and immediate pointer type
+constraints now match the CTS. The complete `types,*` validation group passes
+1538/1600 with 24 skipped; its remaining 38 failures require
+`texture_external` or normalized 16-bit storage-texture capabilities absent
+from the test adapter.
