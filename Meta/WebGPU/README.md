@@ -347,3 +347,5 @@ The CTS WGSL `expression,precedence` validation group passes 307/307. The
 parser now enforces the specification's explicit-parentheses rules for mixed
 binary operator groups while preserving parenthesized expressions for normal
 lowering.
+
+The CTS WGSL unctions,alias_analysis validation group passes 644/644. Naga now tracks memory reads and writes through pointer parameters and helper calls, compares pointer roots against each other and module-scope accesses, and ignores address formation when deciding whether a pointer is actually accessed. The Naga library suite passes 168/168.

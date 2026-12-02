@@ -12458,7 +12458,7 @@ index 1d46980774..b78bdb1f37 100644
                  TypeResolution::Value(Ti::Scalar(crate::Scalar::BOOL))
              }
 diff --git a/naga/src/valid/analyzer.rs b/naga/src/valid/analyzer.rs
-index 30ab11aef9..b441cc716b 100644
+index 30ab11aef9..60f3d03771 100644
 --- a/naga/src/valid/analyzer.rs
 +++ b/naga/src/valid/analyzer.rs
 @@ -9,7 +9,7 @@ use alloc::{boxed::Box, vec};
@@ -12495,7 +12495,25 @@ index 30ab11aef9..b441cc716b 100644
      }
  }
  
-@@ -240,6 +249,10 @@ struct Sampling {
+@@ -181,6 +190,9 @@ pub struct ExpressionInfo {
+     /// [`Load`]: crate::Expression::Load
+     assignable_global: Option<Handle<crate::GlobalVariable>>,
+ 
++    /// The pointer argument from which this expression is derived, if any.
++    assignable_argument: Option<u32>,
++
+     /// The type of this expression.
+     pub ty: TypeResolution,
+ }
+@@ -191,6 +203,7 @@ impl ExpressionInfo {
+             uniformity: Uniformity::new(),
+             ref_count: 0,
+             assignable_global: None,
++            assignable_argument: None,
+             // this doesn't matter at this point, will be overwritten
+             ty: TypeResolution::Value(crate::TypeInner::Scalar(crate::Scalar {
+                 kind: crate::ScalarKind::Bool,
+@@ -240,6 +253,10 @@ struct Sampling {
  pub struct FunctionInfo {
      /// Validation flags.
      flags: ValidationFlags,
@@ -12506,7 +12524,20 @@ index 30ab11aef9..b441cc716b 100644
      /// Set of shader stages where calling this function is valid.
      pub available_stages: ShaderStages,
      /// Uniformity characteristics.
-@@ -305,6 +318,40 @@ pub struct FunctionInfo {
+@@ -271,6 +288,12 @@ pub struct FunctionInfo {
+     /// its usage information.
+     pub global_uses: Box<[GlobalUse]>,
+ 
++    /// Actual memory accesses to globals, excluding evaluation of pointer values.
++    alias_global_uses: Box<[GlobalUse]>,
++
++    /// How each pointer argument is accessed by this function and its callees.
++    argument_uses: Box<[GlobalUse]>,
++
+     /// Information about each expression in this function's body.
+     ///
+     /// This is indexed by `Handle<Expression>` indices. However, `FunctionInfo`
+@@ -305,6 +328,40 @@ pub struct FunctionInfo {
  }
  
  impl FunctionInfo {
@@ -12547,7 +12578,125 @@ index 30ab11aef9..b441cc716b 100644
      pub const fn global_variable_count(&self) -> usize {
          self.global_uses.len()
      }
-@@ -639,6 +686,14 @@ impl FunctionInfo {
+@@ -365,13 +422,103 @@ impl FunctionInfo {
+     ) -> NonUniformResult {
+         let info = &mut self.expressions[expr.index()];
+         info.ref_count += 1;
++        let assignable_argument = info.assignable_argument;
+         // Record usage if this expression may access a global
+         if let Some(global) = info.assignable_global {
+             self.global_uses[global.index()] |= global_use;
+         }
++        if let Some(argument) = assignable_argument {
++            self.argument_uses[argument as usize] |= global_use;
++        }
+         info.uniformity.non_uniform_result
+     }
+ 
++    /// Record the accesses made by a callee through one of its arguments.
++    fn record_call_argument_use(
++        &mut self,
++        expression: Handle<crate::Expression>,
++        global_use: GlobalUse,
++    ) {
++        let info = &self.expressions[expression.index()];
++        if let Some(global) = info.assignable_global {
++            self.global_uses[global.index()] |= global_use;
++            self.alias_global_uses[global.index()] |= global_use;
++        }
++        if let Some(argument) = info.assignable_argument {
++            self.argument_uses[argument as usize] |= global_use;
++        }
++    }
++
++    fn record_memory_access(&mut self, pointer: Handle<crate::Expression>, global_use: GlobalUse) {
++        let info = &self.expressions[pointer.index()];
++        if let Some(global) = info.assignable_global {
++            self.alias_global_uses[global.index()] |= global_use;
++        }
++        if let Some(argument) = info.assignable_argument {
++            self.argument_uses[argument as usize] |= global_use;
++        }
++    }
++
++    /// Account for evaluating a call argument without treating a pointer value
++    /// itself as an access to its pointee.
++    fn add_call_argument_ref(&mut self, expression: Handle<crate::Expression>) {
++        let info = &mut self.expressions[expression.index()];
++        info.ref_count += 1;
++        if let Some(global) = info.assignable_global {
++            self.global_uses[global.index()] |= GlobalUse::READ;
++        }
++    }
++
++    /// Determine whether two pointer expressions may refer to the same object.
++    fn may_alias(
++        first: Handle<crate::Expression>,
++        second: Handle<crate::Expression>,
++        expressions: &Arena<crate::Expression>,
++    ) -> bool {
++        #[derive(PartialEq)]
++        enum Root {
++            Global(Handle<crate::GlobalVariable>),
++            Local(Handle<crate::LocalVariable>),
++            Argument(u32),
++        }
++
++        fn root(
++            handle: Handle<crate::Expression>,
++            expressions: &Arena<crate::Expression>,
++        ) -> Option<Root> {
++            match expressions[handle] {
++                crate::Expression::GlobalVariable(global) => Some(Root::Global(global)),
++                crate::Expression::LocalVariable(local) => Some(Root::Local(local)),
++                crate::Expression::FunctionArgument(index) => Some(Root::Argument(index)),
++                crate::Expression::Access { base, .. }
++                | crate::Expression::AccessIndex { base, .. }
++                | crate::Expression::Load { pointer: base } => root(base, expressions),
++                crate::Expression::BufferView { pointer, .. }
++                | crate::Expression::BufferArrayView { pointer, .. } => root(pointer, expressions),
++                _ => None,
++            }
++        }
++
++        root(first, expressions).is_some_and(|first| root(second, expressions) == Some(first))
++    }
++
++    fn global_root(
++        expression: Handle<crate::Expression>,
++        expressions: &Arena<crate::Expression>,
++    ) -> Option<Handle<crate::GlobalVariable>> {
++        match expressions[expression] {
++            crate::Expression::GlobalVariable(global) => Some(global),
++            crate::Expression::Access { base, .. }
++            | crate::Expression::AccessIndex { base, .. }
++            | crate::Expression::Load { pointer: base }
++            | crate::Expression::BufferView { pointer: base, .. }
++            | crate::Expression::BufferArrayView { pointer: base, .. } => {
++                Self::global_root(base, expressions)
++            }
++            _ => None,
++        }
++    }
++
+     /// Note an entry point's use of `global` not recorded by [`ModuleInfo::process_function`].
+     ///
+     /// Most global variable usage should be recorded via [`add_ref_impl`] in the process
+@@ -497,6 +644,13 @@ impl FunctionInfo {
+         for (mine, other) in self.global_uses.iter_mut().zip(callee.global_uses.iter()) {
+             *mine |= *other;
+         }
++        for (mine, other) in self
++            .alias_global_uses
++            .iter_mut()
++            .zip(callee.alias_global_uses.iter())
++        {
++            *mine |= *other;
++        }
+ 
+         Ok(FunctionUniformity {
+             result: callee.uniformity.clone(),
+@@ -639,6 +793,14 @@ impl FunctionInfo {
                          | crate::BuiltIn::WorkGroupSize
                          | crate::BuiltIn::NumWorkGroups,
                      )) => true,
@@ -12562,7 +12711,26 @@ index 30ab11aef9..b441cc716b 100644
                      _ => false,
                  };
                  Uniformity {
-@@ -720,7 +775,9 @@ impl FunctionInfo {
+@@ -672,10 +834,14 @@ impl FunctionInfo {
+                 non_uniform_result: Some(handle),
+                 requirements: UniformityRequirements::empty(),
+             },
+-            E::Load { pointer } => Uniformity {
+-                non_uniform_result: self.add_ref(pointer),
+-                requirements: UniformityRequirements::empty(),
+-            },
++            E::Load { pointer } => {
++                let non_uniform_result = self.add_ref(pointer);
++                self.record_memory_access(pointer, GlobalUse::READ);
++                Uniformity {
++                    non_uniform_result,
++                    requirements: UniformityRequirements::empty(),
++                }
++            }
+             E::ImageSample {
+                 image,
+                 sampler,
+@@ -720,7 +886,9 @@ impl FunctionInfo {
                          .or(level_nur)
                          .or(dref_nur)
                          .or(offset_nur),
@@ -12573,7 +12741,7 @@ index 30ab11aef9..b441cc716b 100644
                          UniformityRequirements::IMPLICIT_LEVEL
                      } else {
                          UniformityRequirements::empty()
-@@ -780,7 +837,11 @@ impl FunctionInfo {
+@@ -780,7 +948,11 @@ impl FunctionInfo {
              E::Derivative { expr, .. } => Uniformity {
                  //Note: taking a derivative of a uniform doesn't make it non-uniform
                  non_uniform_result: self.add_ref(expr),
@@ -12586,7 +12754,7 @@ index 30ab11aef9..b441cc716b 100644
              },
              E::Relational { argument, .. } => Uniformity {
                  non_uniform_result: self.add_ref(argument),
-@@ -821,6 +882,34 @@ impl FunctionInfo {
+@@ -821,6 +993,34 @@ impl FunctionInfo {
                  non_uniform_result: self.add_ref_impl(expr, GlobalUse::QUERY),
                  requirements: UniformityRequirements::empty(),
              },
@@ -12621,7 +12789,7 @@ index 30ab11aef9..b441cc716b 100644
              E::RayQueryGetIntersection {
                  query,
                  committed: _,
-@@ -829,13 +918,24 @@ impl FunctionInfo {
+@@ -829,13 +1029,24 @@ impl FunctionInfo {
                  requirements: UniformityRequirements::empty(),
              },
              E::SubgroupBallotResult => Uniformity {
@@ -12651,7 +12819,26 @@ index 30ab11aef9..b441cc716b 100644
              E::RayQueryVertexPositions {
                  query,
                  committed: _,
-@@ -884,7 +984,7 @@ impl FunctionInfo {
+@@ -854,10 +1065,18 @@ impl FunctionInfo {
+         };
+ 
+         let ty = resolve_context.resolve(expression, |h| Ok(&self[h].ty))?;
++        let assignable_argument = match *expression {
++            E::FunctionArgument(index) => Some(index),
++            E::Access { base, .. } | E::AccessIndex { base, .. } => {
++                self.expressions[base.index()].assignable_argument
++            }
++            _ => None,
++        };
+         self.expressions[handle.index()] = ExpressionInfo {
+             uniformity,
+             ref_count: 0,
+             assignable_global,
++            assignable_argument,
+             ty,
+         };
+         Ok(())
+@@ -884,7 +1103,7 @@ impl FunctionInfo {
          use crate::Statement as S;
  
          let mut combined_uniformity = FunctionUniformity::new();
@@ -12660,7 +12847,7 @@ index 30ab11aef9..b441cc716b 100644
              let uniformity = match *statement {
                  S::Emit(ref range) => {
                      let mut requirements = UniformityRequirements::empty();
-@@ -896,21 +996,10 @@ impl FunctionInfo {
+@@ -896,21 +1115,10 @@ impl FunctionInfo {
                              && !req.is_empty()
                          {
                              if let Some(cause) = disruptor {
@@ -12685,7 +12872,7 @@ index 30ab11aef9..b441cc716b 100644
                              }
                          }
                          requirements |= req;
-@@ -932,10 +1021,38 @@ impl FunctionInfo {
+@@ -932,10 +1140,38 @@ impl FunctionInfo {
                          ExitFlags::empty()
                      },
                  },
@@ -12726,7 +12913,7 @@ index 30ab11aef9..b441cc716b 100644
                      },
                      exit: ExitFlags::empty(),
                  },
-@@ -963,7 +1080,11 @@ impl FunctionInfo {
+@@ -963,7 +1199,11 @@ impl FunctionInfo {
                      FunctionUniformity {
                          result: Uniformity {
                              non_uniform_result: None,
@@ -12739,7 +12926,7 @@ index 30ab11aef9..b441cc716b 100644
                          },
                          exit: ExitFlags::empty(),
                      }
-@@ -975,6 +1096,22 @@ impl FunctionInfo {
+@@ -975,6 +1215,22 @@ impl FunctionInfo {
                      expression_arena,
                      diagnostic_filter_arena,
                  )?,
@@ -12762,10 +12949,75 @@ index 30ab11aef9..b441cc716b 100644
                  S::If {
                      condition,
                      ref accept,
-@@ -1092,6 +1229,25 @@ impl FunctionInfo {
-                         let _ = self.add_ref(argument);
-                     }
+@@ -1066,6 +1322,7 @@ impl FunctionInfo {
+                 // so we can ignore their non-uniformity.
+                 S::Store { pointer, value } => {
+                     let _ = self.add_ref_impl(pointer, GlobalUse::WRITE);
++                    self.record_memory_access(pointer, GlobalUse::WRITE);
+                     let _ = self.add_ref(value);
+                     FunctionUniformity::new()
+                 }
+@@ -1088,10 +1345,79 @@ impl FunctionInfo {
+                     ref arguments,
+                     result: _,
+                 } => {
+-                    for &argument in arguments {
+-                        let _ = self.add_ref(argument);
+-                    }
                      let info = &other_functions[function.index()];
++                    for (first, first_use) in info.argument_uses.iter().copied().enumerate() {
++                        for (second, second_use) in info
++                            .argument_uses
++                            .iter()
++                            .copied()
++                            .enumerate()
++                            .skip(first + 1)
++                        {
++                            let both_used = !first_use.is_empty() && !second_use.is_empty();
++                            let has_write = first_use.contains(GlobalUse::WRITE)
++                                || second_use.contains(GlobalUse::WRITE);
++                            if both_used
++                                && has_write
++                                && arguments.get(first).zip(arguments.get(second)).is_some_and(
++                                    |(&first_arg, &second_arg)| {
++                                        Self::may_alias(first_arg, second_arg, expression_arena)
++                                    },
++                                )
++                            {
++                                return Err(WithSpan::new(
++                                    FunctionError::AliasedPointerArguments { first, second },
++                                )
++                                .with_span(*statement_span, "function call"));
++                            }
++                        }
++                    }
++                    for (argument_index, argument_use) in
++                        info.argument_uses.iter().copied().enumerate()
++                    {
++                        let Some(&argument) = arguments.get(argument_index) else {
++                            continue;
++                        };
++                        let Some(global) = Self::global_root(argument, expression_arena) else {
++                            continue;
++                        };
++                        let global_use = info.alias_global_uses[global.index()];
++                        let both_used = !argument_use.is_empty() && !global_use.is_empty();
++                        let has_write = argument_use.contains(GlobalUse::WRITE)
++                            || global_use.contains(GlobalUse::WRITE);
++                        if both_used && has_write {
++                            return Err(WithSpan::new(FunctionError::AliasedPointerArguments {
++                                first: argument_index,
++                                second: arguments.len() + global.index(),
++                            })
++                            .with_span(*statement_span, "function call"));
++                        }
++                    }
++                    for (index, &argument) in arguments.iter().enumerate() {
++                        self.add_call_argument_ref(argument);
++                        if let Some(argument_use) = info.argument_uses.get(index) {
++                            self.record_call_argument_use(argument, *argument_use);
++                        }
++                    }
 +                    if self
 +                        .flags
 +                        .contains(ValidationFlags::CONTROL_FLOW_UNIFORMITY)
@@ -12788,7 +13040,15 @@ index 30ab11aef9..b441cc716b 100644
                      //Note: the result is validated by the Validator, not here
                      self.process_call(info, arguments, expression_arena)?
                  }
-@@ -1149,7 +1305,17 @@ impl FunctionInfo {
+@@ -1102,6 +1428,7 @@ impl FunctionInfo {
+                     result: _,
+                 } => {
+                     let _ = self.add_ref_impl(pointer, GlobalUse::READ | GlobalUse::WRITE);
++                    self.record_memory_access(pointer, GlobalUse::READ | GlobalUse::WRITE);
+                     let _ = self.add_ref(value);
+                     if let crate::AtomicFunction::Exchange { compare: Some(cmp) } = *fun {
+                         let _ = self.add_ref(cmp);
+@@ -1149,7 +1476,17 @@ impl FunctionInfo {
                      if let Some(predicate) = predicate {
                          let _ = self.add_ref(predicate);
                      }
@@ -12807,7 +13067,7 @@ index 30ab11aef9..b441cc716b 100644
                  }
                  S::SubgroupCollectiveOperation {
                      op: _,
-@@ -1158,7 +1324,17 @@ impl FunctionInfo {
+@@ -1158,7 +1495,17 @@ impl FunctionInfo {
                      result: _,
                  } => {
                      let _ = self.add_ref(argument);
@@ -12826,7 +13086,7 @@ index 30ab11aef9..b441cc716b 100644
                  }
                  S::SubgroupGather {
                      mode,
-@@ -1166,19 +1342,59 @@ impl FunctionInfo {
+@@ -1166,19 +1513,59 @@ impl FunctionInfo {
                      result: _,
                  } => {
                      let _ = self.add_ref(argument);
@@ -12890,7 +13150,7 @@ index 30ab11aef9..b441cc716b 100644
                  }
                  S::CooperativeStore { target, ref data } => FunctionUniformity {
                      result: Uniformity {
-@@ -1206,6 +1422,33 @@ impl FunctionInfo {
+@@ -1206,6 +1593,33 @@ impl FunctionInfo {
                  }
              };
  
@@ -12924,7 +13184,7 @@ index 30ab11aef9..b441cc716b 100644
              disruptor = disruptor.or(uniformity.exit_disruptor());
              combined_uniformity = combined_uniformity | uniformity;
          }
-@@ -1213,6 +1456,61 @@ impl FunctionInfo {
+@@ -1213,6 +1627,61 @@ impl FunctionInfo {
      }
  }
  
@@ -12986,7 +13246,7 @@ index 30ab11aef9..b441cc716b 100644
  impl ModuleInfo {
      /// Populates `self.const_expression_types`
      pub(super) fn process_const_expression(
-@@ -1234,9 +1532,15 @@ impl ModuleInfo {
+@@ -1234,19 +1703,28 @@ impl ModuleInfo {
          module: &crate::Module,
          flags: ValidationFlags,
          capabilities: super::Capabilities,
@@ -13002,7 +13262,12 @@ index 30ab11aef9..b441cc716b 100644
              available_stages: ShaderStages::all(),
              uniformity: Uniformity::new(),
              may_kill: false,
-@@ -1247,6 +1551,7 @@ impl ModuleInfo {
+             sampling_set: crate::FastHashSet::default(),
+             global_uses: vec![GlobalUse::empty(); module.global_variables.len()].into_boxed_slice(),
++            alias_global_uses: vec![GlobalUse::empty(); module.global_variables.len()].into_boxed_slice(),
++            argument_uses: vec![GlobalUse::empty(); fun.arguments.len()].into_boxed_slice(),
+             expressions: vec![ExpressionInfo::new(); fun.expressions.len()].into_boxed_slice(),
+             sampling: crate::FastHashSet::default(),
              dual_source_blending: false,
              diagnostic_filter_leaf: fun.diagnostic_filter_leaf,
          };
@@ -13010,7 +13275,7 @@ index 30ab11aef9..b441cc716b 100644
          let resolve_context =
              ResolveContext::with_locals(module, &fun.local_variables, &fun.arguments);
  
-@@ -1254,7 +1559,7 @@ impl ModuleInfo {
+@@ -1254,7 +1732,7 @@ impl ModuleInfo {
              if let Err(source) = info.process_expression(
                  handle,
                  &fun.expressions,
@@ -13019,7 +13284,7 @@ index 30ab11aef9..b441cc716b 100644
                  &resolve_context,
                  capabilities,
              ) {
-@@ -1271,7 +1576,7 @@ impl ModuleInfo {
+@@ -1271,7 +1749,7 @@ impl ModuleInfo {
  
          let uniformity = info.process_block(
              &fun.body,
@@ -13028,7 +13293,7 @@ index 30ab11aef9..b441cc716b 100644
              None,
              &fun.expressions,
              &module.diagnostic_filters,
-@@ -1372,6 +1677,9 @@ fn uniform_control_flow() {
+@@ -1372,11 +1850,16 @@ fn uniform_control_flow() {
  
      let mut info = FunctionInfo {
          flags: ValidationFlags::all(),
@@ -13038,6 +13303,13 @@ index 30ab11aef9..b441cc716b 100644
          available_stages: ShaderStages::all(),
          uniformity: Uniformity::new(),
          may_kill: false,
+         sampling_set: crate::FastHashSet::default(),
+         global_uses: vec![GlobalUse::empty(); global_var_arena.len()].into_boxed_slice(),
++        alias_global_uses: vec![GlobalUse::empty(); global_var_arena.len()].into_boxed_slice(),
++        argument_uses: vec![GlobalUse::empty(); 0].into_boxed_slice(),
+         expressions: vec![ExpressionInfo::new(); expressions.len()].into_boxed_slice(),
+         sampling: crate::FastHashSet::default(),
+         dual_source_blending: false,
 diff --git a/naga/src/valid/expression.rs b/naga/src/valid/expression.rs
 index 3972ca1fb0..d28152adb4 100644
 --- a/naga/src/valid/expression.rs
@@ -13603,7 +13875,7 @@ index 3972ca1fb0..d28152adb4 100644
              E::RayQueryGetIntersection {
                  query,
 diff --git a/naga/src/valid/function.rs b/naga/src/valid/function.rs
-index a03564c00d..42e53907a7 100644
+index a03564c00d..ef83d5aefc 100644
 --- a/naga/src/valid/function.rs
 +++ b/naga/src/valid/function.rs
 @@ -1,8 +1,8 @@
@@ -13616,7 +13888,7 @@ index a03564c00d..42e53907a7 100644
  };
  use crate::arena::{Arena, UniqueArena};
  use crate::arena::{Handle, HandleSet};
-@@ -107,7 +107,9 @@ pub enum FunctionError {
+@@ -107,19 +107,25 @@ pub enum FunctionError {
      InvalidArgumentType { index: usize, name: String },
      #[error("The function's given return type cannot be returned from functions")]
      NonConstructibleReturnType,
@@ -13627,7 +13899,13 @@ index a03564c00d..42e53907a7 100644
      InvalidArgumentPointerSpace {
          index: usize,
          name: String,
-@@ -119,7 +121,9 @@ pub enum FunctionError {
+         space: crate::AddressSpace,
+     },
++    #[error("Pointer arguments {first} and {second} may alias, and at least one is written")]
++    AliasedPointerArguments { first: usize, second: usize },
+     #[error("The `break` is used outside of a `loop` or `switch` context")]
+     BreakOutsideOfLoopOrSwitch,
+     #[error("The `continue` is used outside of a `loop` context")]
      ContinueOutsideOfLoop,
      #[error("The `return` is called within a `continuing` block")]
      InvalidReturnSpot,
@@ -13638,7 +13916,7 @@ index a03564c00d..42e53907a7 100644
      InvalidReturnType {
          expression: Option<Handle<crate::Expression>>,
          expected_ty: Option<Handle<crate::Type>>,
-@@ -198,9 +202,21 @@ pub enum FunctionError {
+@@ -198,9 +204,21 @@ pub enum FunctionError {
          Handle<crate::Expression>,
          UniformityDisruptor,
      ),
@@ -13662,7 +13940,7 @@ index a03564c00d..42e53907a7 100644
      PipelineOutputRegularFunction,
      #[error("Required uniformity for WorkGroupUniformLoad is not fulfilled because of {0:?}")]
      // The actual load statement will be "pointed to" by the span
-@@ -208,7 +224,9 @@ pub enum FunctionError {
+@@ -208,7 +226,9 @@ pub enum FunctionError {
      // This is only possible with a misbehaving frontend
      #[error("The expression {0:?} for a WorkGroupUniformLoad isn't a WorkgroupUniformLoadResult")]
      WorkgroupUniformLoadExpressionMismatch(Handle<crate::Expression>),
@@ -13673,7 +13951,7 @@ index a03564c00d..42e53907a7 100644
      WorkgroupUniformLoadInvalidPointer(Handle<crate::Expression>),
      #[error("Subgroup operation is invalid")]
      InvalidSubgroup(#[from] SubgroupError),
-@@ -220,7 +238,9 @@ pub enum FunctionError {
+@@ -220,7 +240,9 @@ pub enum FunctionError {
      EmitResult(Handle<crate::Expression>),
      #[error("Expression not visited by the appropriate statement")]
      UnvisitedExpression(Handle<crate::Expression>),
@@ -13684,7 +13962,7 @@ index a03564c00d..42e53907a7 100644
      InvalidMeshFunctionCall(Handle<crate::Expression>),
      #[error("Mesh output types differ from {0:?} to {1:?}")]
      ConflictingMeshOutputTypes(Handle<crate::Expression>, Handle<crate::Expression>),
-@@ -230,7 +250,9 @@ pub enum FunctionError {
+@@ -230,7 +252,9 @@ pub enum FunctionError {
      InvalidMeshShaderOutputType(Handle<crate::Expression>),
      #[error("The payload type passed to `traceRay` must be a pointer")]
      InvalidPayloadType,
@@ -13695,7 +13973,7 @@ index a03564c00d..42e53907a7 100644
      InvalidPayloadAddressSpace(crate::AddressSpace),
      #[error("The payload type ({0:?}) passed to `traceRay` does not match the previous one {1:?}")]
      MismatchedPayloadType(Handle<crate::Type>, Handle<crate::Type>),
-@@ -335,6 +357,62 @@ impl<'a> BlockContext<'a> {
+@@ -335,6 +359,62 @@ impl<'a> BlockContext<'a> {
      fn compare_types(&self, lhs: &TypeResolution, rhs: &TypeResolution) -> bool {
          crate::proc::compare_types(lhs, rhs, self.types)
      }
@@ -13758,7 +14036,7 @@ index a03564c00d..42e53907a7 100644
  }
  
  impl super::Validator {
-@@ -360,7 +438,7 @@ impl super::Validator {
+@@ -360,7 +440,7 @@ impl super::Validator {
                      CallError::Argument { index, source }
                          .with_span_handle(expr, context.expressions)
                  })?;
@@ -13767,7 +14045,7 @@ index a03564c00d..42e53907a7 100644
                  return Err(CallError::ArgumentType {
                      index,
                      required: arg.ty,
-@@ -388,7 +466,7 @@ impl super::Validator {
+@@ -388,7 +468,7 @@ impl super::Validator {
                  }
                  _ => {
                      return Err(CallError::ExpressionMismatch(result)
@@ -13776,7 +14054,7 @@ index a03564c00d..42e53907a7 100644
                  }
              }
          } else if fun.result.is_some() {
-@@ -706,7 +784,7 @@ impl super::Validator {
+@@ -706,7 +786,7 @@ impl super::Validator {
              _ => {
                  return Err(SubgroupError::ResultTypeMismatch(result)
                      .with_span_handle(result, context.expressions)
@@ -13785,7 +14063,7 @@ index a03564c00d..42e53907a7 100644
              }
          }
          Ok(())
-@@ -769,7 +847,7 @@ impl super::Validator {
+@@ -769,7 +849,7 @@ impl super::Validator {
              _ => {
                  return Err(SubgroupError::ResultTypeMismatch(result)
                      .with_span_handle(result, context.expressions)
@@ -13794,7 +14072,7 @@ index a03564c00d..42e53907a7 100644
              }
          }
          Ok(())
-@@ -812,6 +890,9 @@ impl super::Validator {
+@@ -812,6 +892,9 @@ impl super::Validator {
                              | Ex::Math { .. }
                              | Ex::As { .. }
                              | Ex::ArrayLength(_)
@@ -13804,7 +14082,7 @@ index a03564c00d..42e53907a7 100644
                              | Ex::RayQueryGetIntersection { .. }
                              | Ex::RayQueryVertexPositions { .. }
                              | Ex::CooperativeLoad { .. }
-@@ -834,6 +915,10 @@ impl super::Validator {
+@@ -834,6 +917,10 @@ impl super::Validator {
                      let info = self.validate_block(block, context)?;
                      stages &= info.stages;
                  }
@@ -13815,7 +14093,7 @@ index a03564c00d..42e53907a7 100644
                  S::If {
                      condition,
                      ref accept,
-@@ -846,7 +931,7 @@ impl super::Validator {
+@@ -846,7 +933,7 @@ impl super::Validator {
                          }) => {}
                          _ => {
                              return Err(FunctionError::InvalidIfType(condition)
@@ -13824,7 +14102,7 @@ index a03564c00d..42e53907a7 100644
                          }
                      }
                      stages &= self.validate_block(accept, context)?.stages;
-@@ -864,7 +949,7 @@ impl super::Validator {
+@@ -864,7 +951,7 @@ impl super::Validator {
                          Some(crate::ScalarKind::Sint) => false,
                          _ => {
                              return Err(FunctionError::InvalidSwitchType(selector)
@@ -13833,7 +14111,7 @@ index a03564c00d..42e53907a7 100644
                          }
                      };
                      self.switch_values.clear();
-@@ -961,7 +1046,7 @@ impl super::Validator {
+@@ -961,7 +1048,7 @@ impl super::Validator {
                              }) => {}
                              _ => {
                                  return Err(FunctionError::InvalidIfType(condition)
@@ -13842,7 +14120,7 @@ index a03564c00d..42e53907a7 100644
                              }
                          }
                      }
-@@ -1057,10 +1142,12 @@ impl super::Validator {
+@@ -1057,10 +1144,12 @@ impl super::Validator {
                              | crate::Expression::AccessIndex { base, .. } => current = base,
                              crate::Expression::LocalVariable(_)
                              | crate::Expression::GlobalVariable(_)
@@ -13857,7 +14135,7 @@ index a03564c00d..42e53907a7 100644
                              }
                          }
                      }
-@@ -1158,7 +1245,7 @@ impl super::Validator {
+@@ -1158,7 +1247,7 @@ impl super::Validator {
                              return Err(FunctionError::InvalidImageStore(
                                  ExpressionError::ExpectedGlobalVariable,
                              )
@@ -13866,7 +14144,7 @@ index a03564c00d..42e53907a7 100644
                          }
                      };
  
-@@ -1257,7 +1344,7 @@ impl super::Validator {
+@@ -1257,7 +1346,7 @@ impl super::Validator {
                          return Err(error.and_then(|error| {
                              FunctionError::InvalidCall { function, error }
                                  .with_span_static(span, "invalid function call")
@@ -13875,7 +14153,7 @@ index a03564c00d..42e53907a7 100644
                      }
                  },
                  S::Atomic {
-@@ -1290,7 +1377,7 @@ impl super::Validator {
+@@ -1290,7 +1379,7 @@ impl super::Validator {
                                      return Err(FunctionError::InvalidImageAtomic(
                                          ExpressionError::ExpectedGlobalVariable,
                                      )
@@ -13884,7 +14162,7 @@ index a03564c00d..42e53907a7 100644
                                  }
                              }
                          }
-@@ -1298,7 +1385,7 @@ impl super::Validator {
+@@ -1298,7 +1387,7 @@ impl super::Validator {
                              return Err(FunctionError::InvalidImageAtomic(
                                  ExpressionError::ExpectedGlobalVariable,
                              )
@@ -13893,7 +14171,7 @@ index a03564c00d..42e53907a7 100644
                          }
                      };
  
-@@ -1444,7 +1531,7 @@ impl super::Validator {
+@@ -1444,7 +1533,7 @@ impl super::Validator {
                              )
                              .with_span()
                              .with_handle(var.ty, context.types)
@@ -13902,7 +14180,7 @@ index a03564c00d..42e53907a7 100644
                          }
                      };
  
-@@ -1468,7 +1555,7 @@ impl super::Validator {
+@@ -1468,7 +1557,7 @@ impl super::Validator {
                          } => {}
                          _ => {
                              return Err(FunctionError::WorkgroupUniformLoadInvalidPointer(pointer)
@@ -13911,7 +14189,7 @@ index a03564c00d..42e53907a7 100644
                          }
                      }
                      self.emit_expression(result, context)?;
-@@ -1541,7 +1628,7 @@ impl super::Validator {
+@@ -1541,7 +1630,7 @@ impl super::Validator {
                                      return Err(FunctionError::InvalidAccelerationStructure(
                                          acceleration_structure,
                                      )
@@ -13920,7 +14198,7 @@ index a03564c00d..42e53907a7 100644
                                  }
                              }
                              let desc_ty_given = context
-@@ -1566,7 +1653,7 @@ impl super::Validator {
+@@ -1566,7 +1655,7 @@ impl super::Validator {
                                  }) => {}
                                  _ => {
                                      return Err(FunctionError::InvalidHitDistanceType(hit_t)
@@ -13929,7 +14207,7 @@ index a03564c00d..42e53907a7 100644
                                  }
                              }
                          }
-@@ -1709,7 +1796,7 @@ impl super::Validator {
+@@ -1709,7 +1798,7 @@ impl super::Validator {
                                  return Err(FunctionError::InvalidAccelerationStructure(
                                      acceleration_structure,
                                  )
@@ -13938,7 +14216,7 @@ index a03564c00d..42e53907a7 100644
                              }
                          }
  
-@@ -1724,14 +1811,14 @@ impl super::Validator {
+@@ -1724,14 +1813,14 @@ impl super::Validator {
                                          return Err(FunctionError::InvalidPayloadAddressSpace(
                                              space,
                                          )
@@ -13955,7 +14233,7 @@ index a03564c00d..42e53907a7 100644
                              }
                          };
  
-@@ -1812,8 +1899,17 @@ impl super::Validator {
+@@ -1812,8 +1901,17 @@ impl super::Validator {
          module: &crate::Module,
          mod_info: &ModuleInfo,
          entry_point: bool,
@@ -13975,7 +14253,7 @@ index a03564c00d..42e53907a7 100644
  
          let local_expr_kind = crate::proc::ExpressionKindTracker::from_arena(&fun.expressions);
  
-@@ -1831,17 +1927,6 @@ impl super::Validator {
+@@ -1831,17 +1929,6 @@ impl super::Validator {
          }
  
          for (index, argument) in fun.arguments.iter().enumerate() {
@@ -13993,7 +14271,7 @@ index a03564c00d..42e53907a7 100644
              // Check for the least informative error last.
              if !self.types[argument.ty.index()]
                  .flags
-@@ -1905,7 +1990,7 @@ impl super::Validator {
+@@ -1905,7 +1992,7 @@ impl super::Validator {
                      Ok(stages) => info.available_stages &= stages,
                      Err(source) => {
                          return Err(FunctionError::Expression { handle, source }
@@ -14002,7 +14280,7 @@ index a03564c00d..42e53907a7 100644
                      }
                  }
              }
-@@ -1927,6 +2012,22 @@ impl super::Validator {
+@@ -1927,6 +2014,22 @@ impl super::Validator {
                  }
              }
          }
