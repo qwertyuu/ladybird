@@ -72,6 +72,7 @@ Additional WGSL CTS status (Ladybird, Windows, wgpu-native 29.0.4):
 - `statement`: 1,081 pass, 62 feature-dependent skips, 16 failures.
 - `functions`: 363 pass, 629 feature-dependent skips, 10 failures.
 - `expression`: 23,622 pass, 10,549 feature-dependent skips, 1,084 failures.
+- `parse`: 3,141 pass, 3 skips, 190 failures.
 
 The statement failures identify missing WGSL §9.7 behavior analysis in Naga,
 including function/loop behavior propagation and `continue` declarations used
@@ -91,3 +92,9 @@ and reduces the broad expression-family failure count by 44, with no newly
 failing case identifiers in the rerun. The Naga lowering keeps integer `let`
 indices as runtime locals so IR constant folding cannot turn dynamic indexing
 into static out-of-bounds validation.
+
+The parse-family failures include 159 diagnostic cases: Naga 29.0.4 currently
+rejects several valid `@diagnostic` statement placements and omits warnings for
+unknown diagnostic rules. Upstream tracks statement-level diagnostic attributes
+in [gfx-rs/wgpu#5320](https://github.com/gfx-rs/wgpu/issues/5320); the parse
+family remains incomplete.
