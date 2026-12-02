@@ -225,3 +225,19 @@ non-Vulkan backend writers still need implementation and CTS coverage.
 matrix's unused `Uniform` runtime-array pointer type. The refreshed
 `wgpu-29.0.4-linear-indexing.patch` is the reproducible source patch for the
 modified wgpu 29.0.4 worktree.
+
+Buffer-view backend port research (December 2, 2026): Dawn's SPIR-V support
+change (`a06caecc4899eb85ef11d917294460c58c9c5fd5`) confirms that lowering
+`bufferView` needs more than a WGSL builtin node. Its pipeline propagates
+buffer-size metadata before backend lowering, decomposes accesses through
+views into byte offsets and lengths, and rewrites pointer arguments so view
+metadata survives function calls. Naga 29 currently has no equivalent access
+decomposition or direct-variable-access transform; its SPIR-V `BufferLength`
+path is a special case for size queries only. The port therefore needs an IR
+representation for view provenance and bounds, an access-lowering pass before
+SPIR-V emission, and CTS coverage for views in globals, nested accesses, and
+function parameters. Dawn's pass order and tests are the reference for that
+work. Ladybird no longer reports `buffer_view` in
+`navigator.gpu.wgslLanguageFeatures` until pointer lowering and its CTS
+coverage are complete; this prevents the partial `buffer`/`bufferLength`
+support from claiming the full extension.
