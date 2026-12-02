@@ -8365,7 +8365,7 @@ index f8408695e7..184b793c04 100644
          }
      }
 diff --git a/naga/src/front/wgsl/lower/mod.rs b/naga/src/front/wgsl/lower/mod.rs
-index e7fb73e875..7b5dfc3fc6 100644
+index e7fb73e875..c9ff2dde18 100644
 --- a/naga/src/front/wgsl/lower/mod.rs
 +++ b/naga/src/front/wgsl/lower/mod.rs
 @@ -3,15 +3,18 @@ use alloc::{
@@ -8414,7 +8414,7 @@ index e7fb73e875..7b5dfc3fc6 100644
                  let load = ir::Expression::Load { pointer };
                  let span = self.get_expression_span(pointer);
                  self.append_expression(load, span)
-@@ -1097,6 +1111,55 @@ enum Components {
+@@ -1097,6 +1111,58 @@ enum Components {
      },
  }
  
@@ -8429,6 +8429,9 @@ index e7fb73e875..7b5dfc3fc6 100644
 +    parts: &mut Vec<SwizzleAssignmentPathPart<'a>>,
 +) -> Handle<ast::Expression<'a>> {
 +    match ast_expressions[expr] {
++        ast::Expression::Parenthesized(inner) => {
++            collect_swizzle_assignment_path(inner, ast_expressions, parts)
++        }
 +        ast::Expression::Member { base, field } => {
 +            let start = parts.len();
 +            let root = collect_swizzle_assignment_path(base, ast_expressions, parts);
@@ -8470,7 +8473,7 @@ index e7fb73e875..7b5dfc3fc6 100644
  impl Components {
      const fn letter_component(letter: char) -> Option<ir::SwizzleComponent> {
          use ir::SwizzleComponent as Sc;
-@@ -1256,14 +1319,27 @@ impl From<bool> for MustUse {
+@@ -1256,14 +1322,27 @@ impl From<bool> for MustUse {
  
  pub struct Lowerer<'source, 'temp> {
      index: &'temp Index<'source>,
@@ -8499,7 +8502,7 @@ index e7fb73e875..7b5dfc3fc6 100644
          let mut module = ir::Module {
              diagnostic_filters: tu.diagnostic_filters,
              diagnostic_filter_leaf: tu.diagnostic_filter_leaf,
-@@ -1570,6 +1646,16 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1570,6 +1649,16 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              .enumerate()
              .map(|(i, arg)| -> Result<'_, _> {
                  let ty = self.resolve_ast_type(&arg.ty, &mut ctx.as_const())?;
@@ -8516,7 +8519,7 @@ index e7fb73e875..7b5dfc3fc6 100644
                  let expr =
                      expressions.append(ir::Expression::FunctionArgument(i as u32), arg.name.span);
                  local_table.insert(arg.handle, Declared::Runtime(Typed::Plain(expr)));
-@@ -1617,6 +1703,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1617,6 +1706,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              typifier: &mut typifier,
              layouter: ctx.layouter,
              function: &mut function,
@@ -8524,7 +8527,7 @@ index e7fb73e875..7b5dfc3fc6 100644
              named_expressions: &mut named_expressions,
              module: ctx.module,
              local_expression_kind_tracker: &mut local_expression_kind_tracker,
-@@ -1779,11 +1866,36 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1779,11 +1869,36 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          ctx: &mut StatementContext<'source, '_, '_>,
      ) -> Result<'source, ir::Block> {
          let mut block = ir::Block::default();
@@ -8561,7 +8564,7 @@ index e7fb73e875..7b5dfc3fc6 100644
          Ok(block)
      }
  
-@@ -1793,6 +1905,39 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1793,6 +1908,39 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          block: &mut ir::Block,
          is_inside_loop: bool,
          ctx: &mut StatementContext<'source, '_, '_>,
@@ -8601,7 +8604,7 @@ index e7fb73e875..7b5dfc3fc6 100644
      ) -> Result<'source, ()> {
          let out = match stmt.kind {
              ast::StatementKind::Block(ref block) => {
-@@ -1827,9 +1972,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1827,9 +1975,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      // distinguish whether override-sized is allowed. The error ought to use
                      // the type's span, but `module.types.get_span(ty)` is `Span::UNDEFINED`
                      // (see <https://github.com/gfx-rs/wgpu/issues/7951>).
@@ -8613,7 +8616,7 @@ index e7fb73e875..7b5dfc3fc6 100644
                      {
                          return Err(Box::new(Error::TypeNotConstructible(l.name.span)));
                      }
-@@ -1839,19 +1984,62 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1839,19 +1987,62 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      let initializer =
                          initializer.expect("type_and_init did not return an initializer");
  
@@ -8689,7 +8692,7 @@ index e7fb73e875..7b5dfc3fc6 100644
  
                      return Ok(());
                  }
-@@ -1971,6 +2159,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1971,6 +2162,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              ast::StatementKind::Switch {
                  selector,
                  ref cases,
@@ -8697,7 +8700,7 @@ index e7fb73e875..7b5dfc3fc6 100644
              } => {
                  let mut emitter = proc::Emitter::default();
                  emitter.start(&ctx.function.expressions);
-@@ -2021,9 +2210,34 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2021,9 +2213,34 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      .next()
                      .expect("First element should be selector expression");
  
@@ -8732,7 +8735,7 @@ index e7fb73e875..7b5dfc3fc6 100644
                          Ok(ir::SwitchCase {
                              value: match case.value {
                                  ast::SwitchValue::Expr(expr) => {
-@@ -2047,12 +2261,14 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2047,12 +2264,14 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                                  }
                                  ast::SwitchValue::Default => ir::SwitchValue::Default,
                              },
@@ -8748,7 +8751,7 @@ index e7fb73e875..7b5dfc3fc6 100644
                  ir::Statement::Switch { selector, cases }
              }
              ast::StatementKind::Loop {
-@@ -2125,6 +2341,362 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2125,6 +2344,362 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                  op,
                  value,
              } => {
@@ -9111,7 +9114,23 @@ index e7fb73e875..7b5dfc3fc6 100644
                  let mut emitter = proc::Emitter::default();
                  emitter.start(&ctx.function.expressions);
                  let target_span = ctx.ast_expressions.get_span(ast_target);
-@@ -2559,6 +3131,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2334,9 +2909,15 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+         ctx: &mut ExpressionContext<'source, '_, '_>,
+     ) -> Result<'source, Typed<Handle<ir::Expression>>> {
+         let span = ctx.ast_expressions.get_span(expr);
++        if let ast::Expression::Parenthesized(inner) = ctx.ast_expressions[expr] {
++            return self.expression_for_reference(inner, ctx);
++        }
+         let expr = &ctx.ast_expressions[expr];
+ 
+         let expr: Typed<ir::Expression> = match *expr {
++            ast::Expression::Parenthesized(_) => {
++                unreachable!("parenthesized expressions are unwrapped before lowering")
++            }
+             ast::Expression::Literal(literal) => {
+                 let literal = match literal {
+                     ast::Literal::Number(Number::F16(f)) => ir::Literal::F16(f),
+@@ -2559,6 +3140,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          );
  
          if ctx.is_runtime() {
@@ -9140,7 +9159,7 @@ index e7fb73e875..7b5dfc3fc6 100644
              // To simulate short-circuiting behavior, we want to generate IR
              // like the following for `&&`. For `||`, the condition is `!_lhs`
              // and the else value is `true`.
-@@ -2649,13 +3243,23 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2649,13 +3252,23 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                  op == crate::BinaryOperator::LogicalAnd && !left_val
                      || op == crate::BinaryOperator::LogicalOr && left_val
              }) {
@@ -9171,7 +9190,7 @@ index e7fb73e875..7b5dfc3fc6 100644
  
                  Ok(Typed::Plain(ctx.get(left).clone()))
              } else {
-@@ -2672,6 +3276,42 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2672,6 +3285,43 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          }
      }
  
@@ -9190,6 +9209,7 @@ index e7fb73e875..7b5dfc3fc6 100644
 +                | ast::Expression::AddrOf(expr)
 +                | ast::Expression::Deref(expr) => (None, vec![*expr]),
 +                ast::Expression::Binary { left, right, .. } => (None, vec![*left, *right]),
++                ast::Expression::Parenthesized(inner) => (None, vec![*inner]),
 +                ast::Expression::Call(call) => {
 +                    let type_ident = if call.function.template_list.is_empty() {
 +                        None
@@ -9214,7 +9234,7 @@ index e7fb73e875..7b5dfc3fc6 100644
      fn type_expression(
          &mut self,
          expr: Handle<ast::Expression<'source>>,
-@@ -2710,6 +3350,13 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2710,6 +3360,13 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
          };
  
@@ -9228,7 +9248,7 @@ index e7fb73e875..7b5dfc3fc6 100644
          let mut tl = TemplateListIter::new(ident_span, template_list);
  
          if let Some(global) = ctx.globals.get(ident) {
-@@ -2823,6 +3470,21 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2823,6 +3480,21 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
  
                          ir::TypeInner::Array { base, size, stride }
                      }
@@ -9250,7 +9270,7 @@ index e7fb73e875..7b5dfc3fc6 100644
                      conv::TypeGenerator::Atomic => {
                          let (scalar, _) = tl.scalar_ty(self, ctx)?;
                          ir::TypeInner::Atomic(scalar)
-@@ -3007,9 +3669,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3007,9 +3679,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
          } else if let Some((axis, ctrl)) = conv::map_derivative(function_name) {
              let mut args = ctx.prepare_args(arguments, 1, function_span);
@@ -9280,7 +9300,7 @@ index e7fb73e875..7b5dfc3fc6 100644
              (
                  ir::Expression::Derivative { axis, ctrl, expr },
                  MustUse::Yes,
-@@ -3040,6 +3721,12 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3040,6 +3731,12 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                  .map(|result| (result, MustUse::No)));
          } else {
              match function_name {
@@ -9293,7 +9313,7 @@ index e7fb73e875..7b5dfc3fc6 100644
                  "bitcast" => {
                      let ty = template_params.ty(self, ctx)?;
  
-@@ -3193,6 +3880,47 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3193,6 +3890,47 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
  
                      (ir::Expression::ArrayLength(expr), MustUse::Yes)
                  }
@@ -9341,7 +9361,7 @@ index e7fb73e875..7b5dfc3fc6 100644
                  "atomicLoad" => {
                      let mut args = ctx.prepare_args(arguments, 1, function_span);
                      let (pointer, _scalar) = self.atomic_pointer(args.next()?, ctx)?;
-@@ -4525,7 +5253,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4525,7 +5263,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          let mode = if let Sg::BroadcastFirst = mode {
              ir::GatherMode::BroadcastFirst
          } else {
@@ -9365,7 +9385,7 @@ index 3ad1eeaf9d..d4d9e09c30 100644
              } else {
                  // defaulting to `read`
 diff --git a/naga/src/front/wgsl/parse/ast.rs b/naga/src/front/wgsl/parse/ast.rs
-index 40230242a3..20d8d1f874 100644
+index 40230242a3..599e5b1f59 100644
 --- a/naga/src/front/wgsl/parse/ast.rs
 +++ b/naga/src/front/wgsl/parse/ast.rs
 @@ -1,14 +1,16 @@
@@ -9427,6 +9447,14 @@ index 40230242a3..20d8d1f874 100644
      },
      Loop {
          body: Block<'a>,
+@@ -397,6 +402,7 @@ pub enum Expression<'a> {
+         left: Handle<Expression<'a>>,
+         right: Handle<Expression<'a>>,
+     },
++    Parenthesized(Handle<Expression<'a>>),
+     Call(CallPhrase<'a>),
+     Index {
+         base: Handle<Expression<'a>>,
 diff --git a/naga/src/front/wgsl/parse/conv.rs b/naga/src/front/wgsl/parse/conv.rs
 index 775a397202..cb65a03601 100644
 --- a/naga/src/front/wgsl/parse/conv.rs
@@ -9762,7 +9790,7 @@ index e11d1815c5..ed904fdcfa 100644
  
  #[test]
 diff --git a/naga/src/front/wgsl/parse/mod.rs b/naga/src/front/wgsl/parse/mod.rs
-index 7da8f4db14..7b16bcb2c4 100644
+index 7da8f4db14..0eed45af14 100644
 --- a/naga/src/front/wgsl/parse/mod.rs
 +++ b/naga/src/front/wgsl/parse/mod.rs
 @@ -5,14 +5,14 @@ use crate::diagnostic_filter::{
@@ -9783,7 +9811,101 @@ index 7da8f4db14..7b16bcb2c4 100644
  use crate::{Arena, FastHashSet, FastIndexSet, Handle, ShaderStage, Span};
  
  pub mod ast;
-@@ -507,7 +507,7 @@ impl Parser {
+@@ -83,6 +83,56 @@ struct ExpressionContext<'input, 'temp, 'out> {
+ }
+ 
+ impl<'a> ExpressionContext<'a, '_, '_> {
++    fn binary_operator_group(op: crate::BinaryOperator) -> u8 {
++        use crate::BinaryOperator as Op;
++        match op {
++            Op::Multiply | Op::Divide | Op::Modulo => 1 << 0,
++            Op::Add | Op::Subtract => 1 << 1,
++            Op::ShiftLeft | Op::ShiftRight => 1 << 2,
++            Op::Less
++            | Op::LessEqual
++            | Op::Greater
++            | Op::GreaterEqual
++            | Op::Equal
++            | Op::NotEqual => 1 << 3,
++            Op::And => 1 << 4,
++            Op::ExclusiveOr => 1 << 5,
++            Op::InclusiveOr => 1 << 6,
++            Op::LogicalAnd | Op::LogicalOr => 1 << 7,
++        }
++    }
++
++    fn can_precede_without_parentheses(op1: crate::BinaryOperator, op2: crate::BinaryOperator) -> bool {
++        let allowed = match Self::binary_operator_group(op1) {
++            0b00000001 | 0b00000010 => (1 << 0) | (1 << 1) | (1 << 3),
++            0b00000100 => (1 << 3) | (1 << 7),
++            0b00001000 => (1 << 0) | (1 << 1) | (1 << 2) | (1 << 7),
++            0b00010000 => 1 << 4,
++            0b00100000 => 1 << 5,
++            0b01000000 => 1 << 6,
++            0b10000000 => 1 << 3,
++            _ => unreachable!(),
++        };
++        if op1 == op2
++            && matches!(
++                op1,
++                crate::BinaryOperator::LogicalAnd | crate::BinaryOperator::LogicalOr
++            )
++        {
++            return true;
++        }
++        allowed & Self::binary_operator_group(op2) != 0
++    }
++
++    fn unparenthesized_binary_operator(
++        expression: &ast::Expression<'a>,
++    ) -> Option<crate::BinaryOperator> {
++        match expression {
++            ast::Expression::Binary { op, .. } => Some(*op),
++            _ => None,
++        }
++    }
++
+     fn parse_binary_op(
+         &mut self,
+         lexer: &mut Lexer<'a>,
+@@ -92,9 +142,20 @@ impl<'a> ExpressionContext<'a, '_, '_> {
+         let start = lexer.start_byte_offset();
+         let mut accumulator = parser(lexer, self)?;
+         while let Some(op) = classifier(lexer.peek().0) {
++            let (_, operator_span) = lexer.peek();
+             let _ = lexer.next();
+             let left = accumulator;
+             let right = parser(lexer, self)?;
++            let left_op = Self::unparenthesized_binary_operator(&self.expressions[left]);
++            let right_op = Self::unparenthesized_binary_operator(&self.expressions[right]);
++            if left_op.is_some_and(|previous| !Self::can_precede_without_parentheses(previous, op))
++                || right_op.is_some_and(|next| !Self::can_precede_without_parentheses(op, next))
++            {
++                return Err(Box::new(Error::Unexpected(
++                    operator_span,
++                    ExpectedToken::Token(Token::Paren('(')),
++                )));
++            }
+             accumulator = self.expressions.append(
+                 ast::Expression::Binary { op, left, right },
+                 lexer.span_from(start),
+@@ -432,11 +493,13 @@ impl Parser {
+         }
+ 
+         let expr = match token {
+-            (Token::Paren('('), _) => {
++            (Token::Paren('('), span) => {
+                 let expr = self.enclosed_expression(lexer, ctx)?;
+                 lexer.expect(Token::Paren(')'))?;
+                 self.pop_rule_span(lexer);
+-                return Ok(expr);
++                return Ok(ctx
++                    .expressions
++                    .append(ast::Expression::Parenthesized(expr), span));
+             }
+             (Token::Word("true"), _) => ast::Expression::Literal(ast::Literal::Bool(true)),
+             (Token::Word("false"), _) => ast::Expression::Literal(ast::Literal::Bool(false)),
+@@ -507,7 +570,7 @@ impl Parser {
                  return Err(Box::new(Error::Unexpected(
                      other.1,
                      ExpectedToken::PrimaryExpression,
@@ -9792,7 +9914,7 @@ index 7da8f4db14..7b16bcb2c4 100644
              }
          };
  
-@@ -655,15 +655,20 @@ impl Parser {
+@@ -655,15 +718,20 @@ impl Parser {
                      this.component_or_swizzle_specifier(span, lexer, ctx, expr)?
                  }
                  (Token::Word(word), span) => {
@@ -9821,7 +9943,7 @@ index 7da8f4db14..7b16bcb2c4 100644
                  }
                  (_, span) => {
                      return Err(Box::new(Error::Unexpected(span, expected_token)));
-@@ -1036,13 +1041,24 @@ impl Parser {
+@@ -1036,13 +1104,24 @@ impl Parser {
                  block.stmts.push(ast::Statement {
                      kind: ast::StatementKind::Phony(expr),
                      span,
@@ -9846,7 +9968,7 @@ index 7da8f4db14..7b16bcb2c4 100644
          let (op, value) = match lexer.next() {
              (Token::Operation('='), _) => {
                  let value = self.expression(lexer, ctx)?;
-@@ -1075,20 +1091,22 @@ impl Parser {
+@@ -1075,20 +1154,22 @@ impl Parser {
                      _ => unreachable!(),
                  };
  
@@ -9871,7 +9993,7 @@ index 7da8f4db14..7b16bcb2c4 100644
          });
          Ok(())
      }
-@@ -1120,12 +1138,30 @@ impl Parser {
+@@ -1120,12 +1201,30 @@ impl Parser {
          let arguments = self.arguments(lexer, context)?;
          let span = lexer.span_with_start(name_span);
  
@@ -9902,7 +10024,7 @@ index 7da8f4db14..7b16bcb2c4 100644
          });
  
          self.pop_rule_span(lexer);
-@@ -1236,6 +1272,7 @@ impl Parser {
+@@ -1236,6 +1335,7 @@ impl Parser {
          block.stmts.push(ast::Statement {
              kind: ast::StatementKind::LocalDecl(local_decl),
              span,
@@ -9910,7 +10032,7 @@ index 7da8f4db14..7b16bcb2c4 100644
          });
  
          Ok(())
-@@ -1251,6 +1288,22 @@ impl Parser {
+@@ -1251,6 +1351,22 @@ impl Parser {
          self.track_recursion(|this| {
              this.push_rule_span(Rule::Statement, lexer);
  
@@ -9933,7 +10055,7 @@ index 7da8f4db14..7b16bcb2c4 100644
              // We peek here instead of eagerly getting the next token since
              // `Parser::block` expects its first token to be `{`.
              //
-@@ -1258,10 +1311,14 @@ impl Parser {
+@@ -1258,10 +1374,14 @@ impl Parser {
              // `statement` is the only exception where there are multiple choices.
              match lexer.peek() {
                  (token, _) if is_start_of_compound_statement(token) => {
@@ -9949,7 +10071,7 @@ index 7da8f4db14..7b16bcb2c4 100644
                      });
                      this.pop_rule_span(lexer);
                      return Ok(());
-@@ -1271,6 +1328,12 @@ impl Parser {
+@@ -1271,6 +1391,12 @@ impl Parser {
  
              let kind = match lexer.next() {
                  (Token::Separator(';'), _) => {
@@ -9962,7 +10084,7 @@ index 7da8f4db14..7b16bcb2c4 100644
                      this.pop_rule_span(lexer);
                      return Ok(());
                  }
-@@ -1322,6 +1385,7 @@ impl Parser {
+@@ -1322,6 +1448,7 @@ impl Parser {
                          reject.stmts.push(ast::Statement {
                              kind: sub_stmt,
                              span,
@@ -9970,7 +10092,7 @@ index 7da8f4db14..7b16bcb2c4 100644
                          })
                      }
  
-@@ -1333,6 +1397,21 @@ impl Parser {
+@@ -1333,6 +1460,21 @@ impl Parser {
                  }
                  (Token::Word("switch"), _) => {
                      let selector = this.expression(lexer, ctx)?;
@@ -9992,7 +10114,7 @@ index 7da8f4db14..7b16bcb2c4 100644
                      let brace_span = lexer.expect_span(Token::Paren('{'))?;
                      let brace_nesting_level =
                          Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
-@@ -1387,12 +1466,16 @@ impl Parser {
+@@ -1387,12 +1529,16 @@ impl Parser {
                                  return Err(Box::new(Error::Unexpected(
                                      span,
                                      ExpectedToken::SwitchItem,
@@ -10011,7 +10133,7 @@ index 7da8f4db14..7b16bcb2c4 100644
                  }
                  (Token::Word("loop"), _) => this.r#loop(lexer, ctx, brace_nesting_level)?,
                  (Token::Word("while"), _) => {
-@@ -1404,6 +1487,7 @@ impl Parser {
+@@ -1404,6 +1550,7 @@ impl Parser {
                      reject.stmts.push(ast::Statement {
                          kind: ast::StatementKind::Break,
                          span,
@@ -10019,7 +10141,7 @@ index 7da8f4db14..7b16bcb2c4 100644
                      });
  
                      body.stmts.push(ast::Statement {
-@@ -1413,12 +1497,14 @@ impl Parser {
+@@ -1413,12 +1560,14 @@ impl Parser {
                              reject,
                          },
                          span,
@@ -10034,7 +10156,7 @@ index 7da8f4db14..7b16bcb2c4 100644
                      });
  
                      ast::StatementKind::Loop {
-@@ -1455,6 +1541,7 @@ impl Parser {
+@@ -1455,6 +1604,7 @@ impl Parser {
                          reject.stmts.push(ast::Statement {
                              kind: ast::StatementKind::Break,
                              span,
@@ -10042,7 +10164,7 @@ index 7da8f4db14..7b16bcb2c4 100644
                          });
                          body.stmts.push(ast::Statement {
                              kind: ast::StatementKind::If {
-@@ -1463,6 +1550,7 @@ impl Parser {
+@@ -1463,6 +1613,7 @@ impl Parser {
                                  reject,
                              },
                              span,
@@ -10050,7 +10172,7 @@ index 7da8f4db14..7b16bcb2c4 100644
                          });
                      };
  
-@@ -1483,6 +1571,7 @@ impl Parser {
+@@ -1483,6 +1634,7 @@ impl Parser {
                      body.stmts.push(ast::Statement {
                          kind: ast::StatementKind::Block(block),
                          span,
@@ -10058,7 +10180,7 @@ index 7da8f4db14..7b16bcb2c4 100644
                      });
  
                      ctx.local_table.pop_scope();
-@@ -1527,6 +1616,12 @@ impl Parser {
+@@ -1527,6 +1679,12 @@ impl Parser {
                      ast::StatementKind::ConstAssert(condition)
                  }
                  token => {
@@ -10071,7 +10193,7 @@ index 7da8f4db14..7b16bcb2c4 100644
                      this.variable_or_value_or_func_call_or_variable_updating_statement(
                          lexer,
                          ctx,
-@@ -1540,8 +1635,26 @@ impl Parser {
+@@ -1540,8 +1698,26 @@ impl Parser {
                  }
              };
  
@@ -10099,7 +10221,7 @@ index 7da8f4db14..7b16bcb2c4 100644
  
              Ok(())
          })
-@@ -1557,6 +1670,21 @@ impl Parser {
+@@ -1557,6 +1733,21 @@ impl Parser {
          let mut continuing = ast::Block::default();
          let mut break_if = None;
  
@@ -10121,7 +10243,7 @@ index 7da8f4db14..7b16bcb2c4 100644
          let brace_span = lexer.expect_span(Token::Paren('{'))?;
          let brace_nesting_level = Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
  
-@@ -1567,6 +1695,22 @@ impl Parser {
+@@ -1567,6 +1758,22 @@ impl Parser {
                  // Branch for the `continuing` block, this must be
                  // the last thing in the loop body
  
@@ -10144,7 +10266,7 @@ index 7da8f4db14..7b16bcb2c4 100644
                  // Expect a opening brace to start the continuing block
                  let brace_span = lexer.expect_span(Token::Paren('{'))?;
                  let brace_nesting_level =
-@@ -1656,15 +1800,6 @@ impl Parser {
+@@ -1656,15 +1863,6 @@ impl Parser {
          }
          self.pop_rule_span(lexer);
  
@@ -10160,7 +10282,7 @@ index 7da8f4db14..7b16bcb2c4 100644
          let brace_span = lexer.expect_span(Token::Paren('{'))?;
          let brace_nesting_level = Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
          let mut block = ast::Block::default();
-@@ -1675,7 +1810,13 @@ impl Parser {
+@@ -1675,7 +1873,13 @@ impl Parser {
          ctx.local_table.pop_scope();
  
          let span = self.pop_rule_span(lexer);
@@ -10175,7 +10297,7 @@ index 7da8f4db14..7b16bcb2c4 100644
      }
  
      fn varying_binding<'a>(
-@@ -1997,7 +2138,7 @@ impl Parser {
+@@ -1997,7 +2201,7 @@ impl Parser {
                                  return Err(Box::new(Error::Unexpected(
                                      other.1,
                                      ExpectedToken::WorkgroupSizeSeparator,
@@ -10184,7 +10306,7 @@ index 7da8f4db14..7b16bcb2c4 100644
                              }
                          }
                      }
-@@ -2038,7 +2179,7 @@ impl Parser {
+@@ -2038,7 +2242,7 @@ impl Parser {
                  });
              }
              (Some(_), None) => {
@@ -10193,7 +10315,7 @@ index 7da8f4db14..7b16bcb2c4 100644
              }
              (None, Some(_)) => return Err(Box::new(Error::MissingAttribute("group", attrib_span))),
              (None, None) => {}
-@@ -2120,6 +2261,9 @@ impl Parser {
+@@ -2120,6 +2324,9 @@ impl Parser {
              }
              (Token::Word("var"), _) => {
                  ensure_no_diag_attrs("`var`s".into(), diagnostic_filters)?;
@@ -10203,7 +10325,7 @@ index 7da8f4db14..7b16bcb2c4 100644
  
                  let mut var = self.variable_decl(lexer, &mut ctx)?;
                  var.binding = binding.take();
-@@ -2141,6 +2285,14 @@ impl Parser {
+@@ -2141,6 +2348,14 @@ impl Parser {
                      out,
                      &mut dependencies,
                  )?;
@@ -10218,7 +10340,7 @@ index 7da8f4db14..7b16bcb2c4 100644
                  Some(ast::GlobalDeclKind::Fn(ast::Function {
                      entry_point: if let Some(stage) = stage.value {
                          if stage.compute_like() && workgroup_size.value.is_none() {
-@@ -2194,7 +2346,7 @@ impl Parser {
+@@ -2194,7 +2409,7 @@ impl Parser {
                  return Err(Box::new(Error::Unexpected(
                      other.1,
                      ExpectedToken::GlobalItem,
@@ -10227,7 +10349,7 @@ index 7da8f4db14..7b16bcb2c4 100644
              }
          };
  
-@@ -2254,10 +2406,9 @@ impl Parser {
+@@ -2254,10 +2469,9 @@ impl Parser {
                              let extension = match kind {
                                  EnableExtension::Implemented(kind) => kind,
                                  EnableExtension::Unimplemented(kind) => {
@@ -10241,7 +10363,7 @@ index 7da8f4db14..7b16bcb2c4 100644
                                  }
                              };
                              // Check if the required capability is supported
-@@ -2275,11 +2426,10 @@ impl Parser {
+@@ -2275,11 +2489,10 @@ impl Parser {
                      DirectiveKind::Requires => {
                          self.directive_ident_list(&mut lexer, |ident, span| {
                              match LanguageExtension::from_ident(ident) {
@@ -10280,13 +10402,22 @@ index ea3e43e3dd..381c0cf1d8 100644
              Ok(num) => Ok(Number::F32(num)),
              // can only be ParseHexfErrorKind::Inexact but we can't check since it's private
 diff --git a/naga/src/front/wgsl/tests.rs b/naga/src/front/wgsl/tests.rs
-index c94ea1d0ae..85710d2e9d 100644
+index c94ea1d0ae..ea1c329466 100644
 --- a/naga/src/front/wgsl/tests.rs
 +++ b/naga/src/front/wgsl/tests.rs
-@@ -28,6 +28,92 @@ fn parse_types() {
+@@ -28,6 +28,101 @@ fn parse_types() {
      parse_str("var t: texture_storage_3d<r32float,read>;").unwrap();
  }
  
++#[test]
++fn binary_operator_precedence_requires_parentheses() {
++    let invalid = "var<private> a: u32; var<private> b: u32; var<private> c: u32; fn f() { let v = a * b << c; }";
++    assert!(parse_str(invalid).is_err());
++
++    let valid = "var<private> a: u32; var<private> b: u32; var<private> c: u32; fn f() { let v = (a * b) << c; }";
++    assert!(parse_str(valid).is_ok());
++}
++
 +#[test]
 +fn i32_division_and_remainder_overflow_are_errors() {
 +    for op in ["/", "%"] {
@@ -10376,7 +10507,7 @@ index c94ea1d0ae..85710d2e9d 100644
  #[test]
  fn parse_type_inference() {
      parse_str(
-@@ -640,13 +726,13 @@ fn parse_storage_buffers() {
+@@ -640,13 +735,13 @@ fn parse_storage_buffers() {
          ",
      )
      .unwrap();
@@ -10392,7 +10523,7 @@ index c94ea1d0ae..85710d2e9d 100644
      parse_str(
          "
          @group(0) @binding(0)
-@@ -801,52 +887,1433 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
+@@ -801,52 +896,1433 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
          );
      }
  
@@ -10981,8 +11112,9 @@ index c94ea1d0ae..85710d2e9d 100644
 +            )
 +            .validate(&round_tripped)
 +            .unwrap();
-+        }
-+
+         }
+-    }
+ 
 +        #[cfg(feature = "spv-out")]
 +        #[test]
 +        fn buffer_view_of_packed_struct_array_applies_stride_and_member_offset() {
@@ -11272,9 +11404,8 @@ index c94ea1d0ae..85710d2e9d 100644
 +            )
 +            .validate(&round_tripped)
 +            .unwrap();
-         }
--    }
- 
++        }
++
 +        #[cfg(feature = "spv-out")]
 +        #[test]
 +        fn buffer_array_view_reads_fixed_uniform_buffer_with_uniform_alignment() {

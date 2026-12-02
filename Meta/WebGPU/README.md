@@ -342,3 +342,8 @@ The CTS `clamp` validation group passes 226/226. Naga checks constant lower
 and upper bounds independently of the clamped value and rechecks them after
 pipeline override substitution, matching WGSL's shader-creation and
 pipeline-creation error requirements.
+
+The CTS WGSL `expression,precedence` validation group passes 307/307. The
+parser now enforces the specification's explicit-parentheses rules for mixed
+binary operator groups while preserving parenthesized expressions for normal
+lowering.
