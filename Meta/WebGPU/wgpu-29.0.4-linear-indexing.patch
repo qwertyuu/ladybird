@@ -1224,7 +1224,7 @@ index 6e86ee360e..fda1dcdf03 100644
                  condition,
                  mut accept,
 diff --git a/naga/src/back/spv/block.rs b/naga/src/back/spv/block.rs
-index f83d8920e2..eb6aba2e20 100644
+index f83d8920e2..2ce12f366c 100644
 --- a/naga/src/back/spv/block.rs
 +++ b/naga/src/back/spv/block.rs
 @@ -278,6 +278,56 @@ impl Writer {
@@ -1328,7 +1328,7 @@ index f83d8920e2..eb6aba2e20 100644
              crate::Expression::RayQueryGetIntersection { query, committed } => {
                  let query_id = self.cached[query];
                  let init_tracker_id = *self
-@@ -2618,6 +2696,53 @@ impl BlockContext<'_> {
+@@ -2618,6 +2696,57 @@ impl BlockContext<'_> {
                  crate::Expression::FunctionArgument(index) => {
                      break self.function.parameter_id(index);
                  }
@@ -1367,7 +1367,11 @@ index f83d8920e2..eb6aba2e20 100644
 +                            "bufferView with a non-literal byte offset",
 +                        ));
 +                    };
-+                    if !is_u32 || byte_offset % 4 != 0 || byte_offset + 4 > buffer_bytes.get() {
++                    let end_offset = byte_offset.checked_add(4);
++                    if !is_u32
++                        || byte_offset % 4 != 0
++                        || end_offset.is_none_or(|end| end > buffer_bytes.get())
++                    {
 +                        return Err(Error::FeatureNotImplemented(
 +                            "bufferView requires an in-bounds, aligned u32 view",
 +                        ));
@@ -1382,7 +1386,7 @@ index f83d8920e2..eb6aba2e20 100644
                  ref other => unimplemented!("Unexpected pointer expression {:?}", other),
              }
          };
-@@ -3446,6 +3571,7 @@ impl BlockContext<'_> {
+@@ -3446,6 +3575,7 @@ impl BlockContext<'_> {
                  matches!(
                      statement,
                      &(Statement::Block(..)
@@ -1390,7 +1394,7 @@ index f83d8920e2..eb6aba2e20 100644
                          | Statement::Break
                          | Statement::Continue
                          | Statement::Kill
-@@ -3469,7 +3595,11 @@ impl BlockContext<'_> {
+@@ -3469,7 +3599,11 @@ impl BlockContext<'_> {
                          }
                      }
                  }
@@ -1403,7 +1407,7 @@ index f83d8920e2..eb6aba2e20 100644
                      let scope_id = self.gen_id();
                      self.function.consume(block, Instruction::branch(scope_id));
 
-@@ -3835,8 +3965,65 @@ impl BlockContext<'_> {
+@@ -3835,8 +3969,65 @@ impl BlockContext<'_> {
                  } => {
                      let id = self.gen_id();
                      self.temp_list.clear();
@@ -4341,7 +4345,7 @@ index ea3e43e3dd..381c0cf1d8 100644
              Ok(num) => Ok(Number::F32(num)),
              // can only be ParseHexfErrorKind::Inexact but we can't check since it's private
 diff --git a/naga/src/front/wgsl/tests.rs b/naga/src/front/wgsl/tests.rs
-index c94ea1d0ae..6e5cd8e0f5 100644
+index c94ea1d0ae..5149752656 100644
 --- a/naga/src/front/wgsl/tests.rs
 +++ b/naga/src/front/wgsl/tests.rs
 @@ -28,6 +28,82 @@ fn parse_types() {
@@ -4443,7 +4447,7 @@ index c94ea1d0ae..6e5cd8e0f5 100644
      parse_str(
          "
          @group(0) @binding(0)
-@@ -801,52 +877,476 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
+@@ -801,52 +877,503 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
          );
      }
 
@@ -4522,8 +4526,9 @@ index c94ea1d0ae..6e5cd8e0f5 100644
 +        fn buffer_view_language_extension_is_recognized() {
 +            crate::front::wgsl::parse_str("requires buffer_view; fn myfunc() { }").unwrap();
 +            crate::front::wgsl::parse_str("var<storage> b : buffer;").unwrap();
-+        }
-+
+         }
+-    }
+
 +        #[test]
 +        fn buffer_types_lower_to_opaque_buffer_ir() {
 +            let module = crate::front::wgsl::parse_str(
@@ -4588,9 +4593,8 @@ index c94ea1d0ae..6e5cd8e0f5 100644
 +                expression,
 +                crate::Expression::BufferArrayView { .. }
 +            )));
-         }
--    }
-
++        }
++
 +        #[cfg(feature = "spv-out")]
 +        #[test]
 +        fn fixed_global_u32_buffer_view_emits_spirv_access_chain() {
@@ -4631,6 +4635,33 @@ index c94ea1d0ae..6e5cd8e0f5 100644
 +            )
 +            .validate(&round_tripped)
 +            .unwrap();
++        }
++
++        #[cfg(feature = "spv-out")]
++        #[test]
++        fn buffer_view_rejects_wrapping_byte_offsets() {
++            let module = crate::front::wgsl::parse_str(
++                "requires buffer_view;
++                 @group(0) @binding(0) var<storage, read> data : buffer<64>;
++                 @group(0) @binding(1) var<storage, read_write> output : u32;
++                 @compute @workgroup_size(1) fn main() {
++                     output = *bufferView<u32>(&data, 0xfffffffcu);
++                 }",
++            )
++            .unwrap();
++            let info = crate::valid::Validator::new(
++                crate::valid::ValidationFlags::all(),
++                crate::valid::Capabilities::all(),
++            )
++            .validate(&module)
++            .unwrap();
++            assert!(crate::back::spv::write_vec(
++                &module,
++                &info,
++                &crate::back::spv::Options::default(),
++                None,
++            )
++            .is_err());
 +        }
 +
 +        #[test]

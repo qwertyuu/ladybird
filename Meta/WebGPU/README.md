@@ -245,6 +245,7 @@ support from claiming the full extension.
 The first SPIR-V buffer-view access path now handles a direct global buffer,
 fixed-size `buffer<64>`, a literal aligned byte offset, and a `u32` view. The
 Naga test writes SPIR-V, reads it back, and validates the resulting module;
-the three focused `buffer_view` tests pass. This is only a narrow backend slice:
+the four focused `buffer_view` tests pass, including a regression check that
+rejects wrapping byte offsets. This is only a narrow backend slice:
 dynamic offsets, other view types, function parameters, nested pointer
 provenance, array-view bounds, and full WebGPU CTS coverage remain outstanding.
