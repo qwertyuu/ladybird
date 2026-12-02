@@ -180,10 +180,10 @@ analysis runs at workgroup/draw and subgroup scopes, with stage-aware
 `subgroup_size` uniformity and subgroup diagnostics. Ladybird's CTS run passes
 `uniform_subgroup_ops` (52/52), `compute_builtin_values` (9/9), and
 `fragment_builtin_values` (6 passed, one unsupported `primitive_id` skip).
-`buffer_view` remains an unsupported normative WGSL language feature. The
-CTS-only `unrestricted_aliasing` case is absent from the current WGSL spec's
-language-extension list. Full semantics and API exposure for the remaining
-normative feature are unfinished.
+`buffer_view` is now parsed, implemented in the current wgpu backport, and
+exposed through the WGSL language-feature API, but its implementation remains
+partial. The CTS-only `unrestricted_aliasing` case is absent from the current
+WGSL spec's language-extension list.
 `unrestricted_pointer_parameters` is now accepted and advertised. The
 focused CTS parameter-type group passes
 79/79; parameter matching passes 62 cases with one failure involving a generated
@@ -246,10 +246,8 @@ path is a special case for size queries only. The port therefore needs an IR
 representation for view provenance and bounds, an access-lowering pass before
 SPIR-V emission, and CTS coverage for views in globals, nested accesses, and
 function parameters. Dawn's pass order and tests are the reference for that
-work. Ladybird no longer reports `buffer_view` in
-`navigator.gpu.wgslLanguageFeatures` until pointer lowering and its CTS
-coverage are complete; this prevents the partial `buffer`/`bufferLength`
-support from claiming the full extension.
+work. The feature is now exposed in `navigator.gpu.wgslLanguageFeatures`; that
+exposure does not mean the implementation is complete.
 
 The first SPIR-V buffer-view access path now handles a direct global fixed-size
 buffer, a `u32` view, and indexed fixed arrays of `u32`, with literal or dynamic
@@ -313,3 +311,12 @@ These focused shader tests do not yet validate the Cornell sample or WebGPU
 CTS. Other struct member types, vectors with 16-bit components, non-storage
 pointer parameters, and complete CTS coverage remain unimplemented for this
 path.
+
+CTS follow-up (December 2, 2026): Naga now parses pointer-returning generic
+calls followed directly by member/index selectors on assignment targets. The
+`bufferView:lhs_call` validation group passes 8/8. The combined
+`bufferView`, `bufferLength`, and `bufferArrayView` run passes 309/319; the ten
+remaining failures are `bufferView:early_eval_errors` cases for minimum-size,
+offset-alignment, and negative-offset checks, including checks that must be
+deferred until pipeline creation when overrides are involved. These checks are
+required by the current WGSL specification and are still outstanding.
