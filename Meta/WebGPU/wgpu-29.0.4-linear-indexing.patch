@@ -1224,10 +1224,10 @@ index 6e86ee360e..fda1dcdf03 100644
                  condition,
                  mut accept,
 diff --git a/naga/src/back/spv/block.rs b/naga/src/back/spv/block.rs
-index f83d8920e2..495ff07d7f 100644
+index f83d8920e2..e292fbeb06 100644
 --- a/naga/src/back/spv/block.rs
 +++ b/naga/src/back/spv/block.rs
-@@ -104,6 +104,324 @@ enum ExpressionPointer {
+@@ -104,6 +104,332 @@ enum ExpressionPointer {
          condition: Word,
          access: Instruction,
      },
@@ -1238,6 +1238,14 @@ index f83d8920e2..495ff07d7f 100644
 +        root_id: Word,
 +        first_index: Word,
 +        count: u32,
++        condition: Option<Word>,
++    },
++
++    /// A whole word-addressable structure in a buffer view.
++    BufferViewStruct {
++        root_id: Word,
++        first_word: Word,
++        ty: Handle<crate::Type>,
 +        condition: Option<Word>,
 +    },
 +
@@ -1552,7 +1560,7 @@ index f83d8920e2..495ff07d7f 100644
  }
  
  /// The termination statement to be added to the end of the block
-@@ -278,6 +596,318 @@ impl Writer {
+@@ -278,6 +604,379 @@ impl Writer {
  }
  
  impl BlockContext<'_> {
@@ -1663,6 +1671,67 @@ index f83d8920e2..495ff07d7f 100644
 +            Some((size, scalar))
 +        } else {
 +            None
++        }
++    }
++
++    fn is_word_addressable_buffer_view_struct(
++        &self,
++        ty: Handle<crate::Type>,
++        depth: usize,
++    ) -> bool {
++        if depth > 16 {
++            return false;
++        }
++        match self.ir_module.types[ty].inner {
++            crate::TypeInner::Scalar(scalar) => {
++                (scalar.width == 4
++                    && matches!(
++                        scalar.kind,
++                        crate::ScalarKind::Uint
++                            | crate::ScalarKind::Sint
++                            | crate::ScalarKind::Float
++                    )) || (scalar.width == 2 && scalar.kind == crate::ScalarKind::Float)
++            }
++            crate::TypeInner::Vector { scalar, .. } => {
++                scalar.width == 4
++                    && matches!(
++                        scalar.kind,
++                        crate::ScalarKind::Uint
++                            | crate::ScalarKind::Sint
++                            | crate::ScalarKind::Float
++                    )
++            }
++            crate::TypeInner::Struct { ref members, .. } => members
++                .iter()
++                .all(|member| self.is_word_addressable_buffer_view_struct(member.ty, depth + 1)),
++            _ => false,
++        }
++    }
++
++    fn buffer_view_struct(
++        &self,
++        expression: Handle<crate::Expression>,
++    ) -> Option<Handle<crate::Type>> {
++        let crate::TypeInner::Pointer { base, .. } = *self.fun_info[expression]
++            .ty
++            .inner_with(&self.ir_module.types)
++        else {
++            return None;
++        };
++        if !matches!(self.ir_module.types[base].inner, crate::TypeInner::Struct { .. })
++            || !self.is_word_addressable_buffer_view_struct(base, 0)
++        {
++            return None;
++        }
++        let mut current = expression;
++        loop {
++            match self.ir_function.expressions[current] {
++                crate::Expression::BufferView { .. } => return Some(base),
++                crate::Expression::Access { base, .. }
++                | crate::Expression::AccessIndex { base, .. }
++                | crate::Expression::Load { pointer: base } => current = base,
++                _ => return None,
++            }
 +        }
 +    }
 +
@@ -1871,17 +1940,18 @@ index f83d8920e2..495ff07d7f 100644
      /// Generates code to ensure that a loop is bounded. Should be called immediately
      /// after adding the OpLoopMerge instruction to `block`. This function will
      /// [`consume()`](crate::back::spv::Function::consume) `block` and append its
-@@ -694,6 +1324,9 @@ impl BlockContext<'_> {
+@@ -694,6 +1393,10 @@ impl BlockContext<'_> {
                          load_mat_from_struct(pointer_id, id_gen, block)
                      },
                  ),
 +            ExpressionPointer::BufferViewVector { .. } => unreachable!(),
 +            ExpressionPointer::BufferArrayViewHalf { .. } => unreachable!(),
 +            ExpressionPointer::BufferArrayViewMatrix { .. } => unreachable!(),
++            ExpressionPointer::BufferViewStruct { .. } => unreachable!(),
          };
  
          Ok(Some(result_id))
-@@ -714,7 +1347,20 @@ impl BlockContext<'_> {
+@@ -714,7 +1417,20 @@ impl BlockContext<'_> {
              return Ok(());
          }
  
@@ -1903,27 +1973,29 @@ index f83d8920e2..495ff07d7f 100644
          let id = match self.ir_function.expressions[expr_handle] {
              crate::Expression::Literal(literal) => self.writer.get_constant_scalar(literal),
              crate::Expression::Constant(handle) => {
-@@ -863,6 +1509,9 @@ impl BlockContext<'_> {
+@@ -863,6 +1579,10 @@ impl BlockContext<'_> {
                                      "Texture array out-of-bounds handling",
                                  ));
                              }
 +                            ExpressionPointer::BufferViewVector { .. } => unreachable!(),
 +                            ExpressionPointer::BufferArrayViewHalf { .. } => unreachable!(),
 +                            ExpressionPointer::BufferArrayViewMatrix { .. } => unreachable!(),
++                            ExpressionPointer::BufferViewStruct { .. } => unreachable!(),
                          };
  
                          let binding_type_id = self.get_handle_type_id(binding_type);
-@@ -954,6 +1603,9 @@ impl BlockContext<'_> {
+@@ -954,6 +1674,10 @@ impl BlockContext<'_> {
                                      "Texture array out-of-bounds handling",
                                  ));
                              }
 +                            ExpressionPointer::BufferViewVector { .. } => unreachable!(),
 +                            ExpressionPointer::BufferArrayViewHalf { .. } => unreachable!(),
 +                            ExpressionPointer::BufferArrayViewMatrix { .. } => unreachable!(),
++                            ExpressionPointer::BufferViewStruct { .. } => unreachable!(),
                          };
  
                          let binding_type_id = self.get_handle_type_id(binding_type);
-@@ -1952,7 +2604,13 @@ impl BlockContext<'_> {
+@@ -1952,7 +2676,13 @@ impl BlockContext<'_> {
              crate::Expression::Load { pointer } => {
                  self.write_checked_load(pointer, block, AccessTypeAdjustment::None, result_type_id)?
              }
@@ -1938,7 +2010,7 @@ index f83d8920e2..495ff07d7f 100644
              crate::Expression::CallResult(_)
              | crate::Expression::AtomicResult { .. }
              | crate::Expression::WorkGroupUniformLoadResult { .. }
-@@ -2097,6 +2755,13 @@ impl BlockContext<'_> {
+@@ -2097,6 +2827,13 @@ impl BlockContext<'_> {
                  id
              }
              crate::Expression::ArrayLength(expr) => self.write_runtime_array_length(expr, block)?,
@@ -1952,17 +2024,18 @@ index f83d8920e2..495ff07d7f 100644
              crate::Expression::RayQueryGetIntersection { query, committed } => {
                  let query_id = self.cached[query];
                  let init_tracker_id = *self
-@@ -2167,6 +2832,9 @@ impl BlockContext<'_> {
+@@ -2167,6 +2904,10 @@ impl BlockContext<'_> {
                                  id
                              },
                          ),
 +                    ExpressionPointer::BufferViewVector { .. } => unreachable!(),
 +                    ExpressionPointer::BufferArrayViewHalf { .. } => unreachable!(),
 +                    ExpressionPointer::BufferArrayViewMatrix { .. } => unreachable!(),
++                    ExpressionPointer::BufferViewStruct { .. } => unreachable!(),
                  }
              }
              crate::Expression::CooperativeMultiplyAdd { a, b, c } => {
-@@ -2479,7 +3147,7 @@ impl BlockContext<'_> {
+@@ -2479,7 +3220,7 @@ impl BlockContext<'_> {
          block: &mut Block,
          type_adjustment: AccessTypeAdjustment,
      ) -> Result<ExpressionPointer, Error> {
@@ -1971,7 +2044,7 @@ index f83d8920e2..495ff07d7f 100644
              let resolution = &self.fun_info[expr_handle].ty;
              match type_adjustment {
                  AccessTypeAdjustment::None => self.writer.get_expression_type_id(resolution),
-@@ -2517,6 +3185,14 @@ impl BlockContext<'_> {
+@@ -2517,6 +3258,15 @@ impl BlockContext<'_> {
          // iteration will append the correct index to the list for accessing
          // said column from the containing struct.
          let mut prev_decomposed_matrix_index = None;
@@ -1981,12 +2054,13 @@ index f83d8920e2..495ff07d7f 100644
 +        let mut buffer_array_view_struct_member_count = 0usize;
 +        let mut buffer_array_view_terminal_member_type = None;
 +        let mut buffer_view_vector_access = None;
++        let mut buffer_view_struct_access = None;
 +        let mut buffer_array_view_half_access = None;
 +        let mut buffer_array_view_matrix_access = None;
  
          self.temp_list.clear();
          let root_id = loop {
-@@ -2541,6 +3217,25 @@ impl BlockContext<'_> {
+@@ -2541,6 +3291,25 @@ impl BlockContext<'_> {
                      base
                  }
                  crate::Expression::AccessIndex { base, index } => {
@@ -2012,7 +2086,7 @@ index f83d8920e2..495ff07d7f 100644
                      // Decide whether we're indexing a struct (bounds checks
                      // forbidden) or anything else (bounds checks required).
                      let mut base_ty = self.fun_info[base].ty.inner_with(&self.ir_module.types);
-@@ -2559,6 +3254,41 @@ impl BlockContext<'_> {
+@@ -2559,6 +3328,41 @@ impl BlockContext<'_> {
                          // accessing a column of a matrix member which has been decomposed directly
                          // into the struct, we must ensure we access the correct column.
                          crate::TypeInner::Struct { .. } => {
@@ -2054,7 +2128,7 @@ index f83d8920e2..495ff07d7f 100644
                              let index = match base_ty_handle.and_then(|handle| {
                                  self.writer.std140_compat_uniform_types.get(&handle)
                              }) {
-@@ -2584,7 +3314,7 @@ impl BlockContext<'_> {
+@@ -2584,7 +3388,7 @@ impl BlockContext<'_> {
                              self.fun_info,
                              self.ir_module,
                              base,
@@ -2063,7 +2137,7 @@ index f83d8920e2..495ff07d7f 100644
                          {
                              assert!(prev_decomposed_matrix_index.is_none());
                              prev_decomposed_matrix_index = Some(index);
-@@ -2618,66 +3348,2010 @@ impl BlockContext<'_> {
+@@ -2618,270 +3422,3322 @@ impl BlockContext<'_> {
                  crate::Expression::FunctionArgument(index) => {
                      break self.function.parameter_id(index);
                  }
@@ -2106,27 +2180,6 @@ index f83d8920e2..495ff07d7f 100644
 -        }
 -
 -        Ok(expr_pointer)
--    }
--
--    fn is_nonuniform_binding_array_access(
--        &mut self,
--        base: Handle<crate::Expression>,
--        index: Handle<crate::Expression>,
--    ) -> bool {
--        let crate::Expression::GlobalVariable(var_handle) = self.ir_function.expressions[base]
--        else {
--            return false;
--        };
--
--        // The access chain needs to be decorated as NonUniform
--        // see VUID-RuntimeSpirv-NonUniform-06274
--        let gvar = &self.ir_module.global_variables[var_handle];
--        let crate::TypeInner::BindingArray { .. } = self.ir_module.types[gvar.ty].inner else {
--            return false;
--        };
--
--        self.fun_info[index].uniformity.non_uniform_result.is_some()
--    }
 +                crate::Expression::BufferView {
 +                    pointer,
 +                    offset,
@@ -2179,6 +2232,32 @@ index f83d8920e2..495ff07d7f 100644
 +                            _ => None,
 +                        },
 +                        _ => None,
++                    };
++                    let direct_struct_span = match self.ir_module.types[base].inner {
++                        crate::TypeInner::Struct { span, .. }
++                            if self.is_word_addressable_buffer_view_struct(base, 0) =>
++                        {
++                            Some(span)
++                        }
++                        _ => None,
++                    };
++                    let direct_struct_alignment = if direct_struct_span.is_some() {
++                        let mut layouter = crate::proc::Layouter::default();
++                        layouter
++                            .update(self.ir_module.to_ctx())
++                            .map_err(|_| Error::Validation("failed to compute bufferView alignment"))?;
++                        let alignment = layouter[base].alignment;
++                        Some(if alignment == crate::proc::Alignment::SIXTEEN {
++                            16
++                        } else if alignment == crate::proc::Alignment::EIGHT {
++                            8
++                        } else if alignment == crate::proc::Alignment::FOUR {
++                            4
++                        } else {
++                            2
++                        })
++                    } else {
++                        None
 +                    };
 +                    let u32_vector_size = match self.ir_module.types[base].inner {
 +                        crate::TypeInner::Vector { size, scalar }
@@ -2520,6 +2599,8 @@ index f83d8920e2..495ff07d7f 100644
 +                        count * scalar.width as u32
 +                    } else if let Some(count) = direct_half_array {
 +                        count * 2
++                    } else if let Some(span) = direct_struct_span {
++                        span
 +                    } else if view_scalar_kind.is_some() {
 +                        u32_struct_member.map_or(4, |(_, span, _, _)| span)
 +                    } else if let Some((_, span, _, _)) = half_struct_member {
@@ -2779,7 +2860,7 @@ index f83d8920e2..495ff07d7f 100644
 +                            "bufferView is larger than its fixed-size buffer",
 +                        ));
 +                    }
-+                    let view_alignment = match self.ir_module.types[base].inner {
++                    let view_alignment = direct_struct_alignment.unwrap_or(match self.ir_module.types[base].inner {
 +                        crate::TypeInner::Matrix {
 +                            rows: crate::VectorSize::Bi,
 +                            scalar,
@@ -2802,7 +2883,7 @@ index f83d8920e2..495ff07d7f 100644
 +                        _ if u32_vector_array.is_some_and(|(_, _, lanes)| lanes == 2) => 8,
 +                        _ if u32_vector_array.is_some() => 16,
 +                        _ => 4,
-+                    };
++                    });
 +                    if view_scalar_kind.is_some()
 +                        || half_struct_member.is_some()
 +                        || buffer_view_matrix_member.is_some()
@@ -2813,6 +2894,7 @@ index f83d8920e2..495ff07d7f 100644
 +                        || direct_half_scalar
 +                        || direct_half_vector.is_some()
 +                        || direct_half_array.is_some()
++                        || direct_struct_span.is_some()
 +                        || u32_vector_array.is_some()
 +                    {
 +                        let u32_type_id = self.writer.get_u32_type_id();
@@ -3071,6 +3153,13 @@ index f83d8920e2..495ff07d7f 100644
 +                                kind: crate::ScalarKind::Float,
 +                                width: 2,
 +                            }));
++                    } else if direct_struct_span.is_some()
++                        && self.temp_list.is_empty()
++                        && buffer_view_struct_member.is_none()
++                        && buffer_view_struct_path.is_empty()
++                        && self.buffer_view_struct(expr_handle).is_some()
++                    {
++                        buffer_view_struct_access = Some((view_word_index, base));
 +                    } else if let Some(count) = whole_scalar_array {
 +                        buffer_view_vector_access = Some((view_word_index, count));
 +                    } else if let Some(element_index) = nested_word_offset {
@@ -4055,6 +4144,15 @@ index f83d8920e2..495ff07d7f 100644
 +            });
 +        }
 +
++        if let Some((first_word, ty)) = buffer_view_struct_access {
++            return Ok(ExpressionPointer::BufferViewStruct {
++                root_id,
++                first_word,
++                ty,
++                condition: accumulated_checks,
++            });
++        }
++
 +        if let Some((word_index, half_index)) = buffer_array_view_half_access {
 +            return Ok(ExpressionPointer::BufferArrayViewHalf {
 +                root_id,
@@ -4131,14 +4229,93 @@ index f83d8920e2..495ff07d7f 100644
 +
 +        self.fun_info[index].uniformity.non_uniform_result.is_some()
 +    }
- 
-     /// Compute a single index operand to an `OpAccessChain` instruction.
-     ///
-@@ -2765,7 +5439,125 @@ impl BlockContext<'_> {
-         access_type_adjustment: AccessTypeAdjustment,
-         result_type_id: Word,
-     ) -> Result<Word, Error> {
--        if let Some(result_id) = self.maybe_write_uniform_matcx2_dynamic_access(pointer, block)? {
++
++    /// Compute a single index operand to an `OpAccessChain` instruction.
++    ///
++    /// Given that we are indexing `base` with `index`, apply the appropriate
++    /// bounds check policies, emitting code to `block` to clamp `index` or
++    /// determine whether it's in bounds. Return the SPIR-V instruction id of
++    /// the index value we should actually use.
++    ///
++    /// Extend `accumulated_checks` to include the results of any needed bounds
++    /// checks. See [`BlockContext::extend_bounds_check_condition_chain`].
++    fn write_access_chain_index(
++        &mut self,
++        base: Handle<crate::Expression>,
++        index: GuardedIndex,
++        accumulated_checks: &mut Option<Word>,
++        block: &mut Block,
++    ) -> Result<Word, Error> {
++        match self.write_bounds_check(base, index, block)? {
++            BoundsCheckResult::KnownInBounds(known_index) => {
++                // Even if the index is known, `OpAccessChain`
++                // requires expression operands, not literals.
++                let scalar = crate::Literal::U32(known_index);
++                Ok(self.writer.get_constant_scalar(scalar))
++            }
++            BoundsCheckResult::Computed(computed_index_id) => Ok(computed_index_id),
++            BoundsCheckResult::Conditional {
++                condition_id: condition,
++                index_id: index,
++            } => {
++                self.extend_bounds_check_condition_chain(accumulated_checks, condition, block);
++
++                // Use the index from the `Access` expression unchanged.
++                Ok(index)
++            }
++        }
++    }
++
++    /// Add a condition to a chain of bounds checks.
++    ///
++    /// As we build an `OpAccessChain` instruction govered by
++    /// [`BoundsCheckPolicy::ReadZeroSkipWrite`], we accumulate a chain of
++    /// dynamic bounds checks, one for each index in the chain, which must all
++    /// be true for that `OpAccessChain`'s execution to be well-defined. This
++    /// function adds the boolean instruction id `comparison_id` to `chain`.
++    ///
++    /// If `chain` is `None`, that means there are no bounds checks in the chain
++    /// yet. If chain is `Some(id)`, then `id` is the conjunction of all the
++    /// bounds checks in the chain.
++    ///
++    /// When we have multiple bounds checks, we combine them with
++    /// `OpLogicalAnd`, not a short-circuit branch. This means we might do
++    /// comparisons we don't need to, but we expect these checks to almost
++    /// always succeed, and keeping branches to a minimum is essential.
++    ///
++    /// [`BoundsCheckPolicy::ReadZeroSkipWrite`]: crate::proc::BoundsCheckPolicy
++    fn extend_bounds_check_condition_chain(
++        &mut self,
++        chain: &mut Option<Word>,
++        comparison_id: Word,
++        block: &mut Block,
++    ) {
++        match *chain {
++            Some(ref mut prior_checks) => {
++                let combined = self.gen_id();
++                block.body.push(Instruction::binary(
++                    spirv::Op::LogicalAnd,
++                    self.writer.get_bool_type_id(),
++                    combined,
++                    *prior_checks,
++                    comparison_id,
++                ));
++                *prior_checks = combined;
++            }
++            None => {
++                // Start a fresh chain of checks.
++                *chain = Some(comparison_id);
++            }
++        }
++    }
++
++    fn write_checked_load(
++        &mut self,
++        pointer: Handle<crate::Expression>,
++        block: &mut Block,
++        access_type_adjustment: AccessTypeAdjustment,
++        result_type_id: Word,
++    ) -> Result<Word, Error> {
 +        if let Some(scalar) = self.buffer_array_view_scalar(pointer).or_else(|| {
 +            self.buffer_view_scalar(pointer)
 +                .filter(|scalar| scalar.width == 2)
@@ -4255,23 +4432,44 @@ index f83d8920e2..495ff07d7f 100644
 +                block,
 +                result_type_id,
 +            )
++        } else if self.buffer_view_struct(pointer).is_some() {
++            self.write_buffer_view_struct_load(pointer, block, result_type_id)
 +        } else if let Some(result_id) =
 +            self.maybe_write_uniform_matcx2_dynamic_access(pointer, block)?
 +        {
-             Ok(result_id)
-         } else if let Some(result_id) =
-             self.maybe_write_load_uniform_matcx2_struct_member(pointer, block)?
-@@ -2799,13 +5591,16 @@ impl BlockContext<'_> {
-                 };
-             };
- 
--            let (load_type_id, access_type_adjustment) = match wrapped_load {
--                Some(ref wrapped_load) => (
--                    self.writer.std140_compat_uniform_types[&wrapped_load.r#type].type_id,
--                    wrapped_load.access_type_adjustment,
--                ),
--                None => (result_type_id, access_type_adjustment),
--            };
++            Ok(result_id)
++        } else if let Some(result_id) =
++            self.maybe_write_load_uniform_matcx2_struct_member(pointer, block)?
++        {
++            Ok(result_id)
++        } else {
++            // If `pointer` refers to a uniform address space pointer to a type
++            // which was declared using a std140 compatible type variant (i.e.
++            // is a two-row matrix, or a struct or array containing such a
++            // matrix) we must ensure the access chain and the type of the load
++            // instruction use the std140 compatible type variant.
++            struct WrappedLoad {
++                access_type_adjustment: AccessTypeAdjustment,
++                r#type: Handle<crate::Type>,
++            }
++            let mut wrapped_load = None;
++            if let crate::TypeInner::Pointer {
++                base: pointer_base_type,
++                space: crate::AddressSpace::Uniform,
++            } = *self.fun_info[pointer].ty.inner_with(&self.ir_module.types)
++            {
++                if self
++                    .writer
++                    .std140_compat_uniform_types
++                    .contains_key(&pointer_base_type)
++                {
++                    wrapped_load = Some(WrappedLoad {
++                        access_type_adjustment: AccessTypeAdjustment::UseStd140CompatType,
++                        r#type: pointer_base_type,
++                    });
++                };
++            };
++
 +            let buffer_view_scalar = self.buffer_view_scalar_kind(pointer);
 +            let (load_type_id, access_type_adjustment) =
 +                match (wrapped_load.as_ref(), buffer_view_scalar) {
@@ -4282,18 +4480,94 @@ index f83d8920e2..495ff07d7f 100644
 +                    (None, Some(_)) => (self.writer.get_u32_type_id(), access_type_adjustment),
 +                    (None, None) => (result_type_id, access_type_adjustment),
 +                };
- 
-             let load_id = match self.write_access_chain(pointer, block, access_type_adjustment)? {
-                 ExpressionPointer::Ready { pointer_id } => {
-@@ -2858,6 +5653,100 @@ impl BlockContext<'_> {
-                         },
-                     )
-                 }
++
++            let load_id = match self.write_access_chain(pointer, block, access_type_adjustment)? {
++                ExpressionPointer::Ready { pointer_id } => {
++                    let id = self.gen_id();
++                    let atomic_space =
++                        match *self.fun_info[pointer].ty.inner_with(&self.ir_module.types) {
++                            crate::TypeInner::Pointer { base, space } => {
++                                match self.ir_module.types[base].inner {
++                                    crate::TypeInner::Atomic { .. } => Some(space),
++                                    _ => None,
++                                }
++                            }
++                            _ => None,
++                        };
++                    let instruction = if let Some(space) = atomic_space {
++                        let (semantics, scope) = space.to_spirv_semantics_and_scope();
++                        let scope_constant_id = self.get_scope_constant(scope as u32);
++                        let semantics_id = self.get_index_constant(semantics.bits());
++                        Instruction::atomic_load(
++                            result_type_id,
++                            id,
++                            pointer_id,
++                            scope_constant_id,
++                            semantics_id,
++                        )
++                    } else {
++                        Instruction::load(load_type_id, id, pointer_id, None)
++                    };
++                    block.body.push(instruction);
++                    id
++                }
++                ExpressionPointer::Conditional { condition, access } => {
++                    //TODO: support atomics?
++                    self.write_conditional_indexed_load(
++                        load_type_id,
++                        condition,
++                        block,
++                        move |id_gen, block| {
++                            // The in-bounds path. Perform the access and the load.
++                            let pointer_id = access.result_id.unwrap();
++                            let value_id = id_gen.next();
++                            block.body.push(access);
++                            block.body.push(Instruction::load(
++                                load_type_id,
++                                value_id,
++                                pointer_id,
++                                None,
++                            ));
++                            value_id
++                        },
++                    )
++                }
 +                ExpressionPointer::BufferViewVector { .. } => {
 +                    return Err(Error::FeatureNotImplemented(
 +                        "vector bufferView load in a non-vector load path",
 +                    ));
 +                }
++                ExpressionPointer::BufferViewStruct {
++                    root_id,
++                    first_word,
++                    ty: access_ty,
++                    condition,
++                } => {
++                    let address_space = self
++                        .fun_info[pointer]
++                        .ty
++                        .inner_with(&self.ir_module.types)
++                        .pointer_space()
++                        .unwrap();
++                    match condition {
++                        None => self.emit_buffer_view_struct_load(
++                            root_id, first_word, access_ty, 0, address_space, block,
++                        )?,
++                        Some(condition) => {
++                            let mut generated = Block::new(self.gen_id());
++                            let result_id = self.emit_buffer_view_struct_load(
++                                root_id, first_word, access_ty, 0, address_space, &mut generated,
++                            )?;
++                            self.write_conditional_indexed_load(
++                                result_type_id, condition, block,
++                                move |_id_gen, block| {
++                                    block.body.append(&mut generated.body);
++                                    result_id
++                                },
++                            )
++                        }
++                    }
++                },
 +                ExpressionPointer::BufferArrayViewHalf {
 +                    root_id,
 +                    word_index,
@@ -4383,13 +4657,39 @@ index f83d8920e2..495ff07d7f 100644
 +                        "bufferArrayView scalar must be a 32-bit integer or float",
 +                    ));
 +                }
-             };
- 
-             match wrapped_load {
-@@ -2882,6 +5771,462 @@ impl BlockContext<'_> {
-         }
++            };
++
++            match wrapped_load {
++                Some(ref wrapped_load) => {
++                    // If we loaded a std140 compat type then we must call the
++                    // function to convert the loaded value to the regular type.
++                    let result_id = self.gen_id();
++                    let function_id = self.writer.wrapped_functions
++                        [&WrappedFunction::ConvertFromStd140CompatType {
++                            r#type: wrapped_load.r#type,
++                        }];
++                    block.body.push(Instruction::function_call(
++                        result_type_id,
++                        result_id,
++                        function_id,
++                        &[load_id],
++                    ));
++                    Ok(result_id)
++                }
++                None => Ok(load_id),
++            }
++        }
      }
  
+-    fn is_nonuniform_binding_array_access(
+-        &mut self,
+-        base: Handle<crate::Expression>,
+-        index: Handle<crate::Expression>,
+-    ) -> bool {
+-        let crate::Expression::GlobalVariable(var_handle) = self.ir_function.expressions[base]
+-        else {
+-            return false;
+-        };
 +    fn write_buffer_array_view_half_store(
 +        &mut self,
 +        root_id: Word,
@@ -4483,7 +4783,13 @@ index f83d8920e2..495ff07d7f 100644
 +        let old_block = core::mem::replace(block, Block::new(preamble_id));
 +        self.function
 +            .consume(old_block, Instruction::branch(preamble_id));
-+
+ 
+-        // The access chain needs to be decorated as NonUniform
+-        // see VUID-RuntimeSpirv-NonUniform-06274
+-        let gvar = &self.ir_module.global_variables[var_handle];
+-        let crate::TypeInner::BindingArray { .. } = self.ir_module.types[gvar.ty].inner else {
+-            return false;
+-        };
 +        let mut preamble = Block::new(preamble_id);
 +        preamble.body.push(Instruction::loop_merge(
 +            merge_id,
@@ -4541,20 +4847,47 @@ index f83d8920e2..495ff07d7f 100644
 +            body,
 +            Instruction::branch_conditional(succeeded, merge_id, continuing_id),
 +        );
-+
+ 
+-        self.fun_info[index].uniformity.non_uniform_result.is_some()
 +        self.function
 +            .consume(Block::new(continuing_id), Instruction::branch(preamble_id));
 +        *block = Block::new(merge_id);
-+    }
-+
+     }
+ 
+-    /// Compute a single index operand to an `OpAccessChain` instruction.
+-    ///
+-    /// Given that we are indexing `base` with `index`, apply the appropriate
+-    /// bounds check policies, emitting code to `block` to clamp `index` or
+-    /// determine whether it's in bounds. Return the SPIR-V instruction id of
+-    /// the index value we should actually use.
+-    ///
+-    /// Extend `accumulated_checks` to include the results of any needed bounds
+-    /// checks. See [`BlockContext::extend_bounds_check_condition_chain`].
+-    fn write_access_chain_index(
 +    fn write_buffer_view_vector_load(
-+        &mut self,
+         &mut self,
+-        base: Handle<crate::Expression>,
+-        index: GuardedIndex,
+-        accumulated_checks: &mut Option<Word>,
 +        pointer: Handle<crate::Expression>,
 +        size: u32,
 +        scalar: crate::Scalar,
-+        block: &mut Block,
+         block: &mut Block,
 +        result_type_id: Word,
-+    ) -> Result<Word, Error> {
+     ) -> Result<Word, Error> {
+-        match self.write_bounds_check(base, index, block)? {
+-            BoundsCheckResult::KnownInBounds(known_index) => {
+-                // Even if the index is known, `OpAccessChain`
+-                // requires expression operands, not literals.
+-                let scalar = crate::Literal::U32(known_index);
+-                Ok(self.writer.get_constant_scalar(scalar))
+-            }
+-            BoundsCheckResult::Computed(computed_index_id) => Ok(computed_index_id),
+-            BoundsCheckResult::Conditional {
+-                condition_id: condition,
+-                index_id: index,
+-            } => {
+-                self.extend_bounds_check_condition_chain(accumulated_checks, condition, block);
 +        let u32_type_id = self.writer.get_u32_type_id();
 +        let scalar_type_id = self.writer.get_numeric_type_id(NumericType::Scalar(scalar));
 +        let pointer_type_id = self.writer.get_pointer_type_id(
@@ -4570,7 +4903,9 @@ index f83d8920e2..495ff07d7f 100644
 +        let lane_indices = (0..size)
 +            .map(|index| self.writer.get_index_constant(index))
 +            .collect::<Vec<_>>();
-+
+ 
+-                // Use the index from the `Access` expression unchanged.
+-                Ok(index)
 +        match self.write_access_chain(pointer, block, AccessTypeAdjustment::None)? {
 +            ExpressionPointer::BufferViewVector {
 +                root_id,
@@ -4618,6 +4953,7 @@ index f83d8920e2..495ff07d7f 100644
 +            ExpressionPointer::Ready { .. } | ExpressionPointer::Conditional { .. } => Err(
 +                Error::Validation("vector bufferView did not produce scalar access metadata"),
 +            ),
++            ExpressionPointer::BufferViewStruct { .. } => unreachable!(),
 +            ExpressionPointer::BufferArrayViewHalf { .. } => unreachable!(),
 +            ExpressionPointer::BufferArrayViewMatrix { .. } => unreachable!(),
 +        }
@@ -4654,7 +4990,7 @@ index f83d8920e2..495ff07d7f 100644
 +                return Err(Error::Validation(
 +                    "bufferArrayView matrix has an invalid row count",
 +                ));
-+            }
+             }
 +        };
 +        let vector_type_id = self.writer.get_numeric_type_id(NumericType::Vector {
 +            size: row_size,
@@ -4753,11 +5089,32 @@ index f83d8920e2..495ff07d7f 100644
 +            _ => Err(Error::Validation(
 +                "matrix bufferArrayView did not produce matrix access metadata",
 +            )),
-+        }
-+    }
-+
+         }
+     }
+ 
+-    /// Add a condition to a chain of bounds checks.
+-    ///
+-    /// As we build an `OpAccessChain` instruction govered by
+-    /// [`BoundsCheckPolicy::ReadZeroSkipWrite`], we accumulate a chain of
+-    /// dynamic bounds checks, one for each index in the chain, which must all
+-    /// be true for that `OpAccessChain`'s execution to be well-defined. This
+-    /// function adds the boolean instruction id `comparison_id` to `chain`.
+-    ///
+-    /// If `chain` is `None`, that means there are no bounds checks in the chain
+-    /// yet. If chain is `Some(id)`, then `id` is the conjunction of all the
+-    /// bounds checks in the chain.
+-    ///
+-    /// When we have multiple bounds checks, we combine them with
+-    /// `OpLogicalAnd`, not a short-circuit branch. This means we might do
+-    /// comparisons we don't need to, but we expect these checks to almost
+-    /// always succeed, and keeping branches to a minimum is essential.
+-    ///
+-    /// [`BoundsCheckPolicy::ReadZeroSkipWrite`]: crate::proc::BoundsCheckPolicy
+-    fn extend_bounds_check_condition_chain(
 +    fn write_buffer_array_view_matrix_store(
-+        &mut self,
+         &mut self,
+-        chain: &mut Option<Word>,
+-        comparison_id: Word,
 +        root_id: Word,
 +        first_word: Word,
 +        columns: u32,
@@ -4765,8 +5122,17 @@ index f83d8920e2..495ff07d7f 100644
 +        scalar: crate::Scalar,
 +        value_id: Word,
 +        address_space: crate::AddressSpace,
-+        block: &mut Block,
-+    ) {
+         block: &mut Block,
+     ) {
+-        match *chain {
+-            Some(ref mut prior_checks) => {
+-                let combined = self.gen_id();
+-                block.body.push(Instruction::binary(
+-                    spirv::Op::LogicalAnd,
+-                    self.writer.get_bool_type_id(),
+-                    combined,
+-                    *prior_checks,
+-                    comparison_id,
 +        let u32_type_id = self.writer.get_u32_type_id();
 +        let pointer_type_id = self
 +            .writer
@@ -4826,7 +5192,12 @@ index f83d8920e2..495ff07d7f 100644
 +                    pointer_id,
 +                    root_id,
 +                    &[word_index],
-+                ));
+                 ));
+-                *prior_checks = combined;
+-            }
+-            None => {
+-                // Start a fresh chain of checks.
+-                *chain = Some(comparison_id);
 +                let value = if scalar.kind == crate::ScalarKind::Uint {
 +                    component
 +                } else {
@@ -4842,14 +5213,481 @@ index f83d8920e2..495ff07d7f 100644
 +                block
 +                    .body
 +                    .push(Instruction::store(pointer_id, value, None));
+             }
+         }
+     }
+ 
+-    fn write_checked_load(
++    fn emit_buffer_view_struct_load(
+         &mut self,
+-        pointer: Handle<crate::Expression>,
++        root_id: Word,
++        first_word: Word,
++        ty: Handle<crate::Type>,
++        byte_offset: u32,
++        address_space: crate::AddressSpace,
+         block: &mut Block,
+-        access_type_adjustment: AccessTypeAdjustment,
+-        result_type_id: Word,
+     ) -> Result<Word, Error> {
+-        if let Some(result_id) = self.maybe_write_uniform_matcx2_dynamic_access(pointer, block)? {
+-            Ok(result_id)
+-        } else if let Some(result_id) =
+-            self.maybe_write_load_uniform_matcx2_struct_member(pointer, block)?
+-        {
+-            Ok(result_id)
+-        } else {
+-            // If `pointer` refers to a uniform address space pointer to a type
+-            // which was declared using a std140 compatible type variant (i.e.
+-            // is a two-row matrix, or a struct or array containing such a
+-            // matrix) we must ensure the access chain and the type of the load
+-            // instruction use the std140 compatible type variant.
+-            struct WrappedLoad {
+-                access_type_adjustment: AccessTypeAdjustment,
+-                r#type: Handle<crate::Type>,
++        let u32_type_id = self.writer.get_u32_type_id();
++        let pointer_type_id = self
++            .writer
++            .get_pointer_type_id(u32_type_id, map_storage_class(address_space));
++        match self.ir_module.types[ty].inner {
++            crate::TypeInner::Scalar(scalar) => {
++                if scalar.width == 2 && scalar.kind == crate::ScalarKind::Float {
++                    let word_index = self.gen_id();
++                    block.body.push(Instruction::binary(
++                        spirv::Op::IAdd,
++                        u32_type_id,
++                        word_index,
++                        first_word,
++                        self.writer.get_index_constant(byte_offset / 4),
++                    ));
++                    let half_index = self
++                        .writer
++                        .get_index_constant((byte_offset / 2) & 1);
++                    let u16_type_id = self.writer.get_numeric_type_id(NumericType::Scalar(
++                        crate::Scalar {
++                            kind: crate::ScalarKind::Uint,
++                            width: 2,
++                        },
++                    ));
++                    let scalar_type_id = self
++                        .writer
++                        .get_numeric_type_id(NumericType::Scalar(scalar));
++                    let sixteen_id = self
++                        .writer
++                        .get_constant_scalar(crate::Literal::U32(16));
++                    let mask_id = self
++                        .writer
++                        .get_constant_scalar(crate::Literal::U32(0xffff));
++                    return Ok(emit_buffer_array_view_half_load(
++                        &mut self.writer.id_gen,
++                        block,
++                        root_id,
++                        word_index,
++                        half_index,
++                        pointer_type_id,
++                        u32_type_id,
++                        u16_type_id,
++                        scalar_type_id,
++                        sixteen_id,
++                        mask_id,
++                    ));
++                }
++                Ok(self.emit_buffer_view_struct_scalar_load(
++                    root_id,
++                    first_word,
++                    scalar,
++                    byte_offset,
++                    pointer_type_id,
++                    u32_type_id,
++                    block,
++                ))
+             }
+-            let mut wrapped_load = None;
+-            if let crate::TypeInner::Pointer {
+-                base: pointer_base_type,
+-                space: crate::AddressSpace::Uniform,
+-            } = *self.fun_info[pointer].ty.inner_with(&self.ir_module.types)
+-            {
+-                if self
+-                    .writer
+-                    .std140_compat_uniform_types
+-                    .contains_key(&pointer_base_type)
+-                {
+-                    wrapped_load = Some(WrappedLoad {
+-                        access_type_adjustment: AccessTypeAdjustment::UseStd140CompatType,
+-                        r#type: pointer_base_type,
+-                    });
+-                };
+-            };
++            crate::TypeInner::Vector { size, scalar } => {
++                let mut components = Vec::with_capacity(size as usize);
++                for lane in 0..size as u32 {
++                    let lane_value = self.emit_buffer_view_struct_scalar_load(
++                        root_id,
++                        first_word,
++                        scalar,
++                        byte_offset + lane * 4,
++                        pointer_type_id,
++                        u32_type_id,
++                        block,
++                    );
++                    components.push(lane_value);
++                }
++                let result = self.gen_id();
++                block.body.push(Instruction::composite_construct(
++                    self.writer.get_handle_type_id(ty),
++                    result,
++                    &components,
++                ));
++                Ok(result)
 +            }
++            crate::TypeInner::Struct { ref members, .. } => {
++                let mut member_values = Vec::with_capacity(members.len());
++                for member in members {
++                    member_values.push(self.emit_buffer_view_struct_load(
++                        root_id,
++                        first_word,
++                        member.ty,
++                        byte_offset + member.offset,
++                        address_space,
++                        block,
++                    )?);
++                }
++                let result = self.gen_id();
++                block.body.push(Instruction::composite_construct(
++                    self.writer.get_handle_type_id(ty),
++                    result,
++                    &member_values,
++                ));
++                Ok(result)
++            }
++            _ => Err(Error::FeatureNotImplemented(
++                "SPIR-V bufferView structure contains a non-word member",
++            )),
 +        }
++    }
++
++    fn emit_buffer_view_struct_scalar_load(
++        &mut self,
++        root_id: Word,
++        first_word: Word,
++        scalar: crate::Scalar,
++        byte_offset: u32,
++        pointer_type_id: Word,
++        u32_type_id: Word,
++        block: &mut Block,
++    ) -> Word {
++        let word_offset = self.writer.get_index_constant(byte_offset / 4);
++        let word_index = self.gen_id();
++        block.body.push(Instruction::binary(
++            spirv::Op::IAdd,
++            u32_type_id,
++            word_index,
++            first_word,
++            word_offset,
++        ));
++        let pointer_id = self.gen_id();
++        block.body.push(Instruction::access_chain(
++            pointer_type_id,
++            pointer_id,
++            root_id,
++            &[word_index],
++        ));
++        let loaded = self.gen_id();
++        block
++            .body
++            .push(Instruction::load(u32_type_id, loaded, pointer_id, None));
++        if scalar.kind == crate::ScalarKind::Uint {
++            loaded
++        } else {
++            let converted = self.gen_id();
++            block.body.push(Instruction::unary(
++                spirv::Op::Bitcast,
++                self.writer.get_numeric_type_id(NumericType::Scalar(scalar)),
++                converted,
++                loaded,
++            ));
++            converted
++        }
++    }
+ 
+-            let (load_type_id, access_type_adjustment) = match wrapped_load {
+-                Some(ref wrapped_load) => (
+-                    self.writer.std140_compat_uniform_types[&wrapped_load.r#type].type_id,
+-                    wrapped_load.access_type_adjustment,
+-                ),
+-                None => (result_type_id, access_type_adjustment),
+-            };
++    fn write_buffer_view_struct_load(
++        &mut self,
++        pointer: Handle<crate::Expression>,
++        block: &mut Block,
++        result_type_id: Word,
++    ) -> Result<Word, Error> {
++        let address_space = self
++            .fun_info[pointer]
++            .ty
++            .inner_with(&self.ir_module.types)
++            .pointer_space()
++            .unwrap();
++        match self.write_access_chain(pointer, block, AccessTypeAdjustment::None)? {
++            ExpressionPointer::BufferViewStruct {
++                root_id,
++                first_word,
++                ty: access_ty,
++                condition: None,
++            } => self.emit_buffer_view_struct_load(
++                root_id,
++                first_word,
++                access_ty,
++                0,
++                address_space,
++                block,
++            ),
++            ExpressionPointer::BufferViewStruct {
++                root_id,
++                first_word,
++                ty: access_ty,
++                condition: Some(condition),
++            } => {
++                let mut generated = Block::new(self.gen_id());
++                let result_id = self.emit_buffer_view_struct_load(
++                    root_id,
++                    first_word,
++                    access_ty,
++                    0,
++                    address_space,
++                    &mut generated,
++                )?;
++                Ok(self.write_conditional_indexed_load(
++                    result_type_id,
++                    condition,
++                    block,
++                    move |_id_gen, block| {
++                        block.body.append(&mut generated.body);
++                        result_id
++                    },
++                ))
++            }
++            _ => Err(Error::Validation(
++                "bufferView structure did not produce structure access metadata",
++            )),
++        }
++    }
+ 
+-            let load_id = match self.write_access_chain(pointer, block, access_type_adjustment)? {
+-                ExpressionPointer::Ready { pointer_id } => {
+-                    let id = self.gen_id();
+-                    let atomic_space =
+-                        match *self.fun_info[pointer].ty.inner_with(&self.ir_module.types) {
+-                            crate::TypeInner::Pointer { base, space } => {
+-                                match self.ir_module.types[base].inner {
+-                                    crate::TypeInner::Atomic { .. } => Some(space),
+-                                    _ => None,
+-                                }
+-                            }
+-                            _ => None,
+-                        };
+-                    let instruction = if let Some(space) = atomic_space {
+-                        let (semantics, scope) = space.to_spirv_semantics_and_scope();
+-                        let scope_constant_id = self.get_scope_constant(scope as u32);
+-                        let semantics_id = self.get_index_constant(semantics.bits());
+-                        Instruction::atomic_load(
+-                            result_type_id,
+-                            id,
+-                            pointer_id,
+-                            scope_constant_id,
+-                            semantics_id,
+-                        )
+-                    } else {
+-                        Instruction::load(load_type_id, id, pointer_id, None)
+-                    };
+-                    block.body.push(instruction);
+-                    id
++    fn emit_buffer_view_struct_store(
++        &mut self,
++        root_id: Word,
++        first_word: Word,
++        ty: Handle<crate::Type>,
++        value_id: Word,
++        byte_offset: u32,
++        address_space: crate::AddressSpace,
++        block: &mut Block,
++    ) -> Result<(), Error> {
++        let u32_type_id = self.writer.get_u32_type_id();
++        match self.ir_module.types[ty].inner {
++            crate::TypeInner::Scalar(scalar) => {
++                if scalar.width == 2 && scalar.kind == crate::ScalarKind::Float {
++                    let word_index = self.gen_id();
++                    block.body.push(Instruction::binary(
++                        spirv::Op::IAdd,
++                        u32_type_id,
++                        word_index,
++                        first_word,
++                        self.writer.get_index_constant(byte_offset / 4),
++                    ));
++                    let half_index = self
++                        .writer
++                        .get_index_constant((byte_offset / 2) & 1);
++                    self.write_buffer_array_view_half_store(
++                        root_id,
++                        word_index,
++                        half_index,
++                        value_id,
++                        address_space,
++                        block,
++                    );
++                    return Ok(());
+                 }
+-                ExpressionPointer::Conditional { condition, access } => {
+-                    //TODO: support atomics?
+-                    self.write_conditional_indexed_load(
+-                        load_type_id,
+-                        condition,
++                self.emit_buffer_view_struct_scalar_store(
++                    root_id,
++                    first_word,
++                    scalar,
++                    value_id,
++                    byte_offset,
++                    address_space,
++                    block,
++                );
++                Ok(())
++            }
++            crate::TypeInner::Vector { size, scalar } => {
++                let scalar_type_id = self
++                    .writer
++                    .get_numeric_type_id(NumericType::Scalar(scalar));
++                for lane in 0..size as u32 {
++                    let component = self.gen_id();
++                    block.body.push(Instruction::composite_extract(
++                        scalar_type_id,
++                        component,
++                        value_id,
++                        &[lane],
++                    ));
++                    self.emit_buffer_view_struct_scalar_store(
++                        root_id,
++                        first_word,
++                        scalar,
++                        component,
++                        byte_offset + lane * 4,
++                        address_space,
+                         block,
+-                        move |id_gen, block| {
+-                            // The in-bounds path. Perform the access and the load.
+-                            let pointer_id = access.result_id.unwrap();
+-                            let value_id = id_gen.next();
+-                            block.body.push(access);
+-                            block.body.push(Instruction::load(
+-                                load_type_id,
+-                                value_id,
+-                                pointer_id,
+-                                None,
+-                            ));
+-                            value_id
+-                        },
+-                    )
++                    );
+                 }
+-            };
+-
+-            match wrapped_load {
+-                Some(ref wrapped_load) => {
+-                    // If we loaded a std140 compat type then we must call the
+-                    // function to convert the loaded value to the regular type.
+-                    let result_id = self.gen_id();
+-                    let function_id = self.writer.wrapped_functions
+-                        [&WrappedFunction::ConvertFromStd140CompatType {
+-                            r#type: wrapped_load.r#type,
+-                        }];
+-                    block.body.push(Instruction::function_call(
+-                        result_type_id,
+-                        result_id,
+-                        function_id,
+-                        &[load_id],
++                Ok(())
++            }
++            crate::TypeInner::Struct { ref members, .. } => {
++                for (index, member) in members.iter().enumerate() {
++                    let component = self.gen_id();
++                    block.body.push(Instruction::composite_extract(
++                        self.writer.get_handle_type_id(member.ty),
++                        component,
++                        value_id,
++                        &[index as u32],
+                     ));
+-                    Ok(result_id)
++                    self.emit_buffer_view_struct_store(
++                        root_id,
++                        first_word,
++                        member.ty,
++                        component,
++                        byte_offset + member.offset,
++                        address_space,
++                        block,
++                    )?;
+                 }
+-                None => Ok(load_id),
++                Ok(())
+             }
++            _ => Err(Error::FeatureNotImplemented(
++                "SPIR-V bufferView structure contains a non-word member",
++            )),
+         }
+     }
+ 
++    fn emit_buffer_view_struct_scalar_store(
++        &mut self,
++        root_id: Word,
++        first_word: Word,
++        scalar: crate::Scalar,
++        value_id: Word,
++        byte_offset: u32,
++        address_space: crate::AddressSpace,
++        block: &mut Block,
++    ) {
++        let u32_type_id = self.writer.get_u32_type_id();
++        let value = if scalar.kind == crate::ScalarKind::Uint {
++            value_id
++        } else {
++            let converted = self.gen_id();
++            block.body.push(Instruction::unary(
++                spirv::Op::Bitcast,
++                u32_type_id,
++                converted,
++                value_id,
++            ));
++            converted
++        };
++        let word_index = self.gen_id();
++        block.body.push(Instruction::binary(
++            spirv::Op::IAdd,
++            u32_type_id,
++            word_index,
++            first_word,
++            self.writer.get_index_constant(byte_offset / 4),
++        ));
++        let pointer_type_id = self
++            .writer
++            .get_pointer_type_id(u32_type_id, map_storage_class(address_space));
++        let pointer_id = self.gen_id();
++        block.body.push(Instruction::access_chain(
++            pointer_type_id,
++            pointer_id,
++            root_id,
++            &[word_index],
++        ));
++        block
++            .body
++            .push(Instruction::store(pointer_id, value, None));
 +    }
 +
      fn spill_to_internal_variable(&mut self, base: Handle<crate::Expression>, block: &mut Block) {
          use indexmap::map::Entry;
  
-@@ -3446,6 +6791,7 @@ impl BlockContext<'_> {
+@@ -3446,6 +7302,7 @@ impl BlockContext<'_> {
                  matches!(
                      statement,
                      &(Statement::Block(..)
@@ -4857,7 +5695,7 @@ index f83d8920e2..495ff07d7f 100644
                          | Statement::Break
                          | Statement::Continue
                          | Statement::Kill
-@@ -3469,7 +6815,11 @@ impl BlockContext<'_> {
+@@ -3469,7 +7326,11 @@ impl BlockContext<'_> {
                          }
                      }
                  }
@@ -4870,7 +5708,7 @@ index f83d8920e2..495ff07d7f 100644
                      let scope_id = self.gen_id();
                      self.function.consume(block, Instruction::branch(scope_id));
  
-@@ -3770,57 +7120,228 @@ impl BlockContext<'_> {
+@@ -3770,57 +7631,264 @@ impl BlockContext<'_> {
                      self.writer.write_memory_barrier(flags, &mut block);
                  }
                  Statement::Store { pointer, value } => {
@@ -5143,12 +5981,48 @@ index f83d8920e2..495ff07d7f 100644
 +                                    );
 +                                }
 +                            }
++                            ExpressionPointer::BufferViewStruct {
++                                root_id,
++                                first_word,
++                                ty,
++                                condition,
++                            } => {
++                                let address_space = self.fun_info[pointer]
++                                    .ty
++                                    .inner_with(&self.ir_module.types)
++                                    .pointer_space()
++                                    .unwrap();
++                                if let Some(condition) = condition {
++                                    let mut selection = Selection::start(&mut block, ());
++                                    selection.if_true(self, condition, ());
++                                    self.emit_buffer_view_struct_store(
++                                        root_id,
++                                        first_word,
++                                        ty,
++                                        self.cached[value],
++                                        0,
++                                        address_space,
++                                        selection.block(),
++                                    )?;
++                                    selection.finish(self, ());
++                                } else {
++                                    self.emit_buffer_view_struct_store(
++                                        root_id,
++                                        first_word,
++                                        ty,
++                                        self.cached[value],
++                                        0,
++                                        address_space,
++                                        &mut block,
++                                    )?;
++                                }
++                            }
 +                        };
 +                    }
                  }
                  Statement::ImageStore {
                      image,
-@@ -3835,8 +7356,65 @@ impl BlockContext<'_> {
+@@ -3835,8 +7903,65 @@ impl BlockContext<'_> {
                  } => {
                      let id = self.gen_id();
                      self.temp_list.clear();
@@ -5216,7 +6090,7 @@ index f83d8920e2..495ff07d7f 100644
                      }
  
                      let type_id = match result {
-@@ -3882,6 +7460,21 @@ impl BlockContext<'_> {
+@@ -3882,6 +8007,26 @@ impl BlockContext<'_> {
                                  "Atomics out-of-bounds handling",
                              ));
                          }
@@ -5235,10 +6109,15 @@ index f83d8920e2..495ff07d7f 100644
 +                                "atomic access through matrix bufferArrayView",
 +                            ));
 +                        }
++                        ExpressionPointer::BufferViewStruct { .. } => {
++                            return Err(Error::FeatureNotImplemented(
++                                "atomic access through bufferView structure",
++                            ));
++                        }
                      };
  
                      let space = self.fun_info[pointer]
-@@ -4175,6 +7768,21 @@ impl BlockContext<'_> {
+@@ -4175,6 +8320,26 @@ impl BlockContext<'_> {
                              // is the block we'll leave current on return.
                              selection.finish(self, ());
                          }
@@ -5255,6 +6134,11 @@ index f83d8920e2..495ff07d7f 100644
 +                        ExpressionPointer::BufferArrayViewMatrix { .. } => {
 +                            return Err(Error::FeatureNotImplemented(
 +                                "cooperative store through matrix bufferArrayView",
++                            ));
++                        }
++                        ExpressionPointer::BufferViewStruct { .. } => {
++                            return Err(Error::FeatureNotImplemented(
++                                "cooperative store through bufferView structure",
 +                            ));
 +                        }
                      };
