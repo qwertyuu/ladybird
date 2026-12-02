@@ -41,7 +41,11 @@ dispatch ranges; and sanitizes overflowing indirect dispatches. Pipeline
 overrides of `@workgroup_size` are resolved for the selected entry point. The
 patch also implements `uniform_buffer_standard_layout`: Naga uses storage
 address-space layout constraints for uniform buffers when this language feature
-is supported.
+is supported. It also implements `subgroup_uniformity`: the analyzer performs
+workgroup/draw and subgroup passes, carries subgroup-uniform results through
+calls, applies subgroup diagnostic filters, and handles stage-specific builtin
+uniformity. `wgpu` reports the WGSL language feature, and the native bridge maps
+the WebGPU `subgroups` feature to subgroup operations and barriers.
 Apply this patch from the root of the wgpu 29.0.4 checkout. It includes the
 current uncommitted Naga/WGPU conformance backports from the companion checkout,
 so it reproduces the tested source state rather than only the linear-indexing
@@ -49,8 +53,8 @@ delta.
 
 Validation: `cargo test -p wgpu-core --features std,wgsl --lib` passes 45
 tests, including direct-range, indirect-shader, workgroup-size-override, and
-safe indirect-validation shader cases; Naga's WGSL and shader-backend library
-suite passes 136 tests; `cargo check -p wgpu --features dx12` passes. The patch
+safe indirect-validation shader cases; the current WGSL-enabled Naga library
+suite passes 139 tests; `cargo check -p wgpu --features wgsl` passes. The patch
 passes `git apply --check` against a clean worktree at its base commit. On
 Ladybird/Windows with an NVIDIA RTX 3090, the WebGPU CTS compute built-ins
 group passes 44/44. The dispatch range validation CTS passes all four direct
@@ -66,7 +70,9 @@ the full `layout_constraints` group plus all uniform-address-space
 `wgpuShaderModuleGetCompilationInfo` and retains Naga WGSL parsing and
 validation diagnostics, including source locations, on the shader module. It
 also captures Naga's unknown-diagnostic-rule warnings, and LibWeb preserves
-the warning/info/error type when converting native compilation messages.
+the warning/info/error type when converting native compilation messages. It
+maps the standard C API `WGPUFeatureName_Subgroups` to wgpu's subgroup operation
+and barrier capabilities so Ladybird can expose and request WebGPU `subgroups`.
 Apply it from the root of the matching `wgpu-native` checkout before building
 the DLL used by Ladybird. The CTS `parse` family currently reports 3,192 pass,
 3 feature skips, and 139 failures; the six `warning_unknown_rule` cases now
@@ -167,10 +173,17 @@ features as supported. Naga lowers swizzle-view assignments, including chained
 views, static and dynamic indexing, compound operators, and the required
 read/write ordering. Ladybird's focused CTS runs pass all swizzle-assignment
 validation and execution cases, including 30/30 dynamic-index execution cases
-and the evaluation-order cases. Remaining unsupported normative WGSL language
-features are `subgroup_uniformity` and `buffer_view`. The CTS-only `unrestricted_aliasing`
-case is absent from the current WGSL spec's language-extension list. Full
-semantics and API exposure for these remaining normative features are unfinished.
+and the evaluation-order cases. The `subgroup_uniformity` extension is now
+advertised and implemented across the Naga validator, wgpu language-feature
+reporting, native feature mapping, and Ladybird's WebGPU feature set. Its
+analysis runs at workgroup/draw and subgroup scopes, with stage-aware
+`subgroup_size` uniformity and subgroup diagnostics. Ladybird's CTS run passes
+`uniform_subgroup_ops` (52/52), `compute_builtin_values` (9/9), and
+`fragment_builtin_values` (6 passed, one unsupported `primitive_id` skip).
+`buffer_view` remains an unsupported normative WGSL language feature. The
+CTS-only `unrestricted_aliasing` case is absent from the current WGSL spec's
+language-extension list. Full semantics and API exposure for the remaining
+normative feature are unfinished.
 `unrestricted_pointer_parameters` is now accepted and advertised. The
 focused CTS parameter-type group passes
 79/79; parameter matching passes 62 cases with one failure involving a generated

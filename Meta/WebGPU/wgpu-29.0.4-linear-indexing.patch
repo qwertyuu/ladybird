@@ -1573,6 +1573,33 @@ index b328a91e..6eb1f47d 100644
                  write!(self.out, "{level}")?;
                  writeln!(self.out, "{{")?;
                  for sta in block.iter() {
+diff --git a/naga/src/common/wgsl/diagnostics.rs b/naga/src/common/wgsl/diagnostics.rs
+index 1c64eb51..77ba758e 100644
+--- a/naga/src/common/wgsl/diagnostics.rs
++++ b/naga/src/common/wgsl/diagnostics.rs
+@@ -49,12 +49,14 @@ impl FilterableTriggeringRule {
+
+ impl StandardFilterableTriggeringRule {
+     const DERIVATIVE_UNIFORMITY: &'static str = "derivative_uniformity";
++    const SUBGROUP_UNIFORMITY: &'static str = "subgroup_uniformity";
+
+     /// Convert from a sentinel word in WGSL into its associated
+     /// [`StandardFilterableTriggeringRule`], if possible.
+     pub fn from_wgsl_ident(s: &str) -> Option<Self> {
+         Some(match s {
+             Self::DERIVATIVE_UNIFORMITY => Self::DerivativeUniformity,
++            Self::SUBGROUP_UNIFORMITY => Self::SubgroupUniformity,
+             _ => return None,
+         })
+     }
+@@ -64,6 +66,7 @@ impl StandardFilterableTriggeringRule {
+     pub const fn to_wgsl_ident(self) -> &'static str {
+         match self {
+             Self::DerivativeUniformity => Self::DERIVATIVE_UNIFORMITY,
++            Self::SubgroupUniformity => Self::SUBGROUP_UNIFORMITY,
+         }
+     }
+ }
 diff --git a/naga/src/common/wgsl/to_wgsl.rs b/naga/src/common/wgsl/to_wgsl.rs
 index abf3fe59..43f293f2 100644
 --- a/naga/src/common/wgsl/to_wgsl.rs
@@ -1615,6 +1642,26 @@ index 4b9dd13c..077fd437 100644
                      St::If {
                          ref mut condition,
                          ref mut accept,
+diff --git a/naga/src/diagnostic_filter.rs b/naga/src/diagnostic_filter.rs
+index 16b8de66..80dbf485 100644
+--- a/naga/src/diagnostic_filter.rs
++++ b/naga/src/diagnostic_filter.rs
+@@ -76,6 +76,7 @@ pub enum FilterableTriggeringRule {
+ #[cfg_attr(feature = "arbitrary", derive(Arbitrary))]
+ pub enum StandardFilterableTriggeringRule {
+     DerivativeUniformity,
++    SubgroupUniformity,
+ }
+
+ impl StandardFilterableTriggeringRule {
+@@ -86,6 +87,7 @@ impl StandardFilterableTriggeringRule {
+     pub(crate) const fn default_severity(self) -> Severity {
+         match self {
+             Self::DerivativeUniformity => Severity::Error,
++            Self::SubgroupUniformity => Severity::Error,
+         }
+     }
+ }
 diff --git a/naga/src/front/spv/mod.rs b/naga/src/front/spv/mod.rs
 index 0ddb20b8..9cdc2f41 100644
 --- a/naga/src/front/spv/mod.rs
@@ -1672,7 +1719,7 @@ index f8408695..d58ef645 100644
              };
              let expr_span = self.get_expression_span(expr);
 diff --git a/naga/src/front/wgsl/lower/mod.rs b/naga/src/front/wgsl/lower/mod.rs
-index e7fb73e8..716ac381 100644
+index e7fb73e8..ed49d3c4 100644
 --- a/naga/src/front/wgsl/lower/mod.rs
 +++ b/naga/src/front/wgsl/lower/mod.rs
 @@ -3,6 +3,7 @@ use alloc::{
@@ -2518,6 +2565,15 @@ index e7fb73e8..716ac381 100644
              (
                  ir::Expression::Derivative { axis, ctrl, expr },
                  MustUse::Yes,
+@@ -4525,7 +5163,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+         let mode = if let Sg::BroadcastFirst = mode {
+             ir::GatherMode::BroadcastFirst
+         } else {
+-            let index = self.expression(args.next()?, ctx)?;
++            let index = self.expression_with_leaf_scalar(args.next()?, ir::Scalar::U32, ctx)?;
+             match mode {
+                 Sg::BroadcastFirst => unreachable!(),
+                 Sg::Broadcast => ir::GatherMode::Broadcast(index),
 diff --git a/naga/src/front/wgsl/lower/template_list.rs b/naga/src/front/wgsl/lower/template_list.rs
 index 3ad1eeaf..d4d9e09c 100644
 --- a/naga/src/front/wgsl/lower/template_list.rs
@@ -2602,11 +2658,93 @@ index 775a3972..b741475b 100644
          "num_workgroups" => crate::BuiltIn::NumWorkGroups,
          // subgroup
          "num_subgroups" => crate::BuiltIn::NumSubgroups,
+diff --git a/naga/src/front/wgsl/parse/directive/enable_extension.rs b/naga/src/front/wgsl/parse/directive/enable_extension.rs
+index 2e1157bd..5de6502e 100644
+--- a/naga/src/front/wgsl/parse/directive/enable_extension.rs
++++ b/naga/src/front/wgsl/parse/directive/enable_extension.rs
+@@ -21,6 +21,7 @@ pub(crate) struct EnableExtensions {
+     wgpu_cooperative_matrix: bool,
+     draw_index: bool,
+     primitive_index: bool,
++    subgroups: bool,
+ }
+
+ impl EnableExtensions {
+@@ -36,6 +37,7 @@ impl EnableExtensions {
+             wgpu_cooperative_matrix: false,
+             draw_index: false,
+             primitive_index: false,
++            subgroups: false,
+         }
+     }
+
+@@ -56,6 +58,7 @@ impl EnableExtensions {
+             ImplementedEnableExtension::WgpuCooperativeMatrix => &mut self.wgpu_cooperative_matrix,
+             ImplementedEnableExtension::DrawIndex => &mut self.draw_index,
+             ImplementedEnableExtension::PrimitiveIndex => &mut self.primitive_index,
++            ImplementedEnableExtension::Subgroups => &mut self.subgroups,
+         };
+         *field = true;
+     }
+@@ -75,6 +78,7 @@ impl EnableExtensions {
+             ImplementedEnableExtension::WgpuCooperativeMatrix => self.wgpu_cooperative_matrix,
+             ImplementedEnableExtension::DrawIndex => self.draw_index,
+             ImplementedEnableExtension::PrimitiveIndex => self.primitive_index,
++            ImplementedEnableExtension::Subgroups => self.subgroups,
+         }
+     }
+
+@@ -147,7 +151,7 @@ impl EnableExtension {
+             Self::COOPERATIVE_MATRIX => {
+                 Self::Implemented(ImplementedEnableExtension::WgpuCooperativeMatrix)
+             }
+-            Self::SUBGROUPS => Self::Unimplemented(UnimplementedEnableExtension::Subgroups),
++            Self::SUBGROUPS => Self::Implemented(ImplementedEnableExtension::Subgroups),
+             Self::DRAW_INDEX => Self::Implemented(ImplementedEnableExtension::DrawIndex),
+             Self::PRIMITIVE_INDEX => Self::Implemented(ImplementedEnableExtension::PrimitiveIndex),
+             _ => return Err(Box::new(Error::UnknownEnableExtension(span, word))),
+@@ -169,6 +173,7 @@ impl EnableExtension {
+                 ImplementedEnableExtension::ClipDistances => Self::CLIP_DISTANCES,
+                 ImplementedEnableExtension::DrawIndex => Self::DRAW_INDEX,
+                 ImplementedEnableExtension::PrimitiveIndex => Self::PRIMITIVE_INDEX,
++                ImplementedEnableExtension::Subgroups => Self::SUBGROUPS,
+                 ImplementedEnableExtension::WgpuRayTracingPipeline => Self::RAY_TRACING_PIPELINE,
+             },
+             Self::Unimplemented(kind) => match kind {
+@@ -218,6 +223,12 @@ pub enum ImplementedEnableExtension {
+     ///
+     /// [`enable primitive-index;`]: https://www.w3.org/TR/WGSL/#extension-primitive_index
+     PrimitiveIndex,
++    /// Enables subgroup built-ins in WGSL.
++    ///
++    /// In the WGSL standard, this corresponds to [`enable subgroups;`].
++    ///
++    /// [`enable subgroups;`]: https://www.w3.org/TR/WGSL/#extension-subgroups
++    Subgroups,
+ }
+
+ impl ImplementedEnableExtension {
+@@ -233,6 +244,7 @@ impl ImplementedEnableExtension {
+         Self::WgpuCooperativeMatrix,
+         Self::DrawIndex,
+         Self::PrimitiveIndex,
++        Self::Subgroups,
+     ];
+
+     /// Returns slice of all variants of [`ImplementedEnableExtension`].
+@@ -254,6 +266,7 @@ impl ImplementedEnableExtension {
+             Self::WgpuRayTracingPipeline => C::RAY_TRACING_PIPELINE,
+             Self::DrawIndex => C::DRAW_INDEX,
+             Self::PrimitiveIndex => C::PRIMITIVE_INDEX,
++            Self::Subgroups => C::SUBGROUP,
+         }
+     }
+ }
 diff --git a/naga/src/front/wgsl/parse/directive/language_extension.rs b/naga/src/front/wgsl/parse/directive/language_extension.rs
-index c4b003ac..c48f5ba8 100644
+index c4b003ac..c7c5f8c3 100644
 --- a/naga/src/front/wgsl/parse/directive/language_extension.rs
 +++ b/naga/src/front/wgsl/parse/directive/language_extension.rs
-@@ -17,6 +17,14 @@ impl LanguageExtension {
+@@ -17,6 +17,15 @@ impl LanguageExtension {
      const PACKED4X8_INTEGER_DOT_PRODUCT: &'static str = "packed_4x8_integer_dot_product";
      const UNRESTRICTED_POINTER_PARAMETERS: &'static str = "unrestricted_pointer_parameters";
      const POINTER_COMPOSITE_ACCESS: &'static str = "pointer_composite_access";
@@ -2618,10 +2756,11 @@ index c4b003ac..c48f5ba8 100644
 +    const LINEAR_INDEXING: &'static str = "linear_indexing";
 +    const UNIFORM_BUFFER_STANDARD_LAYOUT: &'static str = "uniform_buffer_standard_layout";
 +    const SWIZZLE_ASSIGNMENT: &'static str = "swizzle_assignment";
++    const SUBGROUP_UNIFORMITY: &'static str = "subgroup_uniformity";
 
      /// Convert from a sentinel word in WGSL into its associated [`LanguageExtension`], if possible.
      pub fn from_ident(s: &str) -> Option<Self> {
-@@ -28,11 +36,31 @@ impl LanguageExtension {
+@@ -28,11 +37,34 @@ impl LanguageExtension {
                  Self::Implemented(ImplementedLanguageExtension::Packed4x8IntegerDotProduct)
              }
              Self::UNRESTRICTED_POINTER_PARAMETERS => {
@@ -2651,10 +2790,13 @@ index c4b003ac..c48f5ba8 100644
 +            Self::SWIZZLE_ASSIGNMENT => {
 +                Self::Implemented(ImplementedLanguageExtension::SwizzleAssignment)
 +            }
++            Self::SUBGROUP_UNIFORMITY => {
++                Self::Implemented(ImplementedLanguageExtension::SubgroupUniformity)
++            }
              _ => return None,
          })
      }
-@@ -57,6 +85,15 @@ pub enum ImplementedLanguageExtension {
+@@ -57,6 +89,16 @@ pub enum ImplementedLanguageExtension {
      ReadOnlyAndReadWriteStorageTextures,
      Packed4x8IntegerDotProduct,
      PointerCompositeAccess,
@@ -2667,10 +2809,11 @@ index c4b003ac..c48f5ba8 100644
 +    LinearIndexing,
 +    UniformBufferStandardLayout,
 +    SwizzleAssignment,
++    SubgroupUniformity,
  }
 
  impl ImplementedLanguageExtension {
-@@ -65,6 +102,15 @@ impl ImplementedLanguageExtension {
+@@ -65,6 +107,16 @@ impl ImplementedLanguageExtension {
          Self::ReadOnlyAndReadWriteStorageTextures,
          Self::Packed4x8IntegerDotProduct,
          Self::PointerCompositeAccess,
@@ -2683,10 +2826,11 @@ index c4b003ac..c48f5ba8 100644
 +        Self::LinearIndexing,
 +        Self::UniformBufferStandardLayout,
 +        Self::SwizzleAssignment,
++        Self::SubgroupUniformity,
      ];
 
      /// Returns slice of all variants of [`ImplementedLanguageExtension`].
-@@ -84,6 +130,27 @@ impl ImplementedLanguageExtension {
+@@ -84,6 +136,30 @@ impl ImplementedLanguageExtension {
              ImplementedLanguageExtension::PointerCompositeAccess => {
                  LanguageExtension::POINTER_COMPOSITE_ACCESS
              }
@@ -2710,6 +2854,9 @@ index c4b003ac..c48f5ba8 100644
 +            }
 +            ImplementedLanguageExtension::SwizzleAssignment => {
 +                LanguageExtension::SWIZZLE_ASSIGNMENT
++            }
++            ImplementedLanguageExtension::SubgroupUniformity => {
++                LanguageExtension::SUBGROUP_UNIFORMITY
 +            }
          }
      }
@@ -3134,7 +3281,7 @@ index ea3e43e3..381c0cf1 100644
              Ok(num) => Ok(Number::F32(num)),
              // can only be ParseHexfErrorKind::Inexact but we can't check since it's private
 diff --git a/naga/src/front/wgsl/tests.rs b/naga/src/front/wgsl/tests.rs
-index c94ea1d0..8b9abe0f 100644
+index c94ea1d0..36ae77d1 100644
 --- a/naga/src/front/wgsl/tests.rs
 +++ b/naga/src/front/wgsl/tests.rs
 @@ -28,6 +28,82 @@ fn parse_types() {
@@ -3236,7 +3383,7 @@ index c94ea1d0..8b9abe0f 100644
      parse_str(
          "
          @group(0) @binding(0)
-@@ -801,52 +877,60 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
+@@ -801,52 +877,71 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
          );
      }
 
@@ -3284,14 +3431,9 @@ index c94ea1d0..8b9abe0f 100644
 -");
 +    mod control_statement_scopes {
 +        #[test]
-+        fn if_attribute_scopes_the_condition_and_body() {
-+            let shader = "fn myfunc() { @diagnostic(off, derivative_uniformity) if true { } }";
-+            let module = crate::front::wgsl::parse_str(shader).unwrap();
-+            assert!(matches!(
-+                module.functions.iter().next().unwrap().1.body[0],
-+                crate::Statement::DiagnosticFilterBlock { ref block, .. }
-+                    if matches!(&block[0], crate::Statement::If { .. })
-+            ));
++        fn subgroup_uniformity_diagnostic_rule_is_recognized() {
++            let shader = "requires subgroup_uniformity; fn myfunc() { @diagnostic(off, subgroup_uniformity) if true { } }";
++            crate::front::wgsl::parse_str(shader).unwrap();
          }
 
          #[test]
@@ -3311,8 +3453,24 @@ index c94ea1d0..8b9abe0f 100644
 -  │               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ can't use this on compound statements (yet)
 -  │
 -  = note: Let Naga maintainers know that you ran into this at <https://github.com/gfx-rs/wgpu/issues/5320>, so they can prioritize it!
--
++        fn subgroups_enable_extension_is_recognized() {
++            crate::front::wgsl::parse_str("enable subgroups; fn myfunc() { }").unwrap();
++        }
+
 -");
++        #[test]
++        fn if_attribute_scopes_the_condition_and_body() {
++            let shader = "fn myfunc() { @diagnostic(off, derivative_uniformity) if true { } }";
++            let module = crate::front::wgsl::parse_str(shader).unwrap();
++            assert!(matches!(
++                module.functions.iter().next().unwrap().1.body[0],
++                crate::Statement::DiagnosticFilterBlock { ref block, .. }
++                    if matches!(&block[0], crate::Statement::If { .. })
++            ));
+         }
+-    }
+
++        #[test]
 +        fn switch_statement_and_body_attributes_lower_to_nested_scopes() {
 +            let shader = "fn myfunc() { @diagnostic(off, derivative_uniformity) switch 0 @diagnostic(warning, derivative_uniformity) { default { } } }";
 +            let module = crate::front::wgsl::parse_str(shader).unwrap();
@@ -3328,9 +3486,8 @@ index c94ea1d0..8b9abe0f 100644
 +                &cases[0].body[0],
 +                crate::Statement::DiagnosticFilterBlock { .. }
 +            ));
-         }
-     }
--
++        }
++    }
      mod directive_conflict {
          use crate::front::wgsl::assert_parse_err;
 
@@ -3601,19 +3758,165 @@ index 3e3e32f5..39ba4480 100644
          }
          Some(&mut S::If {
 diff --git a/naga/src/valid/analyzer.rs b/naga/src/valid/analyzer.rs
-index 30ab11ae..f2324788 100644
+index 30ab11ae..c6ed7584 100644
 --- a/naga/src/valid/analyzer.rs
 +++ b/naga/src/valid/analyzer.rs
-@@ -18,7 +18,7 @@ use crate::{
+@@ -9,7 +9,7 @@ use alloc::{boxed::Box, vec};
+ use core::ops;
+
+ use super::{ExpressionError, FunctionError, ModuleInfo, ShaderStages, ValidationFlags};
+-use crate::diagnostic_filter::{DiagnosticFilterNode, StandardFilterableTriggeringRule};
++use crate::diagnostic_filter::{DiagnosticFilterNode, Severity, StandardFilterableTriggeringRule};
+ use crate::span::{AddSpan as _, WithSpan};
+ use crate::{
+     arena::{Arena, Handle},
+@@ -18,7 +18,15 @@ use crate::{
 
  pub type NonUniformResult = Option<Handle<crate::Expression>>;
 
 -const DISABLE_UNIFORMITY_REQ_FOR_FRAGMENT_STAGE: bool = true;
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++#[cfg_attr(feature = "serialize", derive(serde::Serialize))]
++#[cfg_attr(feature = "deserialize", derive(serde::Deserialize))]
++pub(super) enum UniformityScope {
++    Workgroup,
++    Subgroup,
++}
++
 +const DISABLE_UNIFORMITY_REQ_FOR_FRAGMENT_STAGE: bool = false;
 
  bitflags::bitflags! {
      /// Kinds of expressions that require uniform control flow.
-@@ -884,7 +884,7 @@ impl FunctionInfo {
+@@ -30,6 +38,7 @@ bitflags::bitflags! {
+         const DERIVATIVE = if DISABLE_UNIFORMITY_REQ_FOR_FRAGMENT_STAGE { 0 } else { 0x2 };
+         const IMPLICIT_LEVEL = if DISABLE_UNIFORMITY_REQ_FOR_FRAGMENT_STAGE { 0 } else { 0x4 };
+         const COOP_OPS = 0x8;
++        const SUBGROUP = 0x10;
+     }
+ }
+
+@@ -240,6 +249,10 @@ struct Sampling {
+ pub struct FunctionInfo {
+     /// Validation flags.
+     flags: ValidationFlags,
++    scope: UniformityScope,
++    stage: Option<crate::ShaderStage>,
++    subgroup_uniform_results:
++        crate::FastHashMap<Handle<crate::Expression>, Option<Handle<crate::Expression>>>,
+     /// Set of shader stages where calling this function is valid.
+     pub available_stages: ShaderStages,
+     /// Uniformity characteristics.
+@@ -305,6 +318,40 @@ pub struct FunctionInfo {
+ }
+
+ impl FunctionInfo {
++    fn report_uniformity_error(
++        &self,
++        requirements: UniformityRequirements,
++        diagnostic_filter_arena: &Arena<DiagnosticFilterNode>,
++        make_error: impl Fn() -> WithSpan<FunctionError>,
++    ) -> Result<(), WithSpan<FunctionError>> {
++        if requirements.intersects(
++            UniformityRequirements::WORK_GROUP_BARRIER | UniformityRequirements::COOP_OPS,
++        ) {
++            Severity::Error.report_diag(make_error(), |e, level| log::log!(level, "{e}"))?;
++        }
++
++        for (requirement, rule) in [
++            (
++                UniformityRequirements::DERIVATIVE | UniformityRequirements::IMPLICIT_LEVEL,
++                StandardFilterableTriggeringRule::DerivativeUniformity,
++            ),
++            (
++                UniformityRequirements::SUBGROUP,
++                StandardFilterableTriggeringRule::SubgroupUniformity,
++            ),
++        ] {
++            if requirements.intersects(requirement) {
++                let severity = DiagnosticFilterNode::search(
++                    self.diagnostic_filter_leaf,
++                    diagnostic_filter_arena,
++                    rule,
++                );
++                severity.report_diag(make_error(), |e, level| log::log!(level, "{e}"))?;
++            }
++        }
++        Ok(())
++    }
++
+     pub const fn global_variable_count(&self) -> usize {
+         self.global_uses.len()
+     }
+@@ -639,6 +686,14 @@ impl FunctionInfo {
+                         | crate::BuiltIn::WorkGroupSize
+                         | crate::BuiltIn::NumWorkGroups,
+                     )) => true,
++                    Some(crate::Binding::BuiltIn(crate::BuiltIn::SubgroupId)) => {
++                        self.scope == UniformityScope::Subgroup
++                    }
++                    Some(crate::Binding::BuiltIn(crate::BuiltIn::SubgroupSize)) => {
++                        self.scope == UniformityScope::Subgroup
++                            || self.stage == Some(crate::ShaderStage::Compute)
++                    }
++                    Some(crate::Binding::BuiltIn(crate::BuiltIn::NumSubgroups)) => true,
+                     _ => false,
+                 };
+                 Uniformity {
+@@ -720,7 +775,9 @@ impl FunctionInfo {
+                         .or(level_nur)
+                         .or(dref_nur)
+                         .or(offset_nur),
+-                    requirements: if level.implicit_derivatives() {
++                    requirements: if level.implicit_derivatives()
++                        && self.scope == UniformityScope::Workgroup
++                    {
+                         UniformityRequirements::IMPLICIT_LEVEL
+                     } else {
+                         UniformityRequirements::empty()
+@@ -780,7 +837,11 @@ impl FunctionInfo {
+             E::Derivative { expr, .. } => Uniformity {
+                 //Note: taking a derivative of a uniform doesn't make it non-uniform
+                 non_uniform_result: self.add_ref(expr),
+-                requirements: UniformityRequirements::DERIVATIVE,
++                requirements: if self.scope == UniformityScope::Workgroup {
++                    UniformityRequirements::DERIVATIVE
++                } else {
++                    UniformityRequirements::empty()
++                },
+             },
+             E::Relational { argument, .. } => Uniformity {
+                 non_uniform_result: self.add_ref(argument),
+@@ -829,13 +890,24 @@ impl FunctionInfo {
+                 requirements: UniformityRequirements::empty(),
+             },
+             E::SubgroupBallotResult => Uniformity {
+-                non_uniform_result: Some(handle),
+-                requirements: UniformityRequirements::empty(),
+-            },
+-            E::SubgroupOperationResult { .. } => Uniformity {
+-                non_uniform_result: Some(handle),
++                non_uniform_result: (self.scope != UniformityScope::Subgroup).then_some(handle),
+                 requirements: UniformityRequirements::empty(),
+             },
++            E::SubgroupOperationResult { .. } => {
++                let non_uniform_result = if self.scope == UniformityScope::Subgroup {
++                    match self.subgroup_uniform_results.get(&handle) {
++                        Some(Some(index)) => self.add_ref(*index),
++                        Some(None) => None,
++                        None => Some(handle),
++                    }
++                } else {
++                    Some(handle)
++                };
++                Uniformity {
++                    non_uniform_result,
++                    requirements: UniformityRequirements::empty(),
++                }
++            }
+             E::RayQueryVertexPositions {
+                 query,
+                 committed: _,
+@@ -884,7 +956,7 @@ impl FunctionInfo {
          use crate::Statement as S;
 
          let mut combined_uniformity = FunctionUniformity::new();
@@ -3622,7 +3925,86 @@ index 30ab11ae..f2324788 100644
              let uniformity = match *statement {
                  S::Emit(ref range) => {
                      let mut requirements = UniformityRequirements::empty();
-@@ -975,6 +975,22 @@ impl FunctionInfo {
+@@ -896,21 +968,10 @@ impl FunctionInfo {
+                             && !req.is_empty()
+                         {
+                             if let Some(cause) = disruptor {
+-                                let severity = DiagnosticFilterNode::search(
+-                                    self.diagnostic_filter_leaf,
+-                                    diagnostic_filter_arena,
+-                                    StandardFilterableTriggeringRule::DerivativeUniformity,
+-                                );
+-                                severity.report_diag(
++                                self.report_uniformity_error(req, diagnostic_filter_arena, || {
+                                     FunctionError::NonUniformControlFlow(req, expr, cause)
+-                                        .with_span_handle(expr, expression_arena),
+-                                    // TODO: Yes, this isn't contextualized with source, because
+-                                    // the user is supposed to render what would normally be an
+-                                    // error here. Once we actually support warning-level
+-                                    // diagnostic items, then we won't need this non-compliant hack:
+-                                    // <https://github.com/gfx-rs/wgpu/issues/6458>
+-                                    |e, level| log::log!(level, "{e}"),
+-                                )?;
++                                        .with_span_handle(expr, expression_arena)
++                                })?;
+                             }
+                         }
+                         requirements |= req;
+@@ -932,10 +993,38 @@ impl FunctionInfo {
+                         ExitFlags::empty()
+                     },
+                 },
+-                S::ControlBarrier(_) | S::MemoryBarrier(_) => FunctionUniformity {
++                S::ControlBarrier(barrier) => {
++                    let requirements = UniformityRequirements::WORK_GROUP_BARRIER;
++                    if self
++                        .flags
++                        .contains(ValidationFlags::CONTROL_FLOW_UNIFORMITY)
++                        && !requirements.is_empty()
++                    {
++                        if let Some(cause) = disruptor {
++                            self.report_uniformity_error(
++                                requirements,
++                                diagnostic_filter_arena,
++                                || {
++                                    WithSpan::new(FunctionError::NonUniformControlBarrier(
++                                        barrier, cause,
++                                    ))
++                                    .with_span(*statement_span, "control barrier")
++                                },
++                            )?;
++                        }
++                    }
++                    FunctionUniformity {
++                        result: Uniformity {
++                            non_uniform_result: None,
++                            requirements,
++                        },
++                        exit: ExitFlags::empty(),
++                    }
++                }
++                S::MemoryBarrier(_) => FunctionUniformity {
+                     result: Uniformity {
+                         non_uniform_result: None,
+-                        requirements: UniformityRequirements::WORK_GROUP_BARRIER,
++                        requirements: UniformityRequirements::empty(),
+                     },
+                     exit: ExitFlags::empty(),
+                 },
+@@ -963,7 +1052,11 @@ impl FunctionInfo {
+                     FunctionUniformity {
+                         result: Uniformity {
+                             non_uniform_result: None,
+-                            requirements: UniformityRequirements::WORK_GROUP_BARRIER,
++                            requirements: if self.scope == UniformityScope::Workgroup {
++                                UniformityRequirements::WORK_GROUP_BARRIER
++                            } else {
++                                UniformityRequirements::empty()
++                            },
+                         },
+                         exit: ExitFlags::empty(),
+                     }
+@@ -975,6 +1068,22 @@ impl FunctionInfo {
                      expression_arena,
                      diagnostic_filter_arena,
                  )?,
@@ -3645,7 +4027,7 @@ index 30ab11ae..f2324788 100644
                  S::If {
                      condition,
                      ref accept,
-@@ -1092,6 +1108,27 @@ impl FunctionInfo {
+@@ -1092,6 +1201,25 @@ impl FunctionInfo {
                          let _ = self.add_ref(argument);
                      }
                      let info = &other_functions[function.index()];
@@ -3655,24 +4037,272 @@ index 30ab11ae..f2324788 100644
 +                        && !info.uniformity.requirements.is_empty()
 +                    {
 +                        if let Some(cause) = disruptor {
-+                            let severity = DiagnosticFilterNode::search(
-+                                info.diagnostic_filter_leaf,
++                            self.report_uniformity_error(
++                                info.uniformity.requirements,
 +                                diagnostic_filter_arena,
-+                                StandardFilterableTriggeringRule::DerivativeUniformity,
-+                            );
-+                            severity.report_diag(
-+                                WithSpan::new(FunctionError::NonUniformCall(
-+                                    info.uniformity.requirements,
-+                                    cause,
-+                                ))
-+                                .with_span(*statement_span, "function call"),
-+                                |e, level| log::log!(level, "{e}"),
++                                || {
++                                    WithSpan::new(FunctionError::NonUniformCall(
++                                        info.uniformity.requirements,
++                                        cause,
++                                    ))
++                                    .with_span(*statement_span, "function call")
++                                },
 +                            )?;
 +                        }
 +                    }
                      //Note: the result is validated by the Validator, not here
                      self.process_call(info, arguments, expression_arena)?
                  }
+@@ -1149,7 +1277,17 @@ impl FunctionInfo {
+                     if let Some(predicate) = predicate {
+                         let _ = self.add_ref(predicate);
+                     }
+-                    FunctionUniformity::new()
++                    FunctionUniformity {
++                        result: Uniformity {
++                            non_uniform_result: None,
++                            requirements: if self.scope == UniformityScope::Subgroup {
++                                UniformityRequirements::SUBGROUP
++                            } else {
++                                UniformityRequirements::empty()
++                            },
++                        },
++                        exit: ExitFlags::empty(),
++                    }
+                 }
+                 S::SubgroupCollectiveOperation {
+                     op: _,
+@@ -1158,7 +1296,17 @@ impl FunctionInfo {
+                     result: _,
+                 } => {
+                     let _ = self.add_ref(argument);
+-                    FunctionUniformity::new()
++                    FunctionUniformity {
++                        result: Uniformity {
++                            non_uniform_result: None,
++                            requirements: if self.scope == UniformityScope::Subgroup {
++                                UniformityRequirements::SUBGROUP
++                            } else {
++                                UniformityRequirements::empty()
++                            },
++                        },
++                        exit: ExitFlags::empty(),
++                    }
+                 }
+                 S::SubgroupGather {
+                     mode,
+@@ -1166,19 +1314,59 @@ impl FunctionInfo {
+                     result: _,
+                 } => {
+                     let _ = self.add_ref(argument);
++                    let mut index_uniformity = None;
+                     match mode {
+                         crate::GatherMode::BroadcastFirst => {}
+-                        crate::GatherMode::Broadcast(index)
+-                        | crate::GatherMode::Shuffle(index)
++                        crate::GatherMode::Broadcast(index) => {
++                            index_uniformity = self.add_ref(index);
++                        }
++                        crate::GatherMode::Shuffle(index)
+                         | crate::GatherMode::ShuffleDown(index)
+                         | crate::GatherMode::ShuffleUp(index)
+                         | crate::GatherMode::ShuffleXor(index)
+                         | crate::GatherMode::QuadBroadcast(index) => {
+-                            let _ = self.add_ref(index);
++                            index_uniformity = self.add_ref(index);
+                         }
+                         crate::GatherMode::QuadSwap(_) => {}
+                     }
+-                    FunctionUniformity::new()
++                    let requires_uniform_index = matches!(
++                        mode,
++                        crate::GatherMode::ShuffleDown(_)
++                            | crate::GatherMode::ShuffleUp(_)
++                            | crate::GatherMode::ShuffleXor(_)
++                    );
++                    if self.scope == UniformityScope::Subgroup
++                        && requires_uniform_index
++                        && self
++                            .flags
++                            .contains(ValidationFlags::CONTROL_FLOW_UNIFORMITY)
++                    {
++                        if let Some(non_uniform_index) = index_uniformity {
++                            self.report_uniformity_error(
++                                UniformityRequirements::SUBGROUP,
++                                diagnostic_filter_arena,
++                                || {
++                                    FunctionError::NonUniformControlFlow(
++                                        UniformityRequirements::SUBGROUP,
++                                        non_uniform_index,
++                                        UniformityDisruptor::Expression(non_uniform_index),
++                                    )
++                                    .with_span_handle(non_uniform_index, expression_arena)
++                                },
++                            )?;
++                        }
++                    }
++                    FunctionUniformity {
++                        result: Uniformity {
++                            non_uniform_result: None,
++                            requirements: if self.scope == UniformityScope::Subgroup {
++                                UniformityRequirements::SUBGROUP
++                            } else {
++                                UniformityRequirements::empty()
++                            },
++                        },
++                        exit: ExitFlags::empty(),
++                    }
+                 }
+                 S::CooperativeStore { target, ref data } => FunctionUniformity {
+                     result: Uniformity {
+@@ -1206,6 +1394,33 @@ impl FunctionInfo {
+                 }
+             };
+
++            if self
++                .flags
++                .contains(ValidationFlags::CONTROL_FLOW_UNIFORMITY)
++                && self.scope == UniformityScope::Subgroup
++                && matches!(
++                    statement,
++                    S::SubgroupBallot { .. }
++                        | S::SubgroupCollectiveOperation { .. }
++                        | S::SubgroupGather { .. }
++                )
++                && uniformity
++                    .result
++                    .requirements
++                    .intersects(UniformityRequirements::SUBGROUP)
++            {
++                if let Some(cause) = disruptor {
++                    self.report_uniformity_error(
++                        UniformityRequirements::SUBGROUP,
++                        diagnostic_filter_arena,
++                        || {
++                            WithSpan::new(FunctionError::NonUniformSubgroupOperation(cause))
++                                .with_span(*statement_span, "subgroup operation")
++                        },
++                    )?;
++                }
++            }
++
+             disruptor = disruptor.or(uniformity.exit_disruptor());
+             combined_uniformity = combined_uniformity | uniformity;
+         }
+@@ -1213,6 +1428,61 @@ impl FunctionInfo {
+     }
+ }
+
++fn collect_subgroup_uniform_results(
++    block: &crate::Block,
++    results: &mut crate::FastHashMap<Handle<crate::Expression>, Option<Handle<crate::Expression>>>,
++) {
++    use crate::Statement as S;
++
++    for statement in block {
++        match statement {
++            S::SubgroupBallot { result, .. } => {
++                results.insert(*result, None);
++            }
++            S::SubgroupCollectiveOperation {
++                collective_op: crate::CollectiveOperation::Reduce,
++                result,
++                ..
++            } => {
++                results.insert(*result, None);
++            }
++            S::SubgroupGather {
++                mode: crate::GatherMode::BroadcastFirst,
++                result,
++                ..
++            } => {
++                results.insert(*result, None);
++            }
++            S::SubgroupGather {
++                mode: crate::GatherMode::Broadcast(index),
++                result,
++                ..
++            } => {
++                results.insert(*result, Some(*index));
++            }
++            S::Block(block) | S::DiagnosticFilterBlock { block, .. } => {
++                collect_subgroup_uniform_results(block, results);
++            }
++            S::If { accept, reject, .. } => {
++                collect_subgroup_uniform_results(accept, results);
++                collect_subgroup_uniform_results(reject, results);
++            }
++            S::Switch { cases, .. } => {
++                for case in cases {
++                    collect_subgroup_uniform_results(&case.body, results);
++                }
++            }
++            S::Loop {
++                body, continuing, ..
++            } => {
++                collect_subgroup_uniform_results(body, results);
++                collect_subgroup_uniform_results(continuing, results);
++            }
++            _ => {}
++        }
++    }
++}
++
+ impl ModuleInfo {
+     /// Populates `self.const_expression_types`
+     pub(super) fn process_const_expression(
+@@ -1234,9 +1504,15 @@ impl ModuleInfo {
+         module: &crate::Module,
+         flags: ValidationFlags,
+         capabilities: super::Capabilities,
++        other_functions: &[FunctionInfo],
++        scope: UniformityScope,
++        stage: Option<crate::ShaderStage>,
+     ) -> Result<FunctionInfo, WithSpan<FunctionError>> {
+         let mut info = FunctionInfo {
+             flags,
++            scope,
++            stage,
++            subgroup_uniform_results: crate::FastHashMap::default(),
+             available_stages: ShaderStages::all(),
+             uniformity: Uniformity::new(),
+             may_kill: false,
+@@ -1247,6 +1523,7 @@ impl ModuleInfo {
+             dual_source_blending: false,
+             diagnostic_filter_leaf: fun.diagnostic_filter_leaf,
+         };
++        collect_subgroup_uniform_results(&fun.body, &mut info.subgroup_uniform_results);
+         let resolve_context =
+             ResolveContext::with_locals(module, &fun.local_variables, &fun.arguments);
+
+@@ -1254,7 +1531,7 @@ impl ModuleInfo {
+             if let Err(source) = info.process_expression(
+                 handle,
+                 &fun.expressions,
+-                &self.functions,
++                other_functions,
+                 &resolve_context,
+                 capabilities,
+             ) {
+@@ -1271,7 +1548,7 @@ impl ModuleInfo {
+
+         let uniformity = info.process_block(
+             &fun.body,
+-            &self.functions,
++            other_functions,
+             None,
+             &fun.expressions,
+             &module.diagnostic_filters,
+@@ -1372,6 +1649,9 @@ fn uniform_control_flow() {
+
+     let mut info = FunctionInfo {
+         flags: ValidationFlags::all(),
++        scope: UniformityScope::Workgroup,
++        stage: None,
++        subgroup_uniform_results: crate::FastHashMap::default(),
+         available_stages: ShaderStages::all(),
+         uniformity: Uniformity::new(),
+         may_kill: false,
 diff --git a/naga/src/valid/expression.rs b/naga/src/valid/expression.rs
 index 3972ca1f..8dad8694 100644
 --- a/naga/src/valid/expression.rs
@@ -3769,10 +4399,10 @@ index 3972ca1f..8dad8694 100644
                              log::debug!("Op {op:?} left type {other:?}");
                              false
 diff --git a/naga/src/valid/function.rs b/naga/src/valid/function.rs
-index a03564c0..c1361402 100644
+index a03564c0..01402285 100644
 --- a/naga/src/valid/function.rs
 +++ b/naga/src/valid/function.rs
-@@ -198,6 +198,10 @@ pub enum FunctionError {
+@@ -198,6 +198,14 @@ pub enum FunctionError {
          Handle<crate::Expression>,
          UniformityDisruptor,
      ),
@@ -3780,10 +4410,14 @@ index a03564c0..c1361402 100644
 +        "Required uniformity of control flow for a function call is not fulfilled because of {0:?}"
 +    )]
 +    NonUniformCall(UniformityRequirements, UniformityDisruptor),
++    #[error("Required uniformity for control barrier {0:?} is not fulfilled because of {1:?}")]
++    NonUniformControlBarrier(crate::Barrier, UniformityDisruptor),
++    #[error("Required subgroup uniformity is not fulfilled because of {0:?}")]
++    NonUniformSubgroupOperation(UniformityDisruptor),
      #[error("Functions that are not entry points cannot have `@location` or `@builtin` attributes on their arguments: \"{name}\" has attributes")]
      PipelineInputRegularFunction { name: String },
      #[error("Functions that are not entry points cannot have `@location` or `@builtin` attributes on their return value types")]
-@@ -834,6 +838,10 @@ impl super::Validator {
+@@ -834,6 +842,10 @@ impl super::Validator {
                      let info = self.validate_block(block, context)?;
                      stages &= info.stages;
                  }
@@ -3794,7 +4428,27 @@ index a03564c0..c1361402 100644
                  S::If {
                      condition,
                      ref accept,
-@@ -1831,17 +1839,6 @@ impl super::Validator {
+@@ -1812,8 +1824,17 @@ impl super::Validator {
+         module: &crate::Module,
+         mod_info: &ModuleInfo,
+         entry_point: bool,
+-    ) -> Result<FunctionInfo, WithSpan<FunctionError>> {
+-        let mut info = mod_info.process_function(fun, module, self.flags, self.capabilities)?;
++        stage: Option<crate::ShaderStage>,
++    ) -> Result<(FunctionInfo, FunctionInfo), WithSpan<FunctionError>> {
++        let mut info = mod_info.process_function(
++            fun,
++            module,
++            self.flags,
++            self.capabilities,
++            &mod_info.functions,
++            super::analyzer::UniformityScope::Workgroup,
++            stage,
++        )?;
+
+         let local_expr_kind = crate::proc::ExpressionKindTracker::from_arena(&fun.expressions);
+
+@@ -1831,17 +1852,6 @@ impl super::Validator {
          }
 
          for (index, argument) in fun.arguments.iter().enumerate() {
@@ -3812,6 +4466,30 @@ index a03564c0..c1361402 100644
              // Check for the least informative error last.
              if !self.types[argument.ty.index()]
                  .flags
+@@ -1927,6 +1937,22 @@ impl super::Validator {
+                 }
+             }
+         }
+-        Ok(info)
++        let subgroup_info = if self
++            .capabilities
++            .contains(super::Capabilities::SUBGROUP_UNIFORMITY)
++        {
++            mod_info.process_function(
++                fun,
++                module,
++                self.flags,
++                self.capabilities,
++                &mod_info.subgroup_functions,
++                super::analyzer::UniformityScope::Subgroup,
++                stage,
++            )?
++        } else {
++            info.clone()
++        };
++        Ok((info, subgroup_info))
+     }
+ }
 diff --git a/naga/src/valid/handles.rs b/naga/src/valid/handles.rs
 index 93af8a69..0f7ada8e 100644
 --- a/naga/src/valid/handles.rs
@@ -3853,7 +4531,7 @@ index 93af8a69..0f7ada8e 100644
                  condition,
                  ref accept,
 diff --git a/naga/src/valid/interface.rs b/naga/src/valid/interface.rs
-index 98924cbc..51945be0 100644
+index 98924cbc..6ee80393 100644
 --- a/naga/src/valid/interface.rs
 +++ b/naga/src/valid/interface.rs
 @@ -16,6 +16,8 @@ const MAX_WORKGROUP_SIZE: u32 = 0x4000;
@@ -3915,20 +4593,63 @@ index 98924cbc..51945be0 100644
          let type_info = &self.types[inner_ty.index()];
 
          let (required_type_flags, is_resource) = match var.space {
+@@ -1294,8 +1325,8 @@ impl super::Validator {
+             (_, _) => {}
+         }
+
+-        let mut info = self
+-            .validate_function(&ep.function, module, mod_info, true)
++        let (mut info, _subgroup_info) = self
++            .validate_function(&ep.function, module, mod_info, true, Some(ep.stage))
+             .map_err(WithSpan::into_other)?;
+
+         // Validate the task shader payload.
 diff --git a/naga/src/valid/mod.rs b/naga/src/valid/mod.rs
-index d772bf04..4de121a3 100644
+index d772bf04..338e8f7a 100644
 --- a/naga/src/valid/mod.rs
 +++ b/naga/src/valid/mod.rs
-@@ -214,6 +214,8 @@ bitflags::bitflags! {
+@@ -214,6 +214,10 @@ bitflags::bitflags! {
          const MEMORY_DECORATION_COHERENT = 1 << 41;
          /// Support for the `@volatile` memory decoration on storage buffers.
          const MEMORY_DECORATION_VOLATILE = 1 << 42;
 +        /// Use storage-layout constraints for values in the uniform address space.
 +        const UNIFORM_BUFFER_STANDARD_LAYOUT = 1 << 43;
++        /// Analyze uniformity at both workgroup/draw and subgroup scopes.
++        const SUBGROUP_UNIFORMITY = 1 << 44;
      }
  }
 
-@@ -904,3 +906,33 @@ fn validate_atomic_compare_exchange_struct(
+@@ -327,6 +331,7 @@ bitflags::bitflags! {
+ pub struct ModuleInfo {
+     type_flags: Vec<TypeFlags>,
+     functions: Vec<FunctionInfo>,
++    subgroup_functions: Vec<FunctionInfo>,
+     entry_points: Vec<FunctionInfo>,
+     const_expression_types: Box<[TypeResolution]>,
+ }
+@@ -757,6 +762,7 @@ impl Validator {
+         let mut mod_info = ModuleInfo {
+             type_flags: Vec::with_capacity(module.types.len()),
+             functions: Vec::with_capacity(module.functions.len()),
++            subgroup_functions: Vec::with_capacity(module.functions.len()),
+             entry_points: Vec::with_capacity(module.entry_points.len()),
+             const_expression_types: vec![placeholder; module.global_expressions.len()]
+                 .into_boxed_slice(),
+@@ -848,8 +854,11 @@ impl Validator {
+         }
+
+         for (handle, fun) in module.functions.iter() {
+-            match self.validate_function(fun, module, &mod_info, false) {
+-                Ok(info) => mod_info.functions.push(info),
++            match self.validate_function(fun, module, &mod_info, false, None) {
++                Ok((info, subgroup_info)) => {
++                    mod_info.functions.push(info);
++                    mod_info.subgroup_functions.push(subgroup_info);
++                }
+                 Err(error) => {
+                     return Err(error.and_then(|source| {
+                         ValidationError::Function {
+@@ -904,3 +913,57 @@ fn validate_atomic_compare_exchange_struct(
          && members[1].name.as_deref() == Some("exchanged")
          && types[members[1].ty].inner == crate::TypeInner::Scalar(crate::Scalar::BOOL)
  }
@@ -3960,6 +4681,30 @@ index d772bf04..4de121a3 100644
 +        let source = "struct Inner { x: u32, } struct Outer { inner: Inner, y: u32, } @group(0) @binding(0) var<uniform> u: Outer; @compute @workgroup_size(1) fn main() { _ = u; }";
 +        assert!(!validates(source, false));
 +        assert!(validates(source, true));
++    }
++}
++
++#[cfg(all(test, feature = "wgsl-in"))]
++mod subgroup_uniformity_tests {
++    use super::{Capabilities, ValidationFlags, Validator};
++
++    fn validates(source: &str, subgroup_uniformity: bool) -> bool {
++        let module = crate::front::wgsl::parse_str(source).expect("WGSL should parse");
++        let mut capabilities =
++            Capabilities::default() | Capabilities::SUBGROUP | Capabilities::SUBGROUP_BARRIER;
++        if subgroup_uniformity {
++            capabilities |= Capabilities::SUBGROUP_UNIFORMITY;
++        }
++        Validator::new(ValidationFlags::all(), capabilities)
++            .validate(&module)
++            .is_ok()
++    }
++
++    #[test]
++    fn subgroup_scope_validation_is_enabled_only_when_supported() {
++        let source = "enable subgroups; @compute @workgroup_size(4) fn main(@builtin(local_invocation_index) lane: u32) { if lane == 0u { _ = subgroupAny(true); } }";
++        assert!(validates(source, false));
++        assert!(!validates(source, true));
 +    }
 +}
 diff --git a/naga/src/valid/type.rs b/naga/src/valid/type.rs
@@ -4842,7 +5587,7 @@ index 025f2d32..8dfc2fb6 100644
      store_op_none: bool,
 
 diff --git a/wgpu-naga-bridge/src/lib.rs b/wgpu-naga-bridge/src/lib.rs
-index 91a200bd..4a34c77c 100644
+index 91a200bd..aa0d2365 100644
 --- a/wgpu-naga-bridge/src/lib.rs
 +++ b/wgpu-naga-bridge/src/lib.rs
 @@ -11,6 +11,9 @@ pub fn features_to_naga_capabilities(
@@ -4855,11 +5600,21 @@ index 91a200bd..4a34c77c 100644
      caps.set(
          Caps::IMMEDIATES,
          features.contains(wgt::Features::IMMEDIATES),
+@@ -184,7 +187,8 @@ pub fn create_validator(
+     downlevel: wgt::DownlevelFlags,
+     flags: naga::valid::ValidationFlags,
+ ) -> naga::valid::Validator {
+-    let caps = features_to_naga_capabilities(features, downlevel);
++    let caps = features_to_naga_capabilities(features, downlevel)
++        | naga::valid::Capabilities::SUBGROUP_UNIFORMITY;
+     naga::valid::Validator::new(flags, caps)
+ }
+
 diff --git a/wgpu/src/api/instance.rs b/wgpu/src/api/instance.rs
-index 673f0179..f4a921f6 100644
+index 673f0179..37b20b88 100644
 --- a/wgpu/src/api/instance.rs
 +++ b/wgpu/src/api/instance.rs
-@@ -17,6 +17,10 @@ bitflags::bitflags! {
+@@ -17,6 +17,12 @@ bitflags::bitflags! {
          const UnrestrictedPointerParameters = 1 << 2;
          /// <https://www.w3.org/TR/WGSL/#language_extension-pointer_composite_access>
          const PointerCompositeAccess = 1 << 3;
@@ -4867,27 +5622,30 @@ index 673f0179..f4a921f6 100644
 +        const LinearIndexing = 1 << 4;
 +        /// <https://www.w3.org/TR/WGSL/#language_extension-swizzle_assignment>
 +        const SwizzleAssignment = 1 << 5;
++        /// <https://www.w3.org/TR/WGSL/#language_extension-subgroup_uniformity>
++        const SubgroupUniformity = 1 << 6;
      }
  }
 
 diff --git a/wgpu/src/backend/webgpu.rs b/wgpu/src/backend/webgpu.rs
-index 4796bdb7..86b40982 100644
+index 4796bdb7..ea106971 100644
 --- a/wgpu/src/backend/webgpu.rs
 +++ b/wgpu/src/backend/webgpu.rs
-@@ -1658,6 +1658,8 @@ impl dispatch::InstanceInterface for ContextWebGpu {
+@@ -1658,6 +1658,9 @@ impl dispatch::InstanceInterface for ContextWebGpu {
                      "pointer_composite_access" => {
                          Some(crate::WgslLanguageFeatures::PointerCompositeAccess)
                      }
 +                    "linear_indexing" => Some(crate::WgslLanguageFeatures::LinearIndexing),
 +                    "swizzle_assignment" => Some(crate::WgslLanguageFeatures::SwizzleAssignment),
++                    "subgroup_uniformity" => Some(crate::WgslLanguageFeatures::SubgroupUniformity),
                      _ => None,
                  })
                  .for_each(|wlf| {
 diff --git a/wgpu/src/backend/wgpu_core.rs b/wgpu/src/backend/wgpu_core.rs
-index 612a2267..6f3317c6 100644
+index 612a2267..5fbe8591 100644
 --- a/wgpu/src/backend/wgpu_core.rs
 +++ b/wgpu/src/backend/wgpu_core.rs
-@@ -902,6 +902,13 @@ impl dispatch::InstanceInterface for ContextWgpuCore {
+@@ -902,6 +902,16 @@ impl dispatch::InstanceInterface for ContextWgpuCore {
                      ImplementedLanguageExtension::PointerCompositeAccess => {
                          crate::WgslLanguageFeatures::PointerCompositeAccess
                      }
@@ -4896,6 +5654,9 @@ index 612a2267..6f3317c6 100644
 +                    }
 +                    ImplementedLanguageExtension::SwizzleAssignment => {
 +                        crate::WgslLanguageFeatures::SwizzleAssignment
++                    }
++                    ImplementedLanguageExtension::SubgroupUniformity => {
++                        crate::WgslLanguageFeatures::SubgroupUniformity
 +                    }
 +                    _ => crate::WgslLanguageFeatures::empty(),
                  }

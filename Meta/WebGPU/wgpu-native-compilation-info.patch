@@ -1,16 +1,144 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 24cbc0c..7f8da5b 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -528,8 +528,6 @@ checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
+ [[package]]
+ name = "naga"
+ version = "29.0.4"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "b2bf919621e7975acb27d881bae2fb993e0d45c8e0446e85e6272971e00dc8df"
+ dependencies = [
+  "arrayvec",
+  "bit-set",
+@@ -1064,8 +1062,6 @@ dependencies = [
+ [[package]]
+ name = "wgpu-core"
+ version = "29.0.4"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "2f519832254e56965a9940c4af57dcb75f702b6f6fa4a0b172f685395843a4d7"
+ dependencies = [
+  "arrayvec",
+  "bit-set",
+@@ -1098,8 +1094,6 @@ dependencies = [
+ [[package]]
+ name = "wgpu-core-deps-apple"
+ version = "29.0.4"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "f5e39e26c4c0e07589e67d18546cf79ff45383659fc72fca4dd293358a0347f3"
+ dependencies = [
+  "wgpu-hal",
+ ]
+@@ -1107,8 +1101,6 @@ dependencies = [
+ [[package]]
+ name = "wgpu-core-deps-emscripten"
+ version = "29.0.4"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "01e09be551dc939498bdd5f6b2c66e55ab275dad25825267a08605a80fc9f0af"
+ dependencies = [
+  "wgpu-hal",
+ ]
+@@ -1116,8 +1108,6 @@ dependencies = [
+ [[package]]
+ name = "wgpu-core-deps-windows-linux-android"
+ version = "29.0.4"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "4e592c1bbef6ad047647ae6e666ebd8cee7a32bb4544d9700ec96cbf73230257"
+ dependencies = [
+  "wgpu-hal",
+ ]
+@@ -1125,8 +1115,6 @@ dependencies = [
+ [[package]]
+ name = "wgpu-hal"
+ version = "29.0.4"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "97ace1c17727311c22a46e4e3faf56ea6de81af99dcc839bdfb54857b94d448d"
+ dependencies = [
+  "android_system_properties",
+  "arrayvec",
+@@ -1177,8 +1165,6 @@ dependencies = [
+ [[package]]
+ name = "wgpu-naga-bridge"
+ version = "29.0.4"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "95226013f547544b223281cd16a4fb549aa9dcb562adbda0faae4c73ffbbc161"
+ dependencies = [
+  "naga",
+  "wgpu-types",
+@@ -1206,8 +1192,6 @@ dependencies = [
+ [[package]]
+ name = "wgpu-types"
+ version = "29.0.4"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "84bf84cd9ca8ca45e2b223a3868f1adf9bfc0c66aeac212e76ee7e40fdadf8f5"
+ dependencies = [
+  "bitflags",
+  "bytemuck",
 diff --git a/Cargo.toml b/Cargo.toml
-index 2cbdd39..ea5f430 100644
+index 2cbdd39..9c2c65c 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -75,7 +75,7 @@ spirv = ["naga/spv-in", "wgc/spirv"]
+@@ -24,19 +24,23 @@ resolver = "2"
+
+ [workspace.dependencies.wgc]
+ package = "wgpu-core"
+-version = "29.0.1"
++version = "29.0.4"
++path = "H:/ladybird-tools/wgpu-backport-v29/wgpu-core"
+
+ [workspace.dependencies.wgt]
+ package = "wgpu-types"
+-version = "29.0.1"
++version = "29.0.4"
++path = "H:/ladybird-tools/wgpu-backport-v29/wgpu-types"
+
+ [workspace.dependencies.hal]
+ package = "wgpu-hal"
+-version = "29.0.1"
++version = "29.0.4"
++path = "H:/ladybird-tools/wgpu-backport-v29/wgpu-hal"
+
+ [workspace.dependencies.naga]
+ package = "naga"
+-version = "29.0.1"
++version = "29.0.4"
++path = "H:/ladybird-tools/wgpu-backport-v29/naga"
+
+ [lib]
+ crate-type = ["cdylib", "staticlib"]
+@@ -75,7 +79,7 @@ spirv = ["naga/spv-in", "wgc/spirv"]
  glsl = ["naga/glsl-in", "wgc/glsl"]
- 
+
  ## Enable accepting WGSL shaders as input.
 -wgsl = ["wgc/wgsl"]
 +wgsl = ["dep:naga", "naga/wgsl-in", "wgc/wgsl"]
- 
+
  #! ### Logging & Tracing
  # --------------------------------------------------------------------
+diff --git a/src/conv.rs b/src/conv.rs
+index 5fd1a56..0d0750a 100644
+--- a/src/conv.rs
++++ b/src/conv.rs
+@@ -1261,6 +1261,9 @@ pub fn features_to_native(features: wgt::Features) -> Vec<native::WGPUFeatureNam
+     if features.contains(wgt::Features::DUAL_SOURCE_BLENDING) {
+         temp.push(native::WGPUFeatureName_DualSourceBlending);
+     }
++    if features.contains(wgt::Features::SUBGROUP | wgt::Features::SUBGROUP_BARRIER) {
++        temp.push(native::WGPUFeatureName_Subgroups);
++    }
+     if features.contains(wgt::Features::PRIMITIVE_INDEX) {
+         temp.push(native::WGPUFeatureName_PrimitiveIndex);
+     }
+@@ -1475,6 +1478,9 @@ pub fn map_feature(feature: native::WGPUFeatureName) -> Option<wgt::Features> {
+         native::WGPUFeatureName_Float32Blendable => Some(Features::FLOAT32_BLENDABLE),
+         native::WGPUFeatureName_ClipDistances => Some(Features::CLIP_DISTANCES),
+         native::WGPUFeatureName_DualSourceBlending => Some(Features::DUAL_SOURCE_BLENDING),
++        native::WGPUFeatureName_Subgroups => {
++            Some(Features::SUBGROUP | Features::SUBGROUP_BARRIER)
++        }
+         native::WGPUFeatureName_PrimitiveIndex => Some(Features::PRIMITIVE_INDEX),
+
+         // wgpu-rs only features
 diff --git a/src/lib.rs b/src/lib.rs
 index e725738..a403b9e 100644
 --- a/src/lib.rs
@@ -58,7 +186,7 @@ index e725738..a403b9e 100644
          Err(cause) => {
 +            let compilation_message = cause.to_string();
              handle_error(error_sink, cause, desc_label, fn_ident);
- 
+
              return Arc::into_raw(Arc::new(WGPUShaderModuleImpl {
                  context: context.clone(),
                  id: None,
@@ -71,7 +199,7 @@ index e725738..a403b9e 100644
 @@ -2487,8 +2521,31 @@ unsafe fn create_shader_module_impl(
          runtime_checks,
      };
- 
+
 -    let (shader_module_id, error) =
 -        context.device_create_shader_module(device_id, &desc, source, None);
 +    let ((shader_module_id, error), compilation_warnings) =
@@ -111,7 +239,7 @@ index e725738..a403b9e 100644
 +        compilation_warnings,
      }))
  }
- 
+
 +#[no_mangle]
 +pub unsafe extern "C" fn wgpuShaderModuleGetCompilationInfo(
 +    shader_module: native::WGPUShaderModule,
@@ -173,7 +301,7 @@ index e725738..a403b9e 100644
 +        compilation_warnings: Vec::new(),
      }))
  }
- 
+
 diff --git a/src/logging.rs b/src/logging.rs
 index f396750..dfcb401 100644
 --- a/src/logging.rs
@@ -207,12 +335,12 @@ index f396750..dfcb401 100644
 +        }
 +    }
 +}
- 
+
  #[no_mangle]
  pub extern "C" fn wgpuGetVersion() -> std::os::raw::c_uint {
 @@ -32,6 +57,13 @@ impl log::Log for Logger {
      }
- 
+
      fn log(&self, record: &Record) {
 +        if record.level() == Level::Warn {
 +            WGSL_COMPILATION_WARNINGS.with(|slot| {
@@ -222,7 +350,7 @@ index f396750..dfcb401 100644
 +            });
 +        }
          let logger = LOGGER_INFO.read();
- 
+
          if let Some(callback) = logger.callback {
 @@ -78,13 +110,8 @@ pub extern "C" fn wgpuSetLogCallback(
      let mut logger = LOGGER_INFO.write();
@@ -238,7 +366,7 @@ index f396750..dfcb401 100644
 +    drop(logger);
 +    ensure_logger();
  }
- 
+
  #[no_mangle]
 diff --git a/src/unimplemented.rs b/src/unimplemented.rs
 index 33bf84c..1fbc9b5 100644
@@ -247,7 +375,7 @@ index 33bf84c..1fbc9b5 100644
 @@ -176,14 +176,6 @@ pub extern "C" fn wgpuSamplerSetLabel(
      unimplemented!();
  }
- 
+
 -#[no_mangle]
 -pub extern "C" fn wgpuShaderModuleGetCompilationInfo(
 -    _shader_module: native::WGPUShaderModule,

@@ -131,6 +131,7 @@ GC::Ref<WGSLLanguageFeatures> GPU::wgsl_language_features()
     features.set("linear_indexing"_utf16_fly_string);
     features.set("uniform_buffer_standard_layout"_utf16_fly_string);
     features.set("swizzle_assignment"_utf16_fly_string);
+    features.set("subgroup_uniformity"_utf16_fly_string);
     m_wgsl_language_features = WGSLLanguageFeatures::create(move(features));
     return *m_wgsl_language_features;
 }
