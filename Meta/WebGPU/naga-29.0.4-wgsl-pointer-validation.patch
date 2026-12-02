@@ -1092,6 +1092,63 @@ index 4023024..1b2347d 100644
      },
      Loop {
          body: Block<'a>,
+diff --git a/src/front/wgsl/parse/directive/language_extension.rs b/src/front/wgsl/parse/directive/language_extension.rs
+index c4b003a..9ca77b3 100644
+--- a/src/front/wgsl/parse/directive/language_extension.rs
++++ b/src/front/wgsl/parse/directive/language_extension.rs
+@@ -17,6 +17,8 @@ impl LanguageExtension {
+     const PACKED4X8_INTEGER_DOT_PRODUCT: &'static str = "packed_4x8_integer_dot_product";
+     const UNRESTRICTED_POINTER_PARAMETERS: &'static str = "unrestricted_pointer_parameters";
+     const POINTER_COMPOSITE_ACCESS: &'static str = "pointer_composite_access";
++    const TEXTURE_FORMATS_TIER1: &'static str = "texture_formats_tier1";
++    const IMMEDIATE_ADDRESS_SPACE: &'static str = "immediate_address_space";
+ 
+     /// Convert from a sentinel word in WGSL into its associated [`LanguageExtension`], if possible.
+     pub fn from_ident(s: &str) -> Option<Self> {
+@@ -33,6 +35,12 @@ impl LanguageExtension {
+             Self::POINTER_COMPOSITE_ACCESS => {
+                 Self::Implemented(ImplementedLanguageExtension::PointerCompositeAccess)
+             }
++            Self::TEXTURE_FORMATS_TIER1 => {
++                Self::Implemented(ImplementedLanguageExtension::TextureFormatsTier1)
++            }
++            Self::IMMEDIATE_ADDRESS_SPACE => {
++                Self::Implemented(ImplementedLanguageExtension::ImmediateAddressSpace)
++            }
+             _ => return None,
+         })
+     }
+@@ -57,6 +65,8 @@ pub enum ImplementedLanguageExtension {
+     ReadOnlyAndReadWriteStorageTextures,
+     Packed4x8IntegerDotProduct,
+     PointerCompositeAccess,
++    TextureFormatsTier1,
++    ImmediateAddressSpace,
+ }
+ 
+ impl ImplementedLanguageExtension {
+@@ -65,6 +75,8 @@ impl ImplementedLanguageExtension {
+         Self::ReadOnlyAndReadWriteStorageTextures,
+         Self::Packed4x8IntegerDotProduct,
+         Self::PointerCompositeAccess,
++        Self::TextureFormatsTier1,
++        Self::ImmediateAddressSpace,
+     ];
+ 
+     /// Returns slice of all variants of [`ImplementedLanguageExtension`].
+@@ -84,6 +96,12 @@ impl ImplementedLanguageExtension {
+             ImplementedLanguageExtension::PointerCompositeAccess => {
+                 LanguageExtension::POINTER_COMPOSITE_ACCESS
+             }
++            ImplementedLanguageExtension::TextureFormatsTier1 => {
++                LanguageExtension::TEXTURE_FORMATS_TIER1
++            }
++            ImplementedLanguageExtension::ImmediateAddressSpace => {
++                LanguageExtension::IMMEDIATE_ADDRESS_SPACE
++            }
+         }
+     }
+ }
 diff --git a/src/front/wgsl/parse/lexer.rs b/src/front/wgsl/parse/lexer.rs
 index e11d181..35542f5 100644
 --- a/src/front/wgsl/parse/lexer.rs
