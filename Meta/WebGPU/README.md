@@ -33,6 +33,24 @@ Use the resulting DLL and import library with the matching `webgpu.h` and
 The depth/stencil backport is based on
 [gfx-rs/wgpu#9763](https://github.com/gfx-rs/wgpu/pull/9763).
 
+`wgpu-29.0.4-linear-indexing.patch` adds the WGSL `linear_indexing` language
+extension and its compute built-ins (`global_invocation_index` and
+`workgroup_index`) to the matching wgpu 29.0.4 source. It generates the
+correct built-in values for WGSL, SPIR-V, GLSL, HLSL, and MSL; checks direct
+dispatch ranges; and sanitizes overflowing indirect dispatches. Pipeline
+overrides of `@workgroup_size` are resolved when those checks are built.
+Apply this patch from the root of the wgpu 29.0.4 checkout. It includes the
+current uncommitted Naga/WGPU conformance backports from the companion checkout,
+so it reproduces the tested source state rather than only the linear-indexing
+delta.
+
+Validation so far: `cargo test -p wgpu-core --features std,wgsl --lib` passes
+45 tests, including direct-range, indirect-shader, and workgroup-size-override
+cases; Naga's WGSL and shader-backend library suite passes 134 tests;
+`cargo check -p wgpu --features dx12` passes. `git apply --check` was also
+verified against a clean worktree at the patch's base commit. Browser CTS
+execution of the linear-indexing cases remains to be run.
+
 `wgpu-native-compilation-info.patch` implements
 `wgpuShaderModuleGetCompilationInfo` and retains Naga WGSL parsing and
 validation diagnostics, including source locations, on the shader module. It
