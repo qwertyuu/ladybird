@@ -263,13 +263,13 @@ remain unsupported; the broader feature is still partial and has not yet
 passed WebGPU CTS buffer-view coverage.
 
 The SPIR-V `bufferArrayView` path handles dynamically indexed runtime-sized
-arrays of 32-bit scalars on sized and unsized storage buffers. It aligns dynamic offsets
-and sizes down to 4-byte boundaries, checks the view range against
-`bufferLength`, guards the array index, and bitcasts signed/float elements to
-and from the backend's `u32` words. The focused test passes, the emitted SPIR-V
-round-trips through Naga's reader and validator, the existing `buffer_view`
-tests remain 7/7, and the Naga multi-backend check succeeds. A Vulkan execution
-writes 99.25 through the view, and reads it back successfully. Direct `bufferView`
+arrays of 32-bit scalar or vector elements on sized and unsized storage
+buffers. It rounds dynamic offsets down to the required alignment and sizes
+down to whole element strides, checks the view range against `bufferLength`,
+guards the element index, and bitcasts signed/float values to and from the
+backend's `u32` words. Emitted SPIR-V round-trips through Naga's reader and
+validator, and the Naga multi-backend check succeeds. A Vulkan execution
+writes 99.25 through the scalar view and reads it back. Direct `bufferView`
 reads and writes for 32-bit vectors load/store each word with the type-required
 offset alignment and view bounds checks. Dynamic offsets on unsized storage
 buffers now use `bufferLength` to guard the complete view at runtime; literal
@@ -286,8 +286,10 @@ now apply element stride and member offsets, including explicit padding and
 alignment. Reads and writes bitcast values through backend words. A Vulkan
 shader stores through vector and structure views, exercises a direct scalar
 view, and reads back `[1.0, 77.0, 5.5, -7.0]`, verifying the resulting
-addresses and values. The full Naga WGSL/SPIR-V library suite passes 159/159
-and the Naga multi-backend check succeeds. These focused shader tests do not
-yet validate the Cornell sample or WebGPU CTS. Other struct member types,
-vectors with 16-bit components, non-storage pointer parameters, and complete
-CTS coverage remain unimplemented for this path.
+addresses and values. The Vulkan harness also stores and reads a dynamic
+`bufferArrayView<array<vec4f>>`, producing `[9.0, 8.0, 7.0, 6.0]`. The full
+Naga WGSL/SPIR-V library suite passes 161/161 and the Naga multi-backend check
+succeeds. These focused shader tests do not yet validate the Cornell sample or
+WebGPU CTS. Other struct member types, vectors with 16-bit components,
+non-storage pointer parameters, and complete CTS coverage remain unimplemented
+for this path.
