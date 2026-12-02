@@ -65,3 +65,15 @@ Ladybird advertises the WGSL language features currently covered by the CTS
 extension group: `pointer_composite_access`,
 `readonly_and_readwrite_storage_textures`, and `texture_formats_tier1`. This
 extension family passes 347 cases, with 96 feature-dependent skips.
+
+Additional WGSL CTS status (Ladybird, Windows, wgpu-native 29.0.4):
+
+- `const_assert`: 18 pass, no failures.
+- `statement`: 1,081 pass, 62 feature-dependent skips, 16 failures.
+
+The statement failures identify missing WGSL §9.7 behavior analysis in Naga,
+including function/loop behavior propagation and `continue` declarations used
+by a loop's `continuing` block. This is tracked upstream in
+[gfx-rs/wgpu#9501](https://github.com/gfx-rs/wgpu/issues/9501) and
+[gfx-rs/wgpu#9397](https://github.com/gfx-rs/wgpu/issues/9397); these cases
+remain conformance gaps in the current fork.
