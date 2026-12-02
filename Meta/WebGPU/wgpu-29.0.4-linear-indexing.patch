@@ -385,7 +385,7 @@ index 25b448a0aa..54409a4534 100644
    }
  }
 diff --git a/deno_webgpu/device.rs b/deno_webgpu/device.rs
-index 2e25c97f76..43ba6fcf84 100644
+index 2e25c97f76..e850726d3d 100644
 --- a/deno_webgpu/device.rs
 +++ b/deno_webgpu/device.rs
 @@ -58,6 +58,8 @@ pub struct GPUDevice {
@@ -397,7 +397,7 @@ index 2e25c97f76..43ba6fcf84 100644
    // Weak reference to the JS object so we can attach a finalizer.
    pub(crate) weak: std::sync::OnceLock<v8::Weak<v8::Object>>,
  }
-@@ -137,7 +139,14 @@ impl GPUDevice {
+@@ -137,15 +139,23 @@ impl GPUDevice {
  
    #[fast]
    #[undefined]
@@ -413,7 +413,17 @@ index 2e25c97f76..43ba6fcf84 100644
      self.instance.device_destroy(self.id);
      self
        .error_handler
-@@ -166,6 +175,14 @@ impl GPUDevice {
+       .push_error(Some(GPUError::Lost(GPUDeviceLostReason::Destroyed)));
+   }
+ 
+-  #[required(1)]
+   #[cppgc]
++  #[reentrant]
++  #[required(1)]
+   fn create_buffer(
+     &self,
+     #[webidl] descriptor: super::buffer::GPUBufferDescriptor,
+@@ -166,6 +176,14 @@ impl GPUDevice {
        ));
      }
  
@@ -428,7 +438,7 @@ index 2e25c97f76..43ba6fcf84 100644
      // Validation of the usage needs to happen on the device timeline, so
      // don't raise an error immediately if it isn't valid. wgpu will
      // reject `BufferUsages::empty()`.
-@@ -184,8 +201,15 @@ impl GPUDevice {
+@@ -184,8 +202,15 @@ impl GPUDevice {
          .instance
          .device_create_buffer(self.id, &wgpu_descriptor, None);
  
@@ -444,7 +454,7 @@ index 2e25c97f76..43ba6fcf84 100644
      Ok(GPUBuffer {
        instance: self.instance.clone(),
        error_handler: self.error_handler.clone(),
-@@ -194,6 +218,8 @@ impl GPUDevice {
+@@ -194,6 +219,8 @@ impl GPUDevice {
        label: descriptor.label,
        size: descriptor.size,
        usage: descriptor.usage,
@@ -453,7 +463,7 @@ index 2e25c97f76..43ba6fcf84 100644
        map_state: RefCell::new(if descriptor.mapped_at_creation {
          "mapped"
        } else {
-@@ -204,7 +230,7 @@ impl GPUDevice {
+@@ -204,7 +231,7 @@ impl GPUDevice {
        } else {
          None
        }),
