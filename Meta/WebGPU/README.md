@@ -348,4 +348,6 @@ parser now enforces the specification's explicit-parentheses rules for mixed
 binary operator groups while preserving parenthesized expressions for normal
 lowering.
 
-The CTS WGSL unctions,alias_analysis validation group passes 644/644. Naga now tracks memory reads and writes through pointer parameters and helper calls, compares pointer roots against each other and module-scope accesses, and ignores address formation when deciding whether a pointer is actually accessed. The Naga library suite passes 168/168.
+The CTS WGSL `functions,alias_analysis` validation group passes 644/644. Naga now tracks memory reads and writes through pointer parameters and helper calls, compares pointer roots against each other and module-scope accesses, and ignores address formation when deciding whether a pointer is actually accessed. The Naga library suite passes 168/168.
+
+The CTS WGSL uniformity `function_variables` group now passes 246/246. Naga tracks the uniformity of function-local values across assignments, branches, loops, `break`, `continue`, and returns, and checks `workgroupUniformLoad` against the resulting control flow. The Naga library suite passes 168/168. The broader uniformity suite currently passes 484/810 cases, skips 200, and fails 126; uniformity analysis remains in progress and is not complete WebGPU/WGSL conformance.
