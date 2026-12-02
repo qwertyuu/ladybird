@@ -261,3 +261,13 @@ validator. The focused buffer-view suite passes 7/7 and the Naga multi-backend
 check succeeds. Structs with padding and uniform-address-space struct views
 remain unsupported; the broader feature is still partial and has not yet
 passed WebGPU CTS buffer-view coverage.
+
+A first SPIR-V `bufferArrayView` path now handles dynamically indexed
+runtime-sized arrays of `u32` on unsized storage buffers. It aligns dynamic
+offsets and sizes down to 4-byte boundaries, checks the view range against
+`bufferLength`, guards the array index, and round-trips the emitted SPIR-V
+through Naga's reader and validator. Its focused test passes; the existing
+`buffer_view` tests remain 7/7 and the Naga multi-backend check succeeds.
+Other element types (including the spec's `array<f32>` example), fixed-size
+buffers, struct layouts, function parameters, and CTS execution remain
+unimplemented for this path.

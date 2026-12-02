@@ -1224,7 +1224,7 @@ index 6e86ee360e..fda1dcdf03 100644
                  condition,
                  mut accept,
 diff --git a/naga/src/back/spv/block.rs b/naga/src/back/spv/block.rs
-index f83d8920e2..fa76fad442 100644
+index f83d8920e2..64fa80b791 100644
 --- a/naga/src/back/spv/block.rs
 +++ b/naga/src/back/spv/block.rs
 @@ -278,6 +278,56 @@ impl Writer {
@@ -1299,7 +1299,7 @@ index f83d8920e2..fa76fad442 100644
              crate::Expression::CallResult(_)
              | crate::Expression::AtomicResult { .. }
              | crate::Expression::WorkGroupUniformLoadResult { .. }
-@@ -2097,6 +2153,17 @@ impl BlockContext<'_> {
+@@ -2097,6 +2153,13 @@ impl BlockContext<'_> {
                  id
              }
              crate::Expression::ArrayLength(expr) => self.write_runtime_array_length(expr, block)?,
@@ -1309,15 +1309,11 @@ index f83d8920e2..fa76fad442 100644
 +            // Buffer view pointers are materialized at their load/store site,
 +            // where conditional bounds checks can guard the actual access.
 +            crate::Expression::BufferView { .. } => self.gen_id(),
-+            crate::Expression::BufferArrayView { .. } => {
-+                return Err(Error::FeatureNotImplemented(
-+                    "bufferArrayView access lowering before SPIR-V emission",
-+                ));
-+            }
++            crate::Expression::BufferArrayView { .. } => self.gen_id(),
              crate::Expression::RayQueryGetIntersection { query, committed } => {
                  let query_id = self.cached[query];
                  let init_tracker_id = *self
-@@ -2517,6 +2584,7 @@ impl BlockContext<'_> {
+@@ -2517,6 +2580,7 @@ impl BlockContext<'_> {
          // iteration will append the correct index to the list for accessing
          // said column from the containing struct.
          let mut prev_decomposed_matrix_index = None;
@@ -1325,7 +1321,7 @@ index f83d8920e2..fa76fad442 100644
 
          self.temp_list.clear();
          let root_id = loop {
-@@ -2559,6 +2627,12 @@ impl BlockContext<'_> {
+@@ -2559,6 +2623,12 @@ impl BlockContext<'_> {
                          // accessing a column of a matrix member which has been decomposed directly
                          // into the struct, we must ensure we access the correct column.
                          crate::TypeInner::Struct { .. } => {
@@ -1338,7 +1334,7 @@ index f83d8920e2..fa76fad442 100644
                              let index = match base_ty_handle.and_then(|handle| {
                                  self.writer.std140_compat_uniform_types.get(&handle)
                              }) {
-@@ -2618,6 +2692,251 @@ impl BlockContext<'_> {
+@@ -2618,6 +2688,427 @@ impl BlockContext<'_> {
                  crate::Expression::FunctionArgument(index) => {
                      break self.function.parameter_id(index);
                  }
@@ -1587,10 +1583,186 @@ index f83d8920e2..fa76fad442 100644
 +                    }
 +                    pointer
 +                }
++                crate::Expression::BufferArrayView {
++                    pointer,
++                    offset,
++                    size,
++                    base,
++                } => {
++                    let crate::TypeInner::Array {
++                        base: element,
++                        size: crate::ArraySize::Dynamic,
++                        stride: 4,
++                    } = self.ir_module.types[base].inner
++                    else {
++                        return Err(Error::FeatureNotImplemented(
++                            "SPIR-V bufferArrayView currently supports runtime arrays with 4-byte stride",
++                        ));
++                    };
++                    if !matches!(
++                        self.ir_module.types[element].inner,
++                        crate::TypeInner::Scalar(crate::Scalar {
++                            kind: crate::ScalarKind::Uint,
++                            width: 4,
++                        })
++                    ) || self.temp_list.len() != 1
++                    {
++                        return Err(Error::FeatureNotImplemented(
++                            "SPIR-V bufferArrayView currently supports indexed runtime arrays of u32",
++                        ));
++                    }
++                    let crate::Expression::GlobalVariable(variable) =
++                        self.ir_function.expressions[pointer]
++                    else {
++                        return Err(Error::FeatureNotImplemented(
++                            "bufferArrayView of a function buffer parameter",
++                        ));
++                    };
++                    let crate::TypeInner::Buffer { size: buffer_size, .. } =
++                        self.ir_module.types[self.ir_module.global_variables[variable].ty].inner
++                    else {
++                        return Err(Error::Validation(
++                            "bufferArrayView argument is not a buffer",
++                        ));
++                    };
++                    let length = self.write_buffer_length_for_pointer(pointer, block)?;
++                    let to_u32 = |this: &mut Self,
++                                  value: Handle<crate::Expression>,
++                                  block: &mut Block|
++                     -> Result<Word, Error> {
++                        let crate::TypeInner::Scalar(scalar) =
++                            *this.fun_info[value].ty.inner_with(&this.ir_module.types)
++                        else {
++                            return Err(Error::Validation(
++                                "bufferArrayView offset and size must be 32-bit integers",
++                            ));
++                        };
++                        if scalar.width != 4 {
++                            return Err(Error::Validation(
++                                "bufferArrayView offset and size must be 32-bit integers",
++                            ));
++                        }
++                        match scalar.kind {
++                            crate::ScalarKind::Uint => Ok(this.cached[value]),
++                            crate::ScalarKind::Sint => {
++                                let result = this.gen_id();
++                                block.body.push(Instruction::unary(
++                                    spirv::Op::Bitcast,
++                                    this.writer.get_u32_type_id(),
++                                    result,
++                                    this.cached[value],
++                                ));
++                                Ok(result)
++                            }
++                            _ => Err(Error::Validation(
++                                "bufferArrayView offset and size must be 32-bit integers",
++                            )),
++                        }
++                    };
++                    let raw_offset = to_u32(self, offset, block)?;
++                    let raw_size = to_u32(self, size, block)?;
++                    let mask = self.writer.get_constant_scalar(crate::Literal::U32(!3));
++                    let aligned_offset = self.gen_id();
++                    block.body.push(Instruction::binary(
++                        spirv::Op::BitwiseAnd,
++                        self.writer.get_u32_type_id(),
++                        aligned_offset,
++                        raw_offset,
++                        mask,
++                    ));
++                    let aligned_size = self.gen_id();
++                    block.body.push(Instruction::binary(
++                        spirv::Op::BitwiseAnd,
++                        self.writer.get_u32_type_id(),
++                        aligned_size,
++                        raw_size,
++                        mask,
++                    ));
++                    let offset_in_bounds = self.gen_id();
++                    block.body.push(Instruction::binary(
++                        spirv::Op::ULessThanEqual,
++                        self.writer.get_bool_type_id(),
++                        offset_in_bounds,
++                        aligned_offset,
++                        length,
++                    ));
++                    self.extend_bounds_check_condition_chain(
++                        &mut accumulated_checks,
++                        offset_in_bounds,
++                        block,
++                    );
++                    let remaining = self.gen_id();
++                    block.body.push(Instruction::binary(
++                        spirv::Op::ISub,
++                        self.writer.get_u32_type_id(),
++                        remaining,
++                        length,
++                        aligned_offset,
++                    ));
++                    let size_in_bounds = self.gen_id();
++                    block.body.push(Instruction::binary(
++                        spirv::Op::ULessThanEqual,
++                        self.writer.get_bool_type_id(),
++                        size_in_bounds,
++                        aligned_size,
++                        remaining,
++                    ));
++                    self.extend_bounds_check_condition_chain(
++                        &mut accumulated_checks,
++                        size_in_bounds,
++                        block,
++                    );
++                    let element_count = self.gen_id();
++                    let shift = self.writer.get_constant_scalar(crate::Literal::U32(2));
++                    block.body.push(Instruction::binary(
++                        spirv::Op::ShiftRightLogical,
++                        self.writer.get_u32_type_id(),
++                        element_count,
++                        aligned_size,
++                        shift,
++                    ));
++                    let index = self.temp_list.pop().unwrap();
++                    let index_in_bounds = self.gen_id();
++                    block.body.push(Instruction::binary(
++                        spirv::Op::ULessThan,
++                        self.writer.get_bool_type_id(),
++                        index_in_bounds,
++                        index,
++                        element_count,
++                    ));
++                    self.extend_bounds_check_condition_chain(
++                        &mut accumulated_checks,
++                        index_in_bounds,
++                        block,
++                    );
++                    let offset_in_words = self.gen_id();
++                    block.body.push(Instruction::binary(
++                        spirv::Op::ShiftRightLogical,
++                        self.writer.get_u32_type_id(),
++                        offset_in_words,
++                        aligned_offset,
++                        shift,
++                    ));
++                    let word_index = self.gen_id();
++                    block.body.push(Instruction::binary(
++                        spirv::Op::IAdd,
++                        self.writer.get_u32_type_id(),
++                        word_index,
++                        offset_in_words,
++                        index,
++                    ));
++                    if matches!(buffer_size, crate::ArraySize::Constant(_)) {
++                        return Err(Error::FeatureNotImplemented(
++                            "bufferArrayView on fixed-size buffers is not yet supported by SPIR-V",
++                        ));
++                    }
++                    self.temp_list.push(word_index);
++                    pointer
++                }
                  ref other => unimplemented!("Unexpected pointer expression {:?}", other),
              }
          };
-@@ -3446,6 +3765,7 @@ impl BlockContext<'_> {
+@@ -3446,6 +3937,7 @@ impl BlockContext<'_> {
                  matches!(
                      statement,
                      &(Statement::Block(..)
@@ -1598,7 +1770,7 @@ index f83d8920e2..fa76fad442 100644
                          | Statement::Break
                          | Statement::Continue
                          | Statement::Kill
-@@ -3469,7 +3789,11 @@ impl BlockContext<'_> {
+@@ -3469,7 +3961,11 @@ impl BlockContext<'_> {
                          }
                      }
                  }
@@ -1611,7 +1783,7 @@ index f83d8920e2..fa76fad442 100644
                      let scope_id = self.gen_id();
                      self.function.consume(block, Instruction::branch(scope_id));
 
-@@ -3835,8 +4159,65 @@ impl BlockContext<'_> {
+@@ -3835,8 +4331,65 @@ impl BlockContext<'_> {
                  } => {
                      let id = self.gen_id();
                      self.temp_list.clear();
@@ -4557,7 +4729,7 @@ index ea3e43e3dd..381c0cf1d8 100644
              Ok(num) => Ok(Number::F32(num)),
              // can only be ParseHexfErrorKind::Inexact but we can't check since it's private
 diff --git a/naga/src/front/wgsl/tests.rs b/naga/src/front/wgsl/tests.rs
-index c94ea1d0ae..ab5021d22b 100644
+index c94ea1d0ae..c6cb89dd7d 100644
 --- a/naga/src/front/wgsl/tests.rs
 +++ b/naga/src/front/wgsl/tests.rs
 @@ -28,6 +28,82 @@ fn parse_types() {
@@ -4659,7 +4831,7 @@ index c94ea1d0ae..ab5021d22b 100644
      parse_str(
          "
          @group(0) @binding(0)
-@@ -801,52 +877,658 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
+@@ -801,52 +877,707 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
          );
      }
 
@@ -5017,6 +5189,55 @@ index c94ea1d0ae..ab5021d22b 100644
 +            assert!(words
 +                .iter()
 +                .any(|word| (word & 0xffff) == spirv::Op::IAdd as u32));
++            let round_tripped = crate::front::spv::Frontend::new(
++                words.iter().copied(),
++                &crate::front::spv::Options::default(),
++            )
++            .parse()
++            .unwrap();
++            crate::valid::Validator::new(
++                crate::valid::ValidationFlags::all(),
++                crate::valid::Capabilities::all(),
++            )
++            .validate(&round_tripped)
++            .unwrap();
++        }
++
++        #[cfg(feature = "spv-out")]
++        #[test]
++        fn dynamic_u32_buffer_array_view_lowers_bounded_access() {
++            let module = crate::front::wgsl::parse_str(
++                "requires buffer_view;
++                 @group(0) @binding(0) var<storage, read_write> data : buffer;
++                 @group(0) @binding(1) var<storage, read> offsets : array<u32, 1>;
++                 @group(0) @binding(2) var<storage, read> sizes : array<u32, 1>;
++                 @group(0) @binding(3) var<storage, read> indices : array<u32, 1>;
++                 @group(0) @binding(4) var<storage, read_write> output : u32;
++                 @compute @workgroup_size(1) fn main() {
++                     let view = bufferArrayView<array<u32>>(&data, offsets[0], sizes[0]);
++                     output = (*view)[indices[0]];
++                 }",
++            )
++            .unwrap();
++            let info = crate::valid::Validator::new(
++                crate::valid::ValidationFlags::all(),
++                crate::valid::Capabilities::all(),
++            )
++            .validate(&module)
++            .unwrap();
++            let words = crate::back::spv::write_vec(
++                &module,
++                &info,
++                &crate::back::spv::Options::default(),
++                None,
++            )
++            .unwrap();
++            assert!(words
++                .iter()
++                .any(|word| (word & 0xffff) == spirv::Op::ULessThan as u32));
++            assert!(words
++                .iter()
++                .any(|word| (word & 0xffff) == spirv::Op::ShiftRightLogical as u32));
 +            let round_tripped = crate::front::spv::Frontend::new(
 +                words.iter().copied(),
 +                &crate::front::spv::Options::default(),
