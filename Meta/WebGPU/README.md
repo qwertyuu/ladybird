@@ -97,14 +97,19 @@ failing case identifiers in the rerun. The Naga lowering keeps integer `let`
 indices as runtime locals so IR constant folding cannot turn dynamic indexing
 into static out-of-bounds validation.
 
-The parse-family failures include diagnostic statement placements: Naga 29.0.4
-currently rejects several valid `@diagnostic` attributes on statements.
 Unknown-rule warnings now surface through `GPUShaderModule.getCompilationInfo()`
 and pass all six CTS cases. Upstream tracks statement-level diagnostic
-attributes in [gfx-rs/wgpu#5320](https://github.com/gfx-rs/wgpu/issues/5320);
-the parse family remains incomplete. Focused CTS runs currently show
-`valid_locations`: 52 pass, 16 fail, and `diagnostic_scoping`: 6 pass, 12 fail.
-Naga now carries filters on compound, branch, case, and loop-body blocks into
-the IR and applies them during uniformity analysis. The remaining location
-failures are attributes placed directly on control statements or switch bodies;
-full scoping semantics for those positions are still outstanding.
+attributes in [gfx-rs/wgpu#5320](https://github.com/gfx-rs/wgpu/issues/5320).
+The older focused results (52/68 `valid_locations`, 6/18
+`diagnostic_scoping`) predate the scope implementation described below.
+
+Latest WGSL diagnostic-filter work (December 2026): Naga now parses filters on
+compound blocks, control statements, switch bodies, loop bodies, and continuing
+blocks, and applies them to uniformity diagnostics. Fragment-stage derivative
+uniformity checks are enabled. Filter inheritance through function calls uses
+the callee's diagnostic scope. On Windows, focused CTS runs pass
+`valid_locations` (68/68) and `diagnostic_scoping` (18/18). The broad parse
+family reports 3,300 pass, 31 failures, and 3 feature skips, down from 3,141
+pass and 190 failures in the earlier run documented above. Remaining parser
+failures are in unrelated WGSL language features and malformed-input handling;
+full WebGPU/WGSL conformance remains in progress.

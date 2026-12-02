@@ -631,7 +631,7 @@ index ec7de54..b099aa3 100644
                  message: format!("no definition in scope for identifier: `{ident}`"),
                  labels: vec![(ident_span, "unknown identifier".into())],
 diff --git a/src/front/wgsl/lower/mod.rs b/src/front/wgsl/lower/mod.rs
-index e7fb73e..5a054db 100644
+index e7fb73e..2b9dfb5 100644
 --- a/src/front/wgsl/lower/mod.rs
 +++ b/src/front/wgsl/lower/mod.rs
 @@ -3,6 +3,7 @@ use alloc::{
@@ -721,7 +721,47 @@ index e7fb73e..5a054db 100644
          Ok(block)
      }
  
-@@ -1827,9 +1865,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1793,6 +1831,39 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+         block: &mut ir::Block,
+         is_inside_loop: bool,
+         ctx: &mut StatementContext<'source, '_, '_>,
++    ) -> Result<'source, ()> {
++        if stmt.diagnostic_filters.is_empty() {
++            return self.statement_inner(stmt, block, is_inside_loop, ctx);
++        }
++
++        let parent_filter_leaf = ctx.diagnostic_filter_leaf;
++        let diagnostic_filter_leaf = Parser::write_diagnostic_filters(
++            &mut ctx.module.diagnostic_filters,
++            stmt.diagnostic_filters.clone(),
++            parent_filter_leaf,
++        )
++        .expect("non-empty diagnostic filters have a leaf");
++        ctx.diagnostic_filter_leaf = Some(diagnostic_filter_leaf);
++
++        let mut scoped_block = ir::Block::default();
++        self.statement_inner(stmt, &mut scoped_block, is_inside_loop, ctx)?;
++        ctx.diagnostic_filter_leaf = parent_filter_leaf;
++        block.push(
++            ir::Statement::DiagnosticFilterBlock {
++                block: scoped_block,
++                diagnostic_filter_leaf,
++            },
++            stmt.span,
++        );
++        Ok(())
++    }
++
++    fn statement_inner(
++        &mut self,
++        stmt: &ast::Statement<'source>,
++        block: &mut ir::Block,
++        is_inside_loop: bool,
++        ctx: &mut StatementContext<'source, '_, '_>,
+     ) -> Result<'source, ()> {
+         let out = match stmt.kind {
+             ast::StatementKind::Block(ref block) => {
+@@ -1827,9 +1898,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      // distinguish whether override-sized is allowed. The error ought to use
                      // the type's span, but `module.types.get_span(ty)` is `Span::UNDEFINED`
                      // (see <https://github.com/gfx-rs/wgpu/issues/7951>).
@@ -733,7 +773,7 @@ index e7fb73e..5a054db 100644
                      {
                          return Err(Box::new(Error::TypeNotConstructible(l.name.span)));
                      }
-@@ -1839,19 +1877,62 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1839,19 +1910,62 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      let initializer =
                          initializer.expect("type_and_init did not return an initializer");
  
@@ -809,7 +849,66 @@ index e7fb73e..5a054db 100644
  
                      return Ok(());
                  }
-@@ -2559,6 +2640,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1971,6 +2085,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+             ast::StatementKind::Switch {
+                 selector,
+                 ref cases,
++                ref body_diagnostic_filters,
+             } => {
+                 let mut emitter = proc::Emitter::default();
+                 emitter.start(&ctx.function.expressions);
+@@ -2021,9 +2136,34 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+                     .next()
+                     .expect("First element should be selector expression");
+ 
++                let parent_filter_leaf = ctx.diagnostic_filter_leaf;
++                let switch_filter_leaf = if body_diagnostic_filters.is_empty() {
++                    parent_filter_leaf
++                } else {
++                    Parser::write_diagnostic_filters(
++                        &mut ctx.module.diagnostic_filters,
++                        body_diagnostic_filters.clone(),
++                        parent_filter_leaf,
++                    )
++                };
++                ctx.diagnostic_filter_leaf = switch_filter_leaf;
++
+                 let cases = cases
+                     .iter()
+                     .map(|case| {
++                        let mut case_body = self.block(&case.body, is_inside_loop, ctx)?;
++                        if !body_diagnostic_filters.is_empty() {
++                            let mut scoped_case = ir::Block::default();
++                            scoped_case.push(
++                                ir::Statement::DiagnosticFilterBlock {
++                                    block: case_body,
++                                    diagnostic_filter_leaf: switch_filter_leaf
++                                        .expect("switch body filters have a leaf"),
++                                },
++                                Span::UNDEFINED,
++                            );
++                            case_body = scoped_case;
++                        }
+                         Ok(ir::SwitchCase {
+                             value: match case.value {
+                                 ast::SwitchValue::Expr(expr) => {
+@@ -2047,12 +2187,14 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+                                 }
+                                 ast::SwitchValue::Default => ir::SwitchValue::Default,
+                             },
+-                            body: self.block(&case.body, is_inside_loop, ctx)?,
++                            body: case_body,
+                             fall_through: case.fall_through,
+                         })
+                     })
+                     .collect::<Result<_>>()?;
+ 
++                ctx.diagnostic_filter_leaf = parent_filter_leaf;
++
+                 ir::Statement::Switch { selector, cases }
+             }
+             ast::StatementKind::Loop {
+@@ -2559,6 +2701,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          );
  
          if ctx.is_runtime() {
@@ -838,7 +937,7 @@ index e7fb73e..5a054db 100644
              // To simulate short-circuiting behavior, we want to generate IR
              // like the following for `&&`. For `||`, the condition is `!_lhs`
              // and the else value is `true`.
-@@ -2649,13 +2752,23 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2649,13 +2813,23 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                  op == crate::BinaryOperator::LogicalAnd && !left_val
                      || op == crate::BinaryOperator::LogicalOr && left_val
              }) {
@@ -869,7 +968,7 @@ index e7fb73e..5a054db 100644
  
                  Ok(Typed::Plain(ctx.get(left).clone()))
              } else {
-@@ -2672,6 +2785,42 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2672,6 +2846,42 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          }
      }
  
@@ -927,7 +1026,7 @@ index 3ad1eea..d4d9e09 100644
              } else {
                  // defaulting to `read`
 diff --git a/src/front/wgsl/parse/ast.rs b/src/front/wgsl/parse/ast.rs
-index 4023024..686c21f 100644
+index 4023024..1b2347d 100644
 --- a/src/front/wgsl/parse/ast.rs
 +++ b/src/front/wgsl/parse/ast.rs
 @@ -1,7 +1,7 @@
@@ -957,7 +1056,7 @@ index 4023024..686c21f 100644
  pub struct TemplateElaboratedIdent<'a> {
      pub ident: IdentExpr<'a>,
      pub ident_span: Span,
-@@ -316,6 +316,7 @@ pub struct Override<'a> {
+@@ -316,12 +316,14 @@ pub struct Override<'a> {
  #[derive(Debug, Default)]
  pub struct Block<'a> {
      pub stmts: Vec<Statement<'a>>,
@@ -965,11 +1064,294 @@ index 4023024..686c21f 100644
  }
  
  #[derive(Debug)]
+ pub struct Statement<'a> {
+     pub kind: StatementKind<'a>,
+     pub span: Span,
++    pub diagnostic_filters: DiagnosticFilterMap,
+ }
+ 
+ #[derive(Debug)]
+@@ -336,6 +338,7 @@ pub enum StatementKind<'a> {
+     Switch {
+         selector: Handle<Expression<'a>>,
+         cases: Vec<SwitchCase<'a>>,
++        body_diagnostic_filters: DiagnosticFilterMap,
+     },
+     Loop {
+         body: Block<'a>,
 diff --git a/src/front/wgsl/parse/mod.rs b/src/front/wgsl/parse/mod.rs
-index 7da8f4d..31411b2 100644
+index 7da8f4d..13f9d37 100644
 --- a/src/front/wgsl/parse/mod.rs
 +++ b/src/front/wgsl/parse/mod.rs
-@@ -1656,15 +1656,6 @@ impl Parser {
+@@ -1036,6 +1036,7 @@ impl Parser {
+                 block.stmts.push(ast::Statement {
+                     kind: ast::StatementKind::Phony(expr),
+                     span,
++                    diagnostic_filters: DiagnosticFilterMap::new(),
+                 });
+                 return Ok(());
+             }
+@@ -1079,6 +1080,7 @@ impl Parser {
+                 block.stmts.push(ast::Statement {
+                     kind: op(target),
+                     span,
++                    diagnostic_filters: DiagnosticFilterMap::new(),
+                 });
+                 return Ok(());
+             }
+@@ -1089,6 +1091,7 @@ impl Parser {
+         block.stmts.push(ast::Statement {
+             kind: ast::StatementKind::Assign { target, op, value },
+             span,
++            diagnostic_filters: DiagnosticFilterMap::new(),
+         });
+         Ok(())
+     }
+@@ -1126,6 +1129,7 @@ impl Parser {
+                 arguments,
+             }),
+             span,
++            diagnostic_filters: DiagnosticFilterMap::new(),
+         });
+ 
+         self.pop_rule_span(lexer);
+@@ -1236,6 +1240,7 @@ impl Parser {
+         block.stmts.push(ast::Statement {
+             kind: ast::StatementKind::LocalDecl(local_decl),
+             span,
++            diagnostic_filters: DiagnosticFilterMap::new(),
+         });
+ 
+         Ok(())
+@@ -1251,6 +1256,22 @@ impl Parser {
+         self.track_recursion(|this| {
+             this.push_rule_span(Rule::Statement, lexer);
+ 
++            let mut diagnostic_filters = DiagnosticFilterMap::new();
++            while lexer.next_if(Token::Attribute) {
++                let (name, name_span) = lexer.next_ident_with_span()?;
++                if DirectiveKind::from_ident(name) != Some(DirectiveKind::Diagnostic) {
++                    return Err(Box::new(Error::Unexpected(
++                        name_span,
++                        ExpectedToken::DiagnosticAttribute,
++                    )));
++                }
++                let filter = this.diagnostic_filter(lexer)?;
++                let span = this.peek_rule_span(lexer);
++                diagnostic_filters
++                    .add(filter, span, ShouldConflictOnFullDuplicate::Yes)
++                    .map_err(|e| Box::new(e.into()))?;
++            }
++
+             // We peek here instead of eagerly getting the next token since
+             // `Parser::block` expects its first token to be `{`.
+             //
+@@ -1258,10 +1279,14 @@ impl Parser {
+             // `statement` is the only exception where there are multiple choices.
+             match lexer.peek() {
+                 (token, _) if is_start_of_compound_statement(token) => {
+-                    let (inner, span) = this.block(lexer, ctx, brace_nesting_level)?;
++                    let (mut inner, span) = this.block(lexer, ctx, brace_nesting_level)?;
++                    if !diagnostic_filters.is_empty() {
++                        inner.diagnostic_filters = diagnostic_filters;
++                    }
+                     block.stmts.push(ast::Statement {
+                         kind: ast::StatementKind::Block(inner),
+                         span,
++                        diagnostic_filters: DiagnosticFilterMap::new(),
+                     });
+                     this.pop_rule_span(lexer);
+                     return Ok(());
+@@ -1271,6 +1296,12 @@ impl Parser {
+ 
+             let kind = match lexer.next() {
+                 (Token::Separator(';'), _) => {
++                    if !diagnostic_filters.is_empty() {
++                        return Err(Box::new(Error::DiagnosticAttributeNotSupported {
++                            on_what: "semicolons".into(),
++                            spans: diagnostic_filters.spans().collect(),
++                        }));
++                    }
+                     this.pop_rule_span(lexer);
+                     return Ok(());
+                 }
+@@ -1322,6 +1353,7 @@ impl Parser {
+                         reject.stmts.push(ast::Statement {
+                             kind: sub_stmt,
+                             span,
++                            diagnostic_filters: DiagnosticFilterMap::new(),
+                         })
+                     }
+ 
+@@ -1333,6 +1365,21 @@ impl Parser {
+                 }
+                 (Token::Word("switch"), _) => {
+                     let selector = this.expression(lexer, ctx)?;
++                    let mut body_diagnostic_filters = DiagnosticFilterMap::new();
++                    while lexer.next_if(Token::Attribute) {
++                        let (name, name_span) = lexer.next_ident_with_span()?;
++                        if DirectiveKind::from_ident(name) != Some(DirectiveKind::Diagnostic) {
++                            return Err(Box::new(Error::Unexpected(
++                                name_span,
++                                ExpectedToken::DiagnosticAttribute,
++                            )));
++                        }
++                        let filter = this.diagnostic_filter(lexer)?;
++                        let span = this.peek_rule_span(lexer);
++                        body_diagnostic_filters
++                            .add(filter, span, ShouldConflictOnFullDuplicate::Yes)
++                            .map_err(|e| Box::new(e.into()))?;
++                    }
+                     let brace_span = lexer.expect_span(Token::Paren('{'))?;
+                     let brace_nesting_level =
+                         Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
+@@ -1392,7 +1439,11 @@ impl Parser {
+                         }
+                     }
+ 
+-                    ast::StatementKind::Switch { selector, cases }
++                    ast::StatementKind::Switch {
++                        selector,
++                        cases,
++                        body_diagnostic_filters,
++                    }
+                 }
+                 (Token::Word("loop"), _) => this.r#loop(lexer, ctx, brace_nesting_level)?,
+                 (Token::Word("while"), _) => {
+@@ -1404,6 +1455,7 @@ impl Parser {
+                     reject.stmts.push(ast::Statement {
+                         kind: ast::StatementKind::Break,
+                         span,
++                        diagnostic_filters: DiagnosticFilterMap::new(),
+                     });
+ 
+                     body.stmts.push(ast::Statement {
+@@ -1413,12 +1465,14 @@ impl Parser {
+                             reject,
+                         },
+                         span,
++                        diagnostic_filters: DiagnosticFilterMap::new(),
+                     });
+ 
+                     let (block, span) = this.block(lexer, ctx, brace_nesting_level)?;
+                     body.stmts.push(ast::Statement {
+                         kind: ast::StatementKind::Block(block),
+                         span,
++                        diagnostic_filters: DiagnosticFilterMap::new(),
+                     });
+ 
+                     ast::StatementKind::Loop {
+@@ -1455,6 +1509,7 @@ impl Parser {
+                         reject.stmts.push(ast::Statement {
+                             kind: ast::StatementKind::Break,
+                             span,
++                            diagnostic_filters: DiagnosticFilterMap::new(),
+                         });
+                         body.stmts.push(ast::Statement {
+                             kind: ast::StatementKind::If {
+@@ -1463,6 +1518,7 @@ impl Parser {
+                                 reject,
+                             },
+                             span,
++                            diagnostic_filters: DiagnosticFilterMap::new(),
+                         });
+                     };
+ 
+@@ -1483,6 +1539,7 @@ impl Parser {
+                     body.stmts.push(ast::Statement {
+                         kind: ast::StatementKind::Block(block),
+                         span,
++                        diagnostic_filters: DiagnosticFilterMap::new(),
+                     });
+ 
+                     ctx.local_table.pop_scope();
+@@ -1527,6 +1584,12 @@ impl Parser {
+                     ast::StatementKind::ConstAssert(condition)
+                 }
+                 token => {
++                    if !diagnostic_filters.is_empty() {
++                        return Err(Box::new(Error::DiagnosticAttributeNotSupported {
++                            on_what: "this statement".into(),
++                            spans: diagnostic_filters.spans().collect(),
++                        }));
++                    }
+                     this.variable_or_value_or_func_call_or_variable_updating_statement(
+                         lexer,
+                         ctx,
+@@ -1540,8 +1603,26 @@ impl Parser {
+                 }
+             };
+ 
++            if !diagnostic_filters.is_empty()
++                && !matches!(
++                    &kind,
++                    ast::StatementKind::If { .. }
++                        | ast::StatementKind::Switch { .. }
++                        | ast::StatementKind::Loop { .. }
++                )
++            {
++                return Err(Box::new(Error::DiagnosticAttributeNotSupported {
++                    on_what: "this statement".into(),
++                    spans: diagnostic_filters.spans().collect(),
++                }));
++            }
++
+             let span = this.pop_rule_span(lexer);
+-            block.stmts.push(ast::Statement { kind, span });
++            block.stmts.push(ast::Statement {
++                kind,
++                span,
++                diagnostic_filters,
++            });
+ 
+             Ok(())
+         })
+@@ -1557,6 +1638,21 @@ impl Parser {
+         let mut continuing = ast::Block::default();
+         let mut break_if = None;
+ 
++        while lexer.next_if(Token::Attribute) {
++            let (name, name_span) = lexer.next_ident_with_span()?;
++            if DirectiveKind::from_ident(name) != Some(DirectiveKind::Diagnostic) {
++                return Err(Box::new(Error::Unexpected(
++                    name_span,
++                    ExpectedToken::DiagnosticAttribute,
++                )));
++            }
++            let filter = self.diagnostic_filter(lexer)?;
++            let span = self.peek_rule_span(lexer);
++            body.diagnostic_filters
++                .add(filter, span, ShouldConflictOnFullDuplicate::Yes)
++                .map_err(|e| Box::new(e.into()))?;
++        }
++
+         let brace_span = lexer.expect_span(Token::Paren('{'))?;
+         let brace_nesting_level = Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
+ 
+@@ -1567,6 +1663,22 @@ impl Parser {
+                 // Branch for the `continuing` block, this must be
+                 // the last thing in the loop body
+ 
++                while lexer.next_if(Token::Attribute) {
++                    let (name, name_span) = lexer.next_ident_with_span()?;
++                    if DirectiveKind::from_ident(name) != Some(DirectiveKind::Diagnostic) {
++                        return Err(Box::new(Error::Unexpected(
++                            name_span,
++                            ExpectedToken::DiagnosticAttribute,
++                        )));
++                    }
++                    let filter = self.diagnostic_filter(lexer)?;
++                    let span = self.peek_rule_span(lexer);
++                    continuing
++                        .diagnostic_filters
++                        .add(filter, span, ShouldConflictOnFullDuplicate::Yes)
++                        .map_err(|e| Box::new(e.into()))?;
++                }
++
+                 // Expect a opening brace to start the continuing block
+                 let brace_span = lexer.expect_span(Token::Paren('{'))?;
+                 let brace_nesting_level =
+@@ -1656,15 +1768,6 @@ impl Parser {
          }
          self.pop_rule_span(lexer);
  
@@ -985,7 +1367,7 @@ index 7da8f4d..31411b2 100644
          let brace_span = lexer.expect_span(Token::Paren('{'))?;
          let brace_nesting_level = Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
          let mut block = ast::Block::default();
-@@ -1675,7 +1666,13 @@ impl Parser {
+@@ -1675,7 +1778,13 @@ impl Parser {
          ctx.local_table.pop_scope();
  
          let span = self.pop_rule_span(lexer);
@@ -1000,7 +1382,7 @@ index 7da8f4d..31411b2 100644
      }
  
      fn varying_binding<'a>(
-@@ -2141,6 +2138,14 @@ impl Parser {
+@@ -2141,6 +2250,14 @@ impl Parser {
                      out,
                      &mut dependencies,
                  )?;
@@ -1016,24 +1398,43 @@ index 7da8f4d..31411b2 100644
                      entry_point: if let Some(stage) = stage.value {
                          if stage.compute_like() && workgroup_size.value.is_none() {
 diff --git a/src/front/wgsl/tests.rs b/src/front/wgsl/tests.rs
-index c94ea1d..730081b 100644
+index c94ea1d..4948bad 100644
 --- a/src/front/wgsl/tests.rs
 +++ b/src/front/wgsl/tests.rs
-@@ -801,52 +801,29 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
+@@ -801,52 +801,60 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
          );
      }
  
 -    mod parse_sites_not_yet_supported {
 -        use crate::front::wgsl::assert_parse_err;
--
 +    mod compound_statement_scopes {
++        #[test]
++        fn user_rules_parse_and_lower() {
++            let shader = "fn myfunc() { if (true) @diagnostic(off, my.lint) { return; } }";
++            let module = crate::front::wgsl::parse_str(shader).unwrap();
++            assert!(matches!(
++                module.functions.iter().next().unwrap().1.body[0],
++                crate::Statement::If { ref accept, .. }
++                    if matches!(accept[0], crate::Statement::DiagnosticFilterBlock { .. })
++            ));
++        }
+ 
          #[test]
 -        fn user_rules() {
 -            let shader = "
 -fn myfunc() {
 -    if (true) @diagnostic(off, my.lint) {
 -        //    ^^^^^^^^^^^^^^^^^^^^^^^^^ not yet supported, should report an error
--    }
++        fn unknown_rules_parse_and_lower() {
++            let shader = "fn myfunc() { if (true) @diagnostic(off, wat_is_this) { } }";
++            let module = crate::front::wgsl::parse_str(shader).unwrap();
++            assert!(matches!(
++                module.functions.iter().next().unwrap().1.body[0],
++                crate::Statement::If { ref accept, .. }
++                    if matches!(accept[0], crate::Statement::DiagnosticFilterBlock { .. })
++            ));
++        }
+     }
 -}
 -";
 -            assert_parse_err(shader, "\
@@ -1044,15 +1445,17 @@ index c94ea1d..730081b 100644
 -  │               ^^^^^^^^^^^^^^^^^^^^^^^^^ can't use this on compound statements (yet)
 -  │
 -  = note: Let Naga maintainers know that you ran into this at <https://github.com/gfx-rs/wgpu/issues/5320>, so they can prioritize it!
--
+ 
 -");
-+        fn user_rules_parse_and_lower() {
-+            let shader = "fn myfunc() { if (true) @diagnostic(off, my.lint) { return; } }";
++    mod control_statement_scopes {
++        #[test]
++        fn if_attribute_scopes_the_condition_and_body() {
++            let shader = "fn myfunc() { @diagnostic(off, derivative_uniformity) if true { } }";
 +            let module = crate::front::wgsl::parse_str(shader).unwrap();
 +            assert!(matches!(
 +                module.functions.iter().next().unwrap().1.body[0],
-+                crate::Statement::If { ref accept, .. }
-+                    if matches!(accept[0], crate::Statement::DiagnosticFilterBlock { .. })
++                crate::Statement::DiagnosticFilterBlock { ref block, .. }
++                    if matches!(&block[0], crate::Statement::If { .. })
 +            ));
          }
  
@@ -1075,13 +1478,20 @@ index c94ea1d..730081b 100644
 -  = note: Let Naga maintainers know that you ran into this at <https://github.com/gfx-rs/wgpu/issues/5320>, so they can prioritize it!
 -
 -");
-+        fn unknown_rules_parse_and_lower() {
-+            let shader = "fn myfunc() { if (true) @diagnostic(off, wat_is_this) { } }";
++        fn switch_statement_and_body_attributes_lower_to_nested_scopes() {
++            let shader = "fn myfunc() { @diagnostic(off, derivative_uniformity) switch 0 @diagnostic(warning, derivative_uniformity) { default { } } }";
 +            let module = crate::front::wgsl::parse_str(shader).unwrap();
++            let crate::Statement::DiagnosticFilterBlock { ref block, .. } =
++                module.functions.iter().next().unwrap().1.body[0]
++            else {
++                panic!("expected statement diagnostic scope");
++            };
++            let crate::Statement::Switch { ref cases, .. } = block[0] else {
++                panic!("expected switch statement");
++            };
 +            assert!(matches!(
-+                module.functions.iter().next().unwrap().1.body[0],
-+                crate::Statement::If { ref accept, .. }
-+                    if matches!(accept[0], crate::Statement::DiagnosticFilterBlock { .. })
++                &cases[0].body[0],
++                crate::Statement::DiagnosticFilterBlock { .. }
 +            ));
          }
      }
@@ -1149,9 +1559,27 @@ index 3e3e32f..39ba448 100644
          }
          Some(&mut S::If {
 diff --git a/src/valid/analyzer.rs b/src/valid/analyzer.rs
-index 30ab11a..7e042c1 100644
+index 30ab11a..f232478 100644
 --- a/src/valid/analyzer.rs
 +++ b/src/valid/analyzer.rs
+@@ -18,7 +18,7 @@ use crate::{
+ 
+ pub type NonUniformResult = Option<Handle<crate::Expression>>;
+ 
+-const DISABLE_UNIFORMITY_REQ_FOR_FRAGMENT_STAGE: bool = true;
++const DISABLE_UNIFORMITY_REQ_FOR_FRAGMENT_STAGE: bool = false;
+ 
+ bitflags::bitflags! {
+     /// Kinds of expressions that require uniform control flow.
+@@ -884,7 +884,7 @@ impl FunctionInfo {
+         use crate::Statement as S;
+ 
+         let mut combined_uniformity = FunctionUniformity::new();
+-        for statement in statements {
++        for (statement, statement_span) in statements.span_iter() {
+             let uniformity = match *statement {
+                 S::Emit(ref range) => {
+                     let mut requirements = UniformityRequirements::empty();
 @@ -975,6 +975,22 @@ impl FunctionInfo {
                      expression_arena,
                      diagnostic_filter_arena,
@@ -1175,6 +1603,34 @@ index 30ab11a..7e042c1 100644
                  S::If {
                      condition,
                      ref accept,
+@@ -1092,6 +1108,27 @@ impl FunctionInfo {
+                         let _ = self.add_ref(argument);
+                     }
+                     let info = &other_functions[function.index()];
++                    if self
++                        .flags
++                        .contains(ValidationFlags::CONTROL_FLOW_UNIFORMITY)
++                        && !info.uniformity.requirements.is_empty()
++                    {
++                        if let Some(cause) = disruptor {
++                            let severity = DiagnosticFilterNode::search(
++                                info.diagnostic_filter_leaf,
++                                diagnostic_filter_arena,
++                                StandardFilterableTriggeringRule::DerivativeUniformity,
++                            );
++                            severity.report_diag(
++                                WithSpan::new(FunctionError::NonUniformCall(
++                                    info.uniformity.requirements,
++                                    cause,
++                                ))
++                                .with_span(*statement_span, "function call"),
++                                |e, level| log::log!(level, "{e}"),
++                            )?;
++                        }
++                    }
+                     //Note: the result is validated by the Validator, not here
+                     self.process_call(info, arguments, expression_arena)?
+                 }
 diff --git a/src/valid/expression.rs b/src/valid/expression.rs
 index 3972ca1..8dad869 100644
 --- a/src/valid/expression.rs
@@ -1271,10 +1727,19 @@ index 3972ca1..8dad869 100644
                              log::debug!("Op {op:?} left type {other:?}");
                              false
 diff --git a/src/valid/function.rs b/src/valid/function.rs
-index a03564c..923d977 100644
+index a03564c..2703887 100644
 --- a/src/valid/function.rs
 +++ b/src/valid/function.rs
-@@ -834,6 +834,10 @@ impl super::Validator {
+@@ -198,6 +198,8 @@ pub enum FunctionError {
+         Handle<crate::Expression>,
+         UniformityDisruptor,
+     ),
++    #[error("Required uniformity of control flow for a function call is not fulfilled because of {0:?}")]
++    NonUniformCall(UniformityRequirements, UniformityDisruptor),
+     #[error("Functions that are not entry points cannot have `@location` or `@builtin` attributes on their arguments: \"{name}\" has attributes")]
+     PipelineInputRegularFunction { name: String },
+     #[error("Functions that are not entry points cannot have `@location` or `@builtin` attributes on their return value types")]
+@@ -834,6 +836,10 @@ impl super::Validator {
                      let info = self.validate_block(block, context)?;
                      stages &= info.stages;
                  }
