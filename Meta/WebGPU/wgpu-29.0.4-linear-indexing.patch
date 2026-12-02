@@ -13,13 +13,13 @@ index 3e5f98a051..2aa056ae33 100644
            "maxDynamicUniformBuffersPerPipelineLayout",
            "maxDynamicStorageBuffersPerPipelineLayout",
 diff --git a/deno_webgpu/adapter.rs b/deno_webgpu/adapter.rs
-index 4de33c6986..500298be05 100644
+index 4de33c6986..5d3c26b5aa 100644
 --- a/deno_webgpu/adapter.rs
 +++ b/deno_webgpu/adapter.rs
 @@ -1,5 +1,6 @@
  // Copyright 2018-2025 the Deno authors. MIT license.
  
-+use std::cell::Cell;
++use std::cell::{Cell, RefCell};
  use std::ops::BitOr;
  use std::rc::Rc;
  
@@ -148,7 +148,23 @@ index 4de33c6986..500298be05 100644
  
      // Associate external memory with the device to encourage V8 to garbage
      // collect devices promptly.
-@@ -245,9 +338,15 @@ impl GPUAdapter {
+@@ -201,10 +294,14 @@ impl GPUAdapter {
+       id: device,
+       label: descriptor.label,
+       queue_obj,
+-      adapter_info: self.info.clone(),
++      // [SameObject] applies per GPUAdapter and per GPUDevice. The two
++      // attributes must return stable objects independently, not share the
++      // adapter's cached GPUAdapterInfo instance.
++      adapter_info: Rc::new(SameObject::new()),
+       error_handler,
+       adapter: self.id,
+       lost_promise: v8::Global::new(scope, lost_promise),
++      mapped_buffer_ranges: RefCell::new(vec![]),
+       limits: SameObject::new(),
+       features: SameObject::new(),
+       weak: std::sync::OnceLock::new(),
+@@ -245,9 +342,15 @@ impl GPUAdapter {
  
  #[derive(Debug, thiserror::Error, deno_error::JsError)]
  pub enum CreateDeviceError {
@@ -164,7 +180,7 @@ index 4de33c6986..500298be05 100644
    #[class(inherit)]
    #[error(transparent)]
    Serde(#[from] serde_json::Error),
-@@ -297,11 +396,14 @@ impl GPUSupportedLimits {
+@@ -297,11 +400,14 @@ impl GPUSupportedLimits {
      self.0.max_bind_groups
    }
  
@@ -181,6 +197,271 @@ index 4de33c6986..500298be05 100644
    }
  
    #[getter]
+diff --git a/deno_webgpu/buffer.rs b/deno_webgpu/buffer.rs
+index 25b448a0aa..54409a4534 100644
+--- a/deno_webgpu/buffer.rs
++++ b/deno_webgpu/buffer.rs
+@@ -1,6 +1,6 @@
+ // Copyright 2018-2025 the Deno authors. MIT license.
+ 
+-use std::cell::RefCell;
++use std::cell::{Cell, RefCell};
+ use std::rc::Rc;
+ use std::time::Duration;
+ 
+@@ -56,11 +56,13 @@ pub struct GPUBuffer {
+ 
+   pub size: u64,
+   pub usage: u32,
++  pub valid: bool,
++  pub destroyed: Cell<bool>,
+ 
+   pub map_state: RefCell<&'static str>,
+   pub map_mode: RefCell<Option<MapMode>>,
+ 
+-  pub mapped_js_buffers: RefCell<Vec<v8::Global<v8::ArrayBuffer>>>,
++  pub mapped_js_buffers: Rc<RefCell<Vec<v8::Global<v8::ArrayBuffer>>>>,
+ }
+ 
+ impl Drop for GPUBuffer {
+@@ -139,7 +141,8 @@ impl GPUBuffer {
+       MapMode::Write
+     };
+ 
+-    {
++    let previous_map_state = *self.map_state.borrow();
++    if previous_map_state == "unmapped" {
+       *self.map_state.borrow_mut() = "pending";
+     }
+ 
+@@ -166,6 +169,11 @@ impl GPUBuffer {
+ 
+       if err.is_some() {
+         self.error_handler.push_error(err);
++        // Let mapAsync return its pending promise before resetting the state
++        // for the rejected validation operation. Restore the state that was
++        // present before this request (which may already have been mapped).
++        tokio::time::sleep(Duration::from_millis(1)).await;
++        *self.map_state.borrow_mut() = previous_map_state;
+         return Err(BufferError::Operation("validation error occurred"));
+       }
+     }
+@@ -174,11 +182,12 @@ impl GPUBuffer {
+     let done_ = done.clone();
+     let device_poll_fut = async move {
+       while !*done.borrow() {
++        if self
++          .instance
++          .device_poll(self.device, wgpu_types::PollType::wait_indefinitely())
++          .is_err()
+         {
+-          self
+-            .instance
+-            .device_poll(self.device, wgpu_types::PollType::wait_indefinitely())
+-            .unwrap();
++          return Err(BufferError::Operation("device was lost while mapping buffer"));
+         }
+         tokio::time::sleep(Duration::from_millis(10)).await;
+       }
+@@ -192,7 +201,14 @@ impl GPUBuffer {
+       Ok::<(), BufferError>(())
+     };
+ 
+-    tokio::try_join!(device_poll_fut, receiver_fut)?;
++    if let Err(err) = tokio::try_join!(device_poll_fut, receiver_fut) {
++      *self.map_state.borrow_mut() = previous_map_state;
++      return Err(err);
++    }
++
++    if self.destroyed.get() || *self.map_state.borrow() != "pending" {
++      return Err(BufferError::Operation("mapping was canceled"));
++    }
+ 
+     *self.map_state.borrow_mut() = "mapped";
+     *self.map_mode.borrow_mut() = Some(mode);
+@@ -206,10 +222,40 @@ impl GPUBuffer {
+     #[webidl(default = 0)] offset: u64,
+     #[webidl] size: Option<u64>,
+   ) -> Result<v8::Local<'s, v8::ArrayBuffer>, BufferError> {
+-    let (slice_pointer, range_size) = self
++    let (slice_pointer, range_size) = match self
+       .instance
+       .buffer_get_mapped_range(self.id, offset, size)
+-      .map_err(BufferError::Access)?;
++    {
++      Ok(range) => range,
++      // Invalid buffers created with mappedAtCreation still expose writable
++      // mapped ranges, as required by WebGPU's error-object semantics.
++      Err(_) if !self.valid && *self.map_state.borrow() == "mapped" => {
++        if offset % 8 != 0 || offset > self.size {
++          return Err(BufferError::Operation("mapped range offset is out of bounds or misaligned"));
++        }
++        let range_size = size.unwrap_or_else(|| self.size.saturating_sub(offset));
++        if range_size % 4 != 0 || range_size > self.size - offset {
++          return Err(BufferError::Operation("mapped range size is out of bounds or misaligned"));
++        }
++        let Ok(allocation_size) = usize::try_from(range_size) else {
++          return Err(BufferError::Operation("mapped range is too large"));
++        };
++        let mut bytes = Vec::new();
++        bytes
++          .try_reserve_exact(allocation_size)
++          .map_err(|_| BufferError::Operation("failed to allocate mapped range"))?;
++        bytes.resize(allocation_size, 0);
++        let backing_store = v8::ArrayBuffer::new_backing_store_from_vec(bytes);
++        let shared_backing_store = backing_store.make_shared();
++        let array_buffer = v8::ArrayBuffer::with_backing_store(scope, &shared_backing_store);
++        self
++          .mapped_js_buffers
++          .borrow_mut()
++          .push(v8::Global::new(scope, array_buffer));
++        return Ok(array_buffer);
++      }
++      Err(error) => return Err(BufferError::Access(error)),
++    };
+ 
+     let mode = self.map_mode.borrow();
+     let mode = mode.as_ref().unwrap();
+@@ -242,12 +288,10 @@ impl GPUBuffer {
+     let shared_bs = bs.make_shared();
+     let ab = v8::ArrayBuffer::with_backing_store(scope, &shared_bs);
+ 
+-    if mode == &MapMode::Write {
+-      self
+-        .mapped_js_buffers
+-        .borrow_mut()
+-        .push(v8::Global::new(scope, ab));
+-    }
++    self
++      .mapped_js_buffers
++      .borrow_mut()
++      .push(v8::Global::new(scope, ab));
+ 
+     Ok(ab)
+   }
+@@ -260,19 +304,38 @@ impl GPUBuffer {
+       ab.detach(None);
+     }
+ 
+-    self
+-      .instance
+-      .buffer_unmap(self.id)
+-      .map_err(BufferError::Access)?;
++    // Calling unmap on an already-unmapped buffer is a no-op. Apart from
++    // matching WebGPU's state transition, this avoids passing invalid buffers
++    // (for example a buffer whose creation failed validation) back to wgpu.
++    if self.map_state.replace("unmapped") == "unmapped"
++      || !self.valid
++      || self.destroyed.get()
++    {
++      return Ok(());
++    }
++
++    // unmap() is a state-reset operation and is specified not to throw when
++    // the underlying GPUBuffer has already become invalid during a failed or
++    // canceled map request.
++    let _ = self.instance.buffer_unmap(self.id);
+ 
+     *self.map_state.borrow_mut() = "unmapped";
+ 
+     Ok(())
+   }
+ 
+-  #[fast]
++  #[global]
++  #[nofast]
+   #[undefined]
+-  fn destroy(&self) {
++  fn destroy(&self, scope: &mut v8::HandleScope) {
++    for ab in self.mapped_js_buffers.replace(vec![]) {
++      let ab = ab.open(scope);
++      ab.detach(None);
++    }
++
+     self.instance.buffer_destroy(self.id);
++    self.destroyed.set(true);
++    *self.map_state.borrow_mut() = "unmapped";
++    *self.map_mode.borrow_mut() = None;
+   }
+ }
+diff --git a/deno_webgpu/device.rs b/deno_webgpu/device.rs
+index 2e25c97f76..43ba6fcf84 100644
+--- a/deno_webgpu/device.rs
++++ b/deno_webgpu/device.rs
+@@ -58,6 +58,8 @@ pub struct GPUDevice {
+   pub error_handler: super::error::ErrorHandler,
+   pub lost_promise: v8::Global<v8::Promise>,
+ 
++  pub mapped_buffer_ranges: RefCell<Vec<std::rc::Weak<RefCell<Vec<v8::Global<v8::ArrayBuffer>>>>>>,
++
+   // Weak reference to the JS object so we can attach a finalizer.
+   pub(crate) weak: std::sync::OnceLock<v8::Weak<v8::Object>>,
+ }
+@@ -137,7 +139,14 @@ impl GPUDevice {
+ 
+   #[fast]
+   #[undefined]
+-  fn destroy(&self) {
++  fn destroy(&self, scope: &mut v8::HandleScope) {
++    for ranges in self.mapped_buffer_ranges.borrow_mut().drain(..) {
++      if let Some(ranges) = ranges.upgrade() {
++        for array_buffer in ranges.borrow_mut().drain(..) {
++          array_buffer.open(scope).detach(None);
++        }
++      }
++    }
+     self.instance.device_destroy(self.id);
+     self
+       .error_handler
+@@ -166,6 +175,14 @@ impl GPUDevice {
+       ));
+     }
+ 
++    if descriptor.mapped_at_creation
++      && descriptor.size > self.instance.device_limits(self.id).max_buffer_size
++    {
++      return Err(JsErrorBox::range_error(
++        "The buffer is too large to create an active mapping",
++      ));
++    }
++
+     // Validation of the usage needs to happen on the device timeline, so
+     // don't raise an error immediately if it isn't valid. wgpu will
+     // reject `BufferUsages::empty()`.
+@@ -184,8 +201,15 @@ impl GPUDevice {
+         .instance
+         .device_create_buffer(self.id, &wgpu_descriptor, None);
+ 
++    let valid = err.is_none();
+     self.error_handler.push_error(err);
+ 
++    let mapped_js_buffers = Rc::new(RefCell::new(vec![]));
++    self
++      .mapped_buffer_ranges
++      .borrow_mut()
++      .push(Rc::downgrade(&mapped_js_buffers));
++
+     Ok(GPUBuffer {
+       instance: self.instance.clone(),
+       error_handler: self.error_handler.clone(),
+@@ -194,6 +218,8 @@ impl GPUDevice {
+       label: descriptor.label,
+       size: descriptor.size,
+       usage: descriptor.usage,
++      valid,
++      destroyed: std::cell::Cell::new(false),
+       map_state: RefCell::new(if descriptor.mapped_at_creation {
+         "mapped"
+       } else {
+@@ -204,7 +230,7 @@ impl GPUDevice {
+       } else {
+         None
+       }),
+-      mapped_js_buffers: RefCell::new(vec![]),
++      mapped_js_buffers,
+     })
+   }
+ 
 diff --git a/deno_webgpu/lib.rs b/deno_webgpu/lib.rs
 index f09d633842..ffaa215449 100644
 --- a/deno_webgpu/lib.rs
@@ -194,7 +475,7 @@ index f09d633842..ffaa215449 100644
    }
  
 diff --git a/deno_webgpu/queue.rs b/deno_webgpu/queue.rs
-index dee47927f4..118e3786f1 100644
+index dee47927f4..54e9bb3e6c 100644
 --- a/deno_webgpu/queue.rs
 +++ b/deno_webgpu/queue.rs
 @@ -7,6 +7,7 @@ use std::time::Duration;
@@ -222,7 +503,56 @@ index dee47927f4..118e3786f1 100644
  pub struct GPUQueue {
    pub instance: Instance,
    pub error_handler: super::error::ErrorHandler,
-@@ -126,28 +137,141 @@ impl GPUQueue {
+@@ -87,9 +98,13 @@ impl GPUQueue {
+   #[async_method]
+   async fn on_submitted_work_done(&self) -> Result<(), JsErrorBox> {
+     let (sender, receiver) = oneshot::channel::<()>();
++    let completion_sender = std::sync::Arc::new(std::sync::Mutex::new(Some(sender)));
++    let callback_sender = completion_sender.clone();
+ 
+     let callback = Box::new(move || {
+-      sender.send(()).unwrap();
++      if let Some(sender) = callback_sender.lock().unwrap().take() {
++        let _ = sender.send(());
++      }
+     });
+ 
+     self
+@@ -98,13 +113,21 @@ impl GPUQueue {
+ 
+     let done = Rc::new(RefCell::new(false));
+     let done_ = done.clone();
++    let poll_sender = completion_sender.clone();
+     let device_poll_fut = async move {
+       while !*done.borrow() {
++        if self
++          .instance
++          .device_poll(self.device, wgpu_types::PollType::wait_indefinitely())
++          .is_err()
+         {
+-          self
+-            .instance
+-            .device_poll(self.device, wgpu_types::PollType::wait_indefinitely())
+-            .unwrap();
++          // WebGPU specifies that queue completion promises behave as if
++          // successful after device loss. Do not let a lost device panic the
++          // isolate while waiting for completion.
++          if let Some(sender) = poll_sender.lock().unwrap().take() {
++            let _ = sender.send(());
++          }
++          break;
+         }
+         tokio::time::sleep(Duration::from_millis(10)).await;
+       }
+@@ -120,34 +143,149 @@ impl GPUQueue {
+       Ok::<(), JsErrorBox>(())
+     };
+ 
++    // On device loss the poll loop completes the receiver too, since the
++    // backend may not invoke the queued callback after loss.
+     tokio::try_join!(device_poll_fut, receiver_fut)?;
+ 
+     Ok(())
    }
  
    #[required(3)]
@@ -303,7 +633,8 @@ index dee47927f4..118e3786f1 100644
 +            bytes.len(),
 +          );
 +        }
-+      }
+       }
+-      None => &buf[(data_offset as usize)..],
 +      (bytes, 1)
 +    } else {
 +      throw_js_error(
@@ -313,8 +644,8 @@ index dee47927f4..118e3786f1 100644
 +        ),
 +      );
 +      return undefined_value(scope);
-+    };
-+
+     };
+ 
 +    let data_offset = match usize::try_from(data_offset)
 +      .ok()
 +      .and_then(|offset| offset.checked_mul(element_size))
@@ -329,9 +660,8 @@ index dee47927f4..118e3786f1 100644
 +          ),
 +        );
 +        return undefined_value(scope);
-       }
--      None => &buf[(data_offset as usize)..],
-     };
++      }
++    };
 +    let end = match size {
 +      Some(size) => usize::try_from(size)
 +        .ok()
@@ -361,7 +691,7 @@ index dee47927f4..118e3786f1 100644
 +      );
 +      return undefined_value(scope);
 +    }
- 
++
      let err = self
        .instance
        .queue_write_buffer(self.id, buffer.id, buffer_offset, data)
@@ -13839,6 +14169,27 @@ index aa0068cd57..7ebc7a92ea 100644
      SetBlendConstant(Color),
      SetStencilReference(u32),
      SetViewport {
+diff --git a/wgpu-core/src/device/global.rs b/wgpu-core/src/device/global.rs
+index 4c76fa6d06..bb5e022942 100644
+--- a/wgpu-core/src/device/global.rs
++++ b/wgpu-core/src/device/global.rs
+@@ -2076,7 +2076,15 @@ impl Global {
+         let hub = &self.hub;
+ 
+         let map_result = match hub.buffers.get(buffer_id).get() {
+-            Ok(buffer) => buffer.map_async(offset, size, op),
++            Ok(buffer) => {
++                // Flush queue-side writes (including the staging copy produced
++                // by unmapping a mapped-at-creation buffer) before placing a
++                // subsequent map operation in the queue's lifetime tracker.
++                if let Some(queue) = buffer.device.get_queue() {
++                    let _ = queue.submit(&[]);
++                }
++                buffer.map_async(offset, size, op)
++            }
+             Err(e) => Err((op, e.into())),
+         };
+ 
 diff --git a/wgpu-core/src/device/queue.rs b/wgpu-core/src/device/queue.rs
 index 30008354fe..742db668a0 100644
 --- a/wgpu-core/src/device/queue.rs
