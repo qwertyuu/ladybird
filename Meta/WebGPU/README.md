@@ -102,4 +102,10 @@ currently rejects several valid `@diagnostic` attributes on statements.
 Unknown-rule warnings now surface through `GPUShaderModule.getCompilationInfo()`
 and pass all six CTS cases. Upstream tracks statement-level diagnostic
 attributes in [gfx-rs/wgpu#5320](https://github.com/gfx-rs/wgpu/issues/5320);
-the parse family remains incomplete.
+the parse family remains incomplete. Focused CTS runs currently show
+`valid_locations`: 38 pass, 30 fail, and `diagnostic_scoping`: 6 pass, 12 fail.
+The 30 location failures cover 15 statement/block placements for each of the
+two standard diagnostic rules. Upstream Naga still represents diagnostic
+filters only at module and function scope in its IR and uniformity analyzer, so
+full statement-scope support requires carrying filter scopes through IR and
+validation, not only changing parser acceptance.
