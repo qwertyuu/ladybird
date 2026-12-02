@@ -274,10 +274,11 @@ reads and writes for 32-bit vectors load/store each word with the type-required
 offset alignment and view bounds checks. Dynamic offsets on unsized storage
 buffers now use `bufferLength` to guard the complete view at runtime; literal
 offsets are statically checked for fixed buffers and guarded at runtime for
-unsized buffers. A combined regression test uses that metadata to drive an
-`array<f32>` view, then writes and reads an element. The combined shader passes
-SPIR-V round-trip validation and executes on Vulkan/NVIDIA RTX 3090 with results
-`[21.5, 99.25]` for a dynamic metadata offset. This focused shader-harness result
-does not yet validate the Cornell sample or WebGPU CTS. Array-of-vector/struct
-elements, function parameters, and complete CTS coverage remain unimplemented
-for this path.
+unsized buffers. `bufferView` and `bufferArrayView` also accept storage-buffer
+pointer parameters; the SPIR-V writer threads buffer-length metadata through
+those calls. Both forms pass SPIR-V round-trip validation. A Vulkan shader
+reads metadata and an `array<f32>` view, writes an element, and reads it back
+through helper functions on an NVIDIA RTX 3090, producing `[21.5, 99.25]`.
+This focused shader-harness result does not yet validate the Cornell sample or
+WebGPU CTS. Array-of-vector/struct elements, non-storage pointer parameters,
+and complete CTS coverage remain unimplemented for this path.
