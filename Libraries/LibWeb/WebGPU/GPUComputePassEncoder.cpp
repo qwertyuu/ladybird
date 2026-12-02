@@ -56,6 +56,14 @@ void GPUComputePassEncoder::set_pipeline(GC::Ref<GPUComputePipeline> pipeline)
 {
     if (m_ended)
         return;
+    // WebGPU objects returned after a failed pipeline creation are error
+    // objects. Do not pass their null native handles to wgpu-native: some
+    // backend versions panic instead of recording the validation error.
+    if (!pipeline->handle()) {
+        if (m_parent)
+            m_parent->mark_validation_error("Cannot set an invalid compute pipeline"sv);
+        return;
+    }
     wgpuComputePassEncoderSetPipeline(m_handle, pipeline->handle());
 }
 
