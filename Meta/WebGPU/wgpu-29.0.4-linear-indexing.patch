@@ -1224,7 +1224,7 @@ index 6e86ee360e..fda1dcdf03 100644
                  condition,
                  mut accept,
 diff --git a/naga/src/back/spv/block.rs b/naga/src/back/spv/block.rs
-index f83d8920e2..03015ace21 100644
+index f83d8920e2..a55e0ac228 100644
 --- a/naga/src/back/spv/block.rs
 +++ b/naga/src/back/spv/block.rs
 @@ -104,6 +104,324 @@ enum ExpressionPointer {
@@ -1552,7 +1552,7 @@ index f83d8920e2..03015ace21 100644
  }
  
  /// The termination statement to be added to the end of the block
-@@ -278,6 +596,314 @@ impl Writer {
+@@ -278,6 +596,315 @@ impl Writer {
  }
  
  impl BlockContext<'_> {
@@ -1699,7 +1699,8 @@ index f83d8920e2..03015ace21 100644
 +        let mut current = expression;
 +        loop {
 +            match self.ir_function.expressions[current] {
-+                crate::Expression::BufferArrayView { .. } => {
++                crate::Expression::BufferView { .. }
++                | crate::Expression::BufferArrayView { .. } => {
 +                    return Some((count.get(), scalar));
 +                }
 +                crate::Expression::Access { base, .. }
@@ -1867,7 +1868,7 @@ index f83d8920e2..03015ace21 100644
      /// Generates code to ensure that a loop is bounded. Should be called immediately
      /// after adding the OpLoopMerge instruction to `block`. This function will
      /// [`consume()`](crate::back::spv::Function::consume) `block` and append its
-@@ -694,6 +1320,9 @@ impl BlockContext<'_> {
+@@ -694,6 +1321,9 @@ impl BlockContext<'_> {
                          load_mat_from_struct(pointer_id, id_gen, block)
                      },
                  ),
@@ -1877,7 +1878,7 @@ index f83d8920e2..03015ace21 100644
          };
  
          Ok(Some(result_id))
-@@ -714,7 +1343,20 @@ impl BlockContext<'_> {
+@@ -714,7 +1344,20 @@ impl BlockContext<'_> {
              return Ok(());
          }
  
@@ -1899,7 +1900,7 @@ index f83d8920e2..03015ace21 100644
          let id = match self.ir_function.expressions[expr_handle] {
              crate::Expression::Literal(literal) => self.writer.get_constant_scalar(literal),
              crate::Expression::Constant(handle) => {
-@@ -863,6 +1505,9 @@ impl BlockContext<'_> {
+@@ -863,6 +1506,9 @@ impl BlockContext<'_> {
                                      "Texture array out-of-bounds handling",
                                  ));
                              }
@@ -1909,7 +1910,7 @@ index f83d8920e2..03015ace21 100644
                          };
  
                          let binding_type_id = self.get_handle_type_id(binding_type);
-@@ -954,6 +1599,9 @@ impl BlockContext<'_> {
+@@ -954,6 +1600,9 @@ impl BlockContext<'_> {
                                      "Texture array out-of-bounds handling",
                                  ));
                              }
@@ -1919,7 +1920,7 @@ index f83d8920e2..03015ace21 100644
                          };
  
                          let binding_type_id = self.get_handle_type_id(binding_type);
-@@ -1952,7 +2600,13 @@ impl BlockContext<'_> {
+@@ -1952,7 +2601,13 @@ impl BlockContext<'_> {
              crate::Expression::Load { pointer } => {
                  self.write_checked_load(pointer, block, AccessTypeAdjustment::None, result_type_id)?
              }
@@ -1934,7 +1935,7 @@ index f83d8920e2..03015ace21 100644
              crate::Expression::CallResult(_)
              | crate::Expression::AtomicResult { .. }
              | crate::Expression::WorkGroupUniformLoadResult { .. }
-@@ -2097,6 +2751,13 @@ impl BlockContext<'_> {
+@@ -2097,6 +2752,13 @@ impl BlockContext<'_> {
                  id
              }
              crate::Expression::ArrayLength(expr) => self.write_runtime_array_length(expr, block)?,
@@ -1948,7 +1949,7 @@ index f83d8920e2..03015ace21 100644
              crate::Expression::RayQueryGetIntersection { query, committed } => {
                  let query_id = self.cached[query];
                  let init_tracker_id = *self
-@@ -2167,6 +2828,9 @@ impl BlockContext<'_> {
+@@ -2167,6 +2829,9 @@ impl BlockContext<'_> {
                                  id
                              },
                          ),
@@ -1958,7 +1959,7 @@ index f83d8920e2..03015ace21 100644
                  }
              }
              crate::Expression::CooperativeMultiplyAdd { a, b, c } => {
-@@ -2479,7 +3143,7 @@ impl BlockContext<'_> {
+@@ -2479,7 +3144,7 @@ impl BlockContext<'_> {
          block: &mut Block,
          type_adjustment: AccessTypeAdjustment,
      ) -> Result<ExpressionPointer, Error> {
@@ -1967,7 +1968,7 @@ index f83d8920e2..03015ace21 100644
              let resolution = &self.fun_info[expr_handle].ty;
              match type_adjustment {
                  AccessTypeAdjustment::None => self.writer.get_expression_type_id(resolution),
-@@ -2517,6 +3181,14 @@ impl BlockContext<'_> {
+@@ -2517,6 +3182,14 @@ impl BlockContext<'_> {
          // iteration will append the correct index to the list for accessing
          // said column from the containing struct.
          let mut prev_decomposed_matrix_index = None;
@@ -1982,7 +1983,7 @@ index f83d8920e2..03015ace21 100644
  
          self.temp_list.clear();
          let root_id = loop {
-@@ -2541,6 +3213,25 @@ impl BlockContext<'_> {
+@@ -2541,6 +3214,25 @@ impl BlockContext<'_> {
                      base
                  }
                  crate::Expression::AccessIndex { base, index } => {
@@ -2008,7 +2009,7 @@ index f83d8920e2..03015ace21 100644
                      // Decide whether we're indexing a struct (bounds checks
                      // forbidden) or anything else (bounds checks required).
                      let mut base_ty = self.fun_info[base].ty.inner_with(&self.ir_module.types);
-@@ -2559,6 +3250,41 @@ impl BlockContext<'_> {
+@@ -2559,6 +3251,41 @@ impl BlockContext<'_> {
                          // accessing a column of a matrix member which has been decomposed directly
                          // into the struct, we must ensure we access the correct column.
                          crate::TypeInner::Struct { .. } => {
@@ -2050,7 +2051,7 @@ index f83d8920e2..03015ace21 100644
                              let index = match base_ty_handle.and_then(|handle| {
                                  self.writer.std140_compat_uniform_types.get(&handle)
                              }) {
-@@ -2584,7 +3310,7 @@ impl BlockContext<'_> {
+@@ -2584,7 +3311,7 @@ impl BlockContext<'_> {
                              self.fun_info,
                              self.ir_module,
                              base,
@@ -2059,7 +2060,7 @@ index f83d8920e2..03015ace21 100644
                          {
                              assert!(prev_decomposed_matrix_index.is_none());
                              prev_decomposed_matrix_index = Some(index);
-@@ -2618,66 +3344,1877 @@ impl BlockContext<'_> {
+@@ -2618,66 +3345,1886 @@ impl BlockContext<'_> {
                  crate::Expression::FunctionArgument(index) => {
                      break self.function.parameter_id(index);
                  }
@@ -2500,8 +2501,15 @@ index f83d8920e2..03015ace21 100644
 +                    let mut struct_array_index = None;
 +                    let mut struct_vector_whole = None;
 +                    let mut struct_half_component = None;
++                    // Loading or storing a whole fixed-size scalar array uses
++                    // the same word-wise lowering as a scalar vector. Keep the
++                    // base word index and expand the composite into scalar
++                    // accesses after the view offset has been resolved.
++                    let whole_scalar_array = u32_array.filter(|_| self.temp_list.is_empty());
 +                    let buffer_view_struct_member_count = buffer_view_struct_path.len().max(1);
-+                    let nested_word_offset = if u32_array.is_some() || u32_dynamic_array {
++                    let nested_word_offset = if whole_scalar_array.is_some() {
++                        None
++                    } else if u32_array.is_some() || u32_dynamic_array {
 +                        if self.temp_list.len() != 1 {
 +                            return Err(Error::FeatureNotImplemented(
 +                                "bufferView array must be indexed once before loading",
@@ -2936,7 +2944,9 @@ index f83d8920e2..03015ace21 100644
 +                            block,
 +                        );
 +                    }
-+                    if let Some(element_index) = nested_word_offset {
++                    if let Some(count) = whole_scalar_array {
++                        buffer_view_vector_access = Some((view_word_index, count));
++                    } else if let Some(element_index) = nested_word_offset {
 +                        let combined_index = self.gen_id();
 +                        block.body.push(Instruction::binary(
 +                            spirv::Op::IAdd,
@@ -3997,7 +4007,7 @@ index f83d8920e2..03015ace21 100644
  
      /// Compute a single index operand to an `OpAccessChain` instruction.
      ///
-@@ -2765,7 +5302,125 @@ impl BlockContext<'_> {
+@@ -2765,7 +5312,125 @@ impl BlockContext<'_> {
          access_type_adjustment: AccessTypeAdjustment,
          result_type_id: Word,
      ) -> Result<Word, Error> {
@@ -4124,7 +4134,7 @@ index f83d8920e2..03015ace21 100644
              Ok(result_id)
          } else if let Some(result_id) =
              self.maybe_write_load_uniform_matcx2_struct_member(pointer, block)?
-@@ -2799,13 +5454,16 @@ impl BlockContext<'_> {
+@@ -2799,13 +5464,16 @@ impl BlockContext<'_> {
                  };
              };
  
@@ -4148,7 +4158,7 @@ index f83d8920e2..03015ace21 100644
  
              let load_id = match self.write_access_chain(pointer, block, access_type_adjustment)? {
                  ExpressionPointer::Ready { pointer_id } => {
-@@ -2858,6 +5516,100 @@ impl BlockContext<'_> {
+@@ -2858,6 +5526,100 @@ impl BlockContext<'_> {
                          },
                      )
                  }
@@ -4249,7 +4259,7 @@ index f83d8920e2..03015ace21 100644
              };
  
              match wrapped_load {
-@@ -2882,6 +5634,372 @@ impl BlockContext<'_> {
+@@ -2882,6 +5644,372 @@ impl BlockContext<'_> {
          }
      }
  
@@ -4622,7 +4632,7 @@ index f83d8920e2..03015ace21 100644
      fn spill_to_internal_variable(&mut self, base: Handle<crate::Expression>, block: &mut Block) {
          use indexmap::map::Entry;
  
-@@ -3446,6 +6564,7 @@ impl BlockContext<'_> {
+@@ -3446,6 +6574,7 @@ impl BlockContext<'_> {
                  matches!(
                      statement,
                      &(Statement::Block(..)
@@ -4630,7 +4640,7 @@ index f83d8920e2..03015ace21 100644
                          | Statement::Break
                          | Statement::Continue
                          | Statement::Kill
-@@ -3469,7 +6588,11 @@ impl BlockContext<'_> {
+@@ -3469,7 +6598,11 @@ impl BlockContext<'_> {
                          }
                      }
                  }
@@ -4643,7 +4653,7 @@ index f83d8920e2..03015ace21 100644
                      let scope_id = self.gen_id();
                      self.function.consume(block, Instruction::branch(scope_id));
  
-@@ -3770,57 +6893,193 @@ impl BlockContext<'_> {
+@@ -3770,57 +6903,193 @@ impl BlockContext<'_> {
                      self.writer.write_memory_barrier(flags, &mut block);
                  }
                  Statement::Store { pointer, value } => {
@@ -4886,7 +4896,7 @@ index f83d8920e2..03015ace21 100644
                  }
                  Statement::ImageStore {
                      image,
-@@ -3835,8 +7094,65 @@ impl BlockContext<'_> {
+@@ -3835,8 +7104,65 @@ impl BlockContext<'_> {
                  } => {
                      let id = self.gen_id();
                      self.temp_list.clear();
@@ -4954,7 +4964,7 @@ index f83d8920e2..03015ace21 100644
                      }
  
                      let type_id = match result {
-@@ -3882,6 +7198,21 @@ impl BlockContext<'_> {
+@@ -3882,6 +7208,21 @@ impl BlockContext<'_> {
                                  "Atomics out-of-bounds handling",
                              ));
                          }
@@ -4976,7 +4986,7 @@ index f83d8920e2..03015ace21 100644
                      };
  
                      let space = self.fun_info[pointer]
-@@ -4175,6 +7506,21 @@ impl BlockContext<'_> {
+@@ -4175,6 +7516,21 @@ impl BlockContext<'_> {
                              // is the block we'll leave current on return.
                              selection.finish(self, ());
                          }
