@@ -38,7 +38,10 @@ extension and its compute built-ins (`global_invocation_index` and
 `workgroup_index`) to the matching wgpu 29.0.4 source. It generates the
 correct built-in values for WGSL, SPIR-V, GLSL, HLSL, and MSL; checks direct
 dispatch ranges; and sanitizes overflowing indirect dispatches. Pipeline
-overrides of `@workgroup_size` are resolved when those checks are built.
+overrides of `@workgroup_size` are resolved for the selected entry point. The
+patch also implements `uniform_buffer_standard_layout`: Naga uses storage
+address-space layout constraints for uniform buffers when this language feature
+is supported.
 Apply this patch from the root of the wgpu 29.0.4 checkout. It includes the
 current uncommitted Naga/WGPU conformance backports from the companion checkout,
 so it reproduces the tested source state rather than only the linear-indexing
@@ -47,14 +50,19 @@ delta.
 Validation: `cargo test -p wgpu-core --features std,wgsl --lib` passes 45
 tests, including direct-range, indirect-shader, workgroup-size-override, and
 safe indirect-validation shader cases; Naga's WGSL and shader-backend library
-suite passes 134 tests; `cargo check -p wgpu --features dx12` passes. The patch
+suite passes 136 tests; `cargo check -p wgpu --features dx12` passes. The patch
 passes `git apply --check` against a clean worktree at its base commit. On
 Ladybird/Windows with an NVIDIA RTX 3090, the WebGPU CTS compute built-ins
 group passes 44/44. The dispatch range validation CTS passes all four direct
 subcases and all four indirect subcases (global and workgroup index, valid and
 overflowing range), with no failures or skips. CTS built-in validation for both
 new built-ins passes the stage, input/output, and type matrices; the only skip
-is the CTS-defined vertex-output-without-a-struct case.
+is the CTS-defined vertex-output-without-a-struct case. CTS
+`have_all_language_features` now passes `uniform_buffer_standard_layout`, and
+the full `layout_constraints` group plus all uniform-address-space
+`required_alignment` cases pass. The broader `required_alignment` run still has
+three unrelated failures for `f16` in the immediate address space; CTS has no
+skip for those cases.
 
 `wgpu-native-compilation-info.patch` implements
 `wgpuShaderModuleGetCompilationInfo` and retains Naga WGSL parsing and
@@ -155,12 +163,13 @@ The `attribute:expressions` CTS group passes 42/42 after removing wgpu-core's
 premature `max_bind_groups` rejection from shader-module creation. The limit is
 checked later when pipelines/bind groups are created. The corresponding
 backport is `wgpu-29.0.4-shader-module-group-limit.patch`.
-The remaining parse failures include CTS `requires` cases for
-`uniform_buffer_standard_layout`, `subgroup_uniformity`, `swizzle_assignment`,
-`linear_indexing`, `buffer_view`, and the CTS-only `unrestricted_aliasing` case;
-the latter is absent from the current WGSL spec's language-extension list.
-The normative feature semantics and exposure remain incomplete for the first
-five. `unrestricted_pointer_parameters` is now accepted and advertised. The
+The CTS `have_all_language_features` check now reports the normative
+`uniform_buffer_standard_layout` and `linear_indexing` features as supported.
+Remaining unsupported normative WGSL language features are `subgroup_uniformity`,
+`swizzle_assignment`, and `buffer_view`. The CTS-only `unrestricted_aliasing`
+case is absent from the current WGSL spec's language-extension list. Full
+semantics and API exposure for the three remaining normative features are
+unfinished. `unrestricted_pointer_parameters` is now accepted and advertised. The
 focused CTS parameter-type group passes
 79/79; parameter matching passes 62 cases with one failure involving a generated
 workgroup-buffer identifier.

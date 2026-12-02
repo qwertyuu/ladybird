@@ -2167,10 +2167,10 @@ index 775a3972..b741475b 100644
          // subgroup
          "num_subgroups" => crate::BuiltIn::NumSubgroups,
 diff --git a/naga/src/front/wgsl/parse/directive/language_extension.rs b/naga/src/front/wgsl/parse/directive/language_extension.rs
-index c4b003ac..504872cb 100644
+index c4b003ac..36fb63e5 100644
 --- a/naga/src/front/wgsl/parse/directive/language_extension.rs
 +++ b/naga/src/front/wgsl/parse/directive/language_extension.rs
-@@ -17,6 +17,12 @@ impl LanguageExtension {
+@@ -17,6 +17,13 @@ impl LanguageExtension {
      const PACKED4X8_INTEGER_DOT_PRODUCT: &'static str = "packed_4x8_integer_dot_product";
      const UNRESTRICTED_POINTER_PARAMETERS: &'static str = "unrestricted_pointer_parameters";
      const POINTER_COMPOSITE_ACCESS: &'static str = "pointer_composite_access";
@@ -2180,10 +2180,11 @@ index c4b003ac..504872cb 100644
 +    const SUBGROUP_ID: &'static str = "subgroup_id";
 +    const TEXTURE_AND_SAMPLER_LET: &'static str = "texture_and_sampler_let";
 +    const LINEAR_INDEXING: &'static str = "linear_indexing";
++    const UNIFORM_BUFFER_STANDARD_LAYOUT: &'static str = "uniform_buffer_standard_layout";
  
      /// Convert from a sentinel word in WGSL into its associated [`LanguageExtension`], if possible.
      pub fn from_ident(s: &str) -> Option<Self> {
-@@ -28,11 +34,25 @@ impl LanguageExtension {
+@@ -28,11 +35,28 @@ impl LanguageExtension {
                  Self::Implemented(ImplementedLanguageExtension::Packed4x8IntegerDotProduct)
              }
              Self::UNRESTRICTED_POINTER_PARAMETERS => {
@@ -2207,10 +2208,13 @@ index c4b003ac..504872cb 100644
 +            Self::LINEAR_INDEXING => {
 +                Self::Implemented(ImplementedLanguageExtension::LinearIndexing)
 +            }
++            Self::UNIFORM_BUFFER_STANDARD_LAYOUT => {
++                Self::Implemented(ImplementedLanguageExtension::UniformBufferStandardLayout)
++            }
              _ => return None,
          })
      }
-@@ -57,6 +77,13 @@ pub enum ImplementedLanguageExtension {
+@@ -57,6 +81,14 @@ pub enum ImplementedLanguageExtension {
      ReadOnlyAndReadWriteStorageTextures,
      Packed4x8IntegerDotProduct,
      PointerCompositeAccess,
@@ -2221,10 +2225,11 @@ index c4b003ac..504872cb 100644
 +    TextureAndSamplerLet,
 +    UnrestrictedPointerParameters,
 +    LinearIndexing,
++    UniformBufferStandardLayout,
  }
  
  impl ImplementedLanguageExtension {
-@@ -65,6 +92,13 @@ impl ImplementedLanguageExtension {
+@@ -65,6 +97,14 @@ impl ImplementedLanguageExtension {
          Self::ReadOnlyAndReadWriteStorageTextures,
          Self::Packed4x8IntegerDotProduct,
          Self::PointerCompositeAccess,
@@ -2235,10 +2240,11 @@ index c4b003ac..504872cb 100644
 +        Self::TextureAndSamplerLet,
 +        Self::UnrestrictedPointerParameters,
 +        Self::LinearIndexing,
++        Self::UniformBufferStandardLayout,
      ];
  
      /// Returns slice of all variants of [`ImplementedLanguageExtension`].
-@@ -84,6 +118,21 @@ impl ImplementedLanguageExtension {
+@@ -84,6 +124,24 @@ impl ImplementedLanguageExtension {
              ImplementedLanguageExtension::PointerCompositeAccess => {
                  LanguageExtension::POINTER_COMPOSITE_ACCESS
              }
@@ -2257,6 +2263,9 @@ index c4b003ac..504872cb 100644
 +                LanguageExtension::UNRESTRICTED_POINTER_PARAMETERS
 +            }
 +            ImplementedLanguageExtension::LinearIndexing => LanguageExtension::LINEAR_INDEXING,
++            ImplementedLanguageExtension::UniformBufferStandardLayout => {
++                LanguageExtension::UNIFORM_BUFFER_STANDARD_LAYOUT
++            }
          }
      }
  }
@@ -3461,8 +3470,55 @@ index 98924cbc..51945be0 100644
          let type_info = &self.types[inner_ty.index()];
  
          let (required_type_flags, is_resource) = match var.space {
+diff --git a/naga/src/valid/mod.rs b/naga/src/valid/mod.rs
+index d772bf04..4de121a3 100644
+--- a/naga/src/valid/mod.rs
++++ b/naga/src/valid/mod.rs
+@@ -214,6 +214,8 @@ bitflags::bitflags! {
+         const MEMORY_DECORATION_COHERENT = 1 << 41;
+         /// Support for the `@volatile` memory decoration on storage buffers.
+         const MEMORY_DECORATION_VOLATILE = 1 << 42;
++        /// Use storage-layout constraints for values in the uniform address space.
++        const UNIFORM_BUFFER_STANDARD_LAYOUT = 1 << 43;
+     }
+ }
+ 
+@@ -904,3 +906,33 @@ fn validate_atomic_compare_exchange_struct(
+         && members[1].name.as_deref() == Some("exchanged")
+         && types[members[1].ty].inner == crate::TypeInner::Scalar(crate::Scalar::BOOL)
+ }
++
++#[cfg(all(test, feature = "wgsl-in"))]
++mod uniform_buffer_standard_layout_tests {
++    use super::{Capabilities, ValidationFlags, Validator};
++
++    fn validates(source: &str, standard_layout: bool) -> bool {
++        let module = crate::front::wgsl::parse_str(source).expect("WGSL should parse");
++        let mut capabilities = Capabilities::default();
++        if standard_layout {
++            capabilities |= Capabilities::UNIFORM_BUFFER_STANDARD_LAYOUT;
++        }
++        Validator::new(ValidationFlags::all(), capabilities)
++            .validate(&module)
++            .is_ok()
++    }
++
++    #[test]
++    fn uniform_array_stride_matches_advertised_layout_feature() {
++        let source = "struct S { values: array<vec2<f32>, 2>, } @group(0) @binding(0) var<uniform> u: S; @compute @workgroup_size(1) fn main() { _ = u; }";
++        assert!(!validates(source, false));
++        assert!(validates(source, true));
++    }
++
++    #[test]
++    fn uniform_nested_struct_gap_matches_advertised_layout_feature() {
++        let source = "struct Inner { x: u32, } struct Outer { inner: Inner, y: u32, } @group(0) @binding(0) var<uniform> u: Outer; @compute @workgroup_size(1) fn main() { _ = u; }";
++        assert!(!validates(source, false));
++        assert!(validates(source, true));
++    }
++}
 diff --git a/naga/src/valid/type.rs b/naga/src/valid/type.rs
-index b78a18c5..d50c365e 100644
+index b78a18c5..3e7fd37d 100644
 --- a/naga/src/valid/type.rs
 +++ b/naga/src/valid/type.rs
 @@ -118,6 +118,8 @@ pub enum TypeError {
@@ -3518,6 +3574,78 @@ index b78a18c5..d50c365e 100644
                  let base_info = &self.types[base.index()];
                  if !base_info.flags.contains(TypeFlags::DATA) {
                      return Err(TypeError::InvalidPointerBase(base));
+@@ -584,9 +591,16 @@ impl super::Validator {
+                 let general_alignment = base_layout.alignment;
+                 let uniform_layout = match base_info.uniform_layout {
+                     Ok(base_alignment) => {
+-                        let alignment = base_alignment
+-                            .max(general_alignment)
+-                            .max(Alignment::MIN_UNIFORM);
++                        let alignment = if self
++                            .capabilities
++                            .contains(Capabilities::UNIFORM_BUFFER_STANDARD_LAYOUT)
++                        {
++                            base_alignment.max(general_alignment)
++                        } else {
++                            base_alignment
++                                .max(general_alignment)
++                                .max(Alignment::MIN_UNIFORM)
++                        };
+                         if alignment.is_aligned(stride) {
+                             Ok(alignment)
+                         } else {
+@@ -660,7 +674,14 @@ impl super::Validator {
+                         | TypeFlags::CREATION_RESOLVED,
+                     Alignment::ONE,
+                 );
+-                ti.uniform_layout = Ok(Alignment::MIN_UNIFORM);
++                let standard_uniform_layout = self
++                    .capabilities
++                    .contains(Capabilities::UNIFORM_BUFFER_STANDARD_LAYOUT);
++                ti.uniform_layout = Ok(if standard_uniform_layout {
++                    Alignment::ONE
++                } else {
++                    Alignment::MIN_UNIFORM
++                });
+ 
+                 let mut min_offset = 0;
+                 let mut prev_struct_data: Option<(u32, u32)> = None;
+@@ -771,20 +792,22 @@ impl super::Validator {
+                     // Validate rule: If a structure member itself has a structure type S,
+                     // then the number of bytes between the start of that member and
+                     // the start of any following member must be at least roundUp(16, SizeOf(S)).
+-                    if let Some((span, offset)) = prev_struct_data {
+-                        let diff = member.offset - offset;
+-                        let min = Alignment::MIN_UNIFORM.round_up(span);
+-                        if diff < min {
+-                            ti.uniform_layout = Err((
+-                                handle,
+-                                Disalignment::MemberOffsetAfterStruct {
+-                                    index: i as u32,
+-                                    offset: member.offset,
+-                                    expected: offset + min,
+-                                },
+-                            ));
++                    if !standard_uniform_layout {
++                        if let Some((span, offset)) = prev_struct_data {
++                            let diff = member.offset - offset;
++                            let min = Alignment::MIN_UNIFORM.round_up(span);
++                            if diff < min {
++                                ti.uniform_layout = Err((
++                                    handle,
++                                    Disalignment::MemberOffsetAfterStruct {
++                                        index: i as u32,
++                                        offset: member.offset,
++                                        expected: offset + min,
++                                    },
++                                ));
++                            }
+                         }
+-                    };
++                    }
+ 
+                     prev_struct_data = match gctx.types[member.ty].inner {
+                         crate::TypeInner::Struct { span, .. } => Some((span, member.offset)),
 diff --git a/wgpu-core/src/command/compute.rs b/wgpu-core/src/command/compute.rs
 index 7ae15dd5..048d5e63 100644
 --- a/wgpu-core/src/command/compute.rs
@@ -4173,6 +4301,20 @@ index 025f2d32..8dfc2fb6 100644
      // `VK_ATTACHMENT_STORE_OP_NONE` provided by `VK_VERSION_1_3`.
      store_op_none: bool,
  
+diff --git a/wgpu-naga-bridge/src/lib.rs b/wgpu-naga-bridge/src/lib.rs
+index 91a200bd..4a34c77c 100644
+--- a/wgpu-naga-bridge/src/lib.rs
++++ b/wgpu-naga-bridge/src/lib.rs
+@@ -11,6 +11,9 @@ pub fn features_to_naga_capabilities(
+     downlevel: wgt::DownlevelFlags,
+ ) -> Caps {
+     let mut caps = Caps::empty();
++    // WGSL uniform_buffer_standard_layout is implemented by Naga and has no
++    // corresponding wgpu::Features bit; it is a WGSL language feature.
++    caps.insert(Caps::UNIFORM_BUFFER_STANDARD_LAYOUT);
+     caps.set(
+         Caps::IMMEDIATES,
+         features.contains(wgt::Features::IMMEDIATES),
 diff --git a/wgpu/src/api/instance.rs b/wgpu/src/api/instance.rs
 index 673f0179..deace048 100644
 --- a/wgpu/src/api/instance.rs
