@@ -321,4 +321,7 @@ them at the call site; all 18 `bufferView:early_eval_errors` cases pass,
 including pipeline-override validation. The full `bufferArrayView` spec run
 passes 1692/1692, including all 1458 `mixed_types_aliasing` cases. This
 coverage validates the current buffer-view implementation, not overall WebGPU
-or WGSL conformance.
+or WGSL conformance. The CTS `types,buffer` validation group passes 36/36;
+Naga's library tests pass 166/166. These runs caught and fixed missing
+compaction tracing for override-sized buffers and rejected override-sized
+buffer pointers in uniform and storage address spaces.

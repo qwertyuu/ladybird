@@ -8175,6 +8175,20 @@ index 021401d00e..f84b5285d1 100644
              Ex::RayQueryGetIntersection {
                  ref mut query,
                  committed: _,
+diff --git a/naga/src/compact/mod.rs b/naga/src/compact/mod.rs
+index 4974cea96b..2be5f60621 100644
+--- a/naga/src/compact/mod.rs
++++ b/naga/src/compact/mod.rs
+@@ -482,7 +482,8 @@ impl<'module> ModuleTracer<'module> {
+             previous = core::cmp::max(
+                 previous,
+                 match ty.inner {
+-                    crate::TypeInner::Array { size, .. }
++                    crate::TypeInner::Buffer { size, .. }
++                    | crate::TypeInner::Array { size, .. }
+                     | crate::TypeInner::BindingArray { size, .. } => match size {
+                         crate::ArraySize::Constant(_) | crate::ArraySize::Dynamic => None,
+                         crate::ArraySize::Pending(handle) => self.module.overrides[handle].init,
 diff --git a/naga/src/compact/statements.rs b/naga/src/compact/statements.rs
 index 4b9dd13c89..077fd437d2 100644
 --- a/naga/src/compact/statements.rs
@@ -14266,7 +14280,7 @@ index d772bf04f9..361988d1c8 100644
 +    }
 +}
 diff --git a/naga/src/valid/type.rs b/naga/src/valid/type.rs
-index b78a18c51b..9cd72a9382 100644
+index b78a18c51b..5cacd9b031 100644
 --- a/naga/src/valid/type.rs
 +++ b/naga/src/valid/type.rs
 @@ -86,7 +86,9 @@ pub enum Disalignment {
@@ -14280,10 +14294,12 @@ index b78a18c51b..9cd72a9382 100644
      MemberOffset {
          index: u32,
          offset: u32,
-@@ -118,6 +120,10 @@ pub enum TypeError {
+@@ -118,6 +120,12 @@ pub enum TypeError {
          base: Handle<crate::Type>,
          space: crate::AddressSpace,
      },
++    #[error("Override-sized buffer types cannot be pointed to in the `{0:?}` address space")]
++    OverrideSizedBufferPointer(crate::AddressSpace),
 +    #[error(
 +        "Atomic types may only be pointed to in the `workgroup` or read-write `storage` address space, not `{0:?}`"
 +    )]
@@ -14291,7 +14307,7 @@ index b78a18c51b..9cd72a9382 100644
      #[error("Expected data type, found {0:?}")]
      InvalidData(Handle<crate::Type>),
      #[error("Base type {0:?} for the array is invalid")]
-@@ -223,19 +229,12 @@ fn check_member_layout(
+@@ -223,19 +231,12 @@ fn check_member_layout(
  /// user-defined function, return `TypeFlags::ARGUMENT`. Otherwise, return
  /// `TypeFlags::empty()`.
  ///
@@ -14316,7 +14332,7 @@ index b78a18c51b..9cd72a9382 100644
  }
  
  #[derive(Clone, Debug)]
-@@ -288,7 +287,7 @@ impl super::Validator {
+@@ -288,7 +289,7 @@ impl super::Validator {
          &self,
          scalar: crate::Scalar,
      ) -> Result<ImmediateCompatibility, WidthError> {
@@ -14325,7 +14341,7 @@ index b78a18c51b..9cd72a9382 100644
          let good = match scalar.kind {
              crate::ScalarKind::Bool => scalar.width == crate::BOOL_WIDTH,
              crate::ScalarKind::Float => match scalar.width {
-@@ -309,8 +308,6 @@ impl super::Validator {
+@@ -309,8 +310,6 @@ impl super::Validator {
                          });
                      }
  
@@ -14334,10 +14350,21 @@ index b78a18c51b..9cd72a9382 100644
                      true
                  }
                  _ => scalar.width == 4,
-@@ -491,8 +488,21 @@ impl super::Validator {
+@@ -491,8 +490,32 @@ impl super::Validator {
              Ti::Pointer { base, space } => {
                  use crate::AddressSpace as As;
  
++                let override_sized_buffer = matches!(
++                    gctx.types[base].inner,
++                    Ti::Buffer {
++                        size: crate::ArraySize::Pending(_),
++                        ..
++                    }
++                );
++                if override_sized_buffer && matches!(space, As::Uniform | As::Storage { .. }) {
++                    return Err(TypeError::OverrideSizedBufferPointer(space));
++                }
++
 +                if matches!(gctx.types[base].inner, Ti::Atomic(_)) {
 +                    let valid_atomic_space = match space {
 +                        As::WorkGroup => true,
@@ -14357,7 +14384,7 @@ index b78a18c51b..9cd72a9382 100644
                      return Err(TypeError::InvalidPointerBase(base));
                  }
  
-@@ -507,7 +517,7 @@ impl super::Validator {
+@@ -507,7 +530,7 @@ impl super::Validator {
                  //
                  // which would otherwise be permitted, but uncallable. (They
                  // may also present difficulties in code generation).
@@ -14366,7 +14393,7 @@ index b78a18c51b..9cd72a9382 100644
                      match space {
                          As::Storage { .. } => {}
                          _ => {
-@@ -584,9 +594,16 @@ impl super::Validator {
+@@ -584,9 +607,16 @@ impl super::Validator {
                  let general_alignment = base_layout.alignment;
                  let uniform_layout = match base_info.uniform_layout {
                      Ok(base_alignment) => {
@@ -14386,7 +14413,7 @@ index b78a18c51b..9cd72a9382 100644
                          if alignment.is_aligned(stride) {
                              Ok(alignment)
                          } else {
-@@ -660,7 +677,14 @@ impl super::Validator {
+@@ -660,7 +690,14 @@ impl super::Validator {
                          | TypeFlags::CREATION_RESOLVED,
                      Alignment::ONE,
                  );
@@ -14402,7 +14429,7 @@ index b78a18c51b..9cd72a9382 100644
  
                  let mut min_offset = 0;
                  let mut prev_struct_data: Option<(u32, u32)> = None;
-@@ -771,20 +795,22 @@ impl super::Validator {
+@@ -771,20 +808,22 @@ impl super::Validator {
                      // Validate rule: If a structure member itself has a structure type S,
                      // then the number of bytes between the start of that member and
                      // the start of any following member must be at least roundUp(16, SizeOf(S)).
@@ -14438,7 +14465,7 @@ index b78a18c51b..9cd72a9382 100644
  
                      prev_struct_data = match gctx.types[member.ty].inner {
                          crate::TypeInner::Struct { span, .. } => Some((span, member.offset)),
-@@ -965,6 +991,26 @@ impl super::Validator {
+@@ -965,6 +1004,26 @@ impl super::Validator {
  
                  TypeInfo::new(base_info.flags & type_info_mask, Alignment::ONE)
              }
