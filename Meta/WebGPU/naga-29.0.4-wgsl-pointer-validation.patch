@@ -1080,10 +1080,44 @@ index 4023024..1b2347d 100644
      Loop {
          body: Block<'a>,
 diff --git a/src/front/wgsl/parse/lexer.rs b/src/front/wgsl/parse/lexer.rs
-index e11d181..f560a24 100644
+index e11d181..35542f5 100644
 --- a/src/front/wgsl/parse/lexer.rs
 +++ b/src/front/wgsl/parse/lexer.rs
-@@ -777,11 +777,9 @@ fn test_numbers() {
+@@ -301,6 +301,12 @@ fn consume_token(
+                     let doc_comment_end = input_chars
+                         .find_map(|(index, c)| is_comment_end(c).then_some(index))
+                         .unwrap_or(input.len());
++                    if let Some((index, _)) = input[..doc_comment_end]
++                        .char_indices()
++                        .find(|(_, c)| *c == '\0')
++                    {
++                        return (Token::Unknown('\0'), &input[index + 1..]);
++                    }
+                     let token = match chars.next() {
+                         Some('/') if !ignore_doc_comments => {
+                             Token::DocComment(&input[..doc_comment_end])
+@@ -329,7 +335,10 @@ fn consume_token(
+                     let mut depth = 1;
+                     let mut prev = next_c;
+ 
+-                    for c in &mut chars {
++                    while let Some(c) = chars.next() {
++                        if c == '\0' {
++                            return (Token::Unknown('\0'), chars.as_str());
++                        }
+                         match (prev, c) {
+                             (Some('*'), '/') => {
+                                 prev = None;
+@@ -360,7 +369,7 @@ fn consume_token(
+                         }
+                     }
+ 
+-                    (Token::End, "")
++                    (Token::Unknown('/'), og_chars)
+                 }
+                 Some('=') => (Token::AssignmentOperation(cur), chars.as_str()),
+                 _ => (Token::Operation(cur), og_chars),
+@@ -777,11 +786,9 @@ fn test_numbers() {
              Token::Number(Ok(Number::AbstractFloat(43.75))),
              Token::Number(Ok(Number::F32(16.))),
              Token::Number(Ok(Number::AbstractFloat(0.1875))),
@@ -1097,7 +1131,7 @@ index e11d181..f560a24 100644
          ],
      );
  
-@@ -896,6 +894,16 @@ fn test_numbers() {
+@@ -896,6 +903,16 @@ fn test_numbers() {
              Token::Number(Err(NumberError::NotRepresentable)),
          ],
      );

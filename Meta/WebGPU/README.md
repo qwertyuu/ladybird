@@ -109,8 +109,9 @@ blocks, and applies them to uniformity diagnostics. Fragment-stage derivative
 uniformity checks are enabled. Filter inheritance through function calls uses
 the callee's diagnostic scope. On Windows, focused CTS runs pass
 `valid_locations` (68/68) and `diagnostic_scoping` (18/18). The broad parse
-family reports 3,308 pass, 23 failures, and 3 feature skips, down from 3,141
+family reports 3,310 pass, 21 failures, and 3 feature skips, down from 3,141
 pass and 190 failures in the earlier run documented above. Exact hexadecimal
-`f16` literals are now parsed and checked for exact representability. Remaining
+`f16` literals are now parsed and checked for exact representability. NUL
+characters in comments and unterminated block comments are rejected. Remaining
 parser failures are in unrelated WGSL language features and malformed-input handling;
 full WebGPU/WGSL conformance remains in progress.
