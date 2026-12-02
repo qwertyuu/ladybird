@@ -113,7 +113,7 @@ Additional WGSL CTS status (Ladybird, Windows, wgpu-native 29.0.4):
 - `expression`: 23,622 pass, 10,549 feature-dependent skips, 1,084 failures.
 - `parse`: 3,141 pass, 3 skips, 190 failures.
 
-The statement failures identify missing WGSL ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§9.7 behavior analysis in Naga,
+The statement failures identify missing WGSL ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§9.7 behavior analysis in Naga,
 including function/loop behavior propagation and `continue` declarations used
 by a loop's `continuing` block. This is tracked upstream in
 [gfx-rs/wgpu#9501](https://github.com/gfx-rs/wgpu/issues/9501) and
