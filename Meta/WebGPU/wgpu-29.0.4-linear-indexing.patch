@@ -5413,7 +5413,7 @@ index ea3e43e3dd..381c0cf1d8 100644
              Ok(num) => Ok(Number::F32(num)),
              // can only be ParseHexfErrorKind::Inexact but we can't check since it's private
 diff --git a/naga/src/front/wgsl/tests.rs b/naga/src/front/wgsl/tests.rs
-index c94ea1d0ae..4672b48abb 100644
+index c94ea1d0ae..543bbaf56e 100644
 --- a/naga/src/front/wgsl/tests.rs
 +++ b/naga/src/front/wgsl/tests.rs
 @@ -28,6 +28,82 @@ fn parse_types() {
@@ -5515,7 +5515,7 @@ index c94ea1d0ae..4672b48abb 100644
      parse_str(
          "
          @group(0) @binding(0)
-@@ -801,52 +877,784 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
+@@ -801,52 +877,802 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
          );
      }
 
@@ -5959,6 +5959,24 @@ index c94ea1d0ae..4672b48abb 100644
 +            assert!(words
 +                .iter()
 +                .any(|word| (word & 0xffff) == spirv::Op::CompositeConstruct as u32));
++            assert!(words
++                .iter()
++                .any(|word| (word & 0xffff) == spirv::Op::ArrayLength as u32));
++            assert!(words
++                .iter()
++                .any(|word| (word & 0xffff) == spirv::Op::ULessThanEqual as u32));
++            let round_tripped = crate::front::spv::Frontend::new(
++                words.iter().copied(),
++                &crate::front::spv::Options::default(),
++            )
++            .parse()
++            .unwrap();
++            crate::valid::Validator::new(
++                crate::valid::ValidationFlags::all(),
++                crate::valid::Capabilities::all(),
++            )
++            .validate(&round_tripped)
++            .unwrap();
 +        }
 +
 +        #[cfg(feature = "spv-out")]
@@ -6336,7 +6354,7 @@ index c94ea1d0ae..4672b48abb 100644
      mod directive_conflict {
          use crate::front::wgsl::assert_parse_err;
 
-@@ -1113,3 +1921,4 @@ error: `bitcast` needs a template argument specified: `T`, a type
+@@ -1113,3 +1939,4 @@ error: `bitcast` needs a template argument specified: `T`, a type
          );
      }
  }
