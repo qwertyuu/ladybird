@@ -1,4 +1,4 @@
-diff --git a/naga/src/back/dot/mod.rs b/naga/src/back/dot/mod.rs
+﻿diff --git a/naga/src/back/dot/mod.rs b/naga/src/back/dot/mod.rs
 index 9c617a3b..920e4842 100644
 --- a/naga/src/back/dot/mod.rs
 +++ b/naga/src/back/dot/mod.rs
@@ -3518,7 +3518,7 @@ index d772bf04..4de121a3 100644
 +    }
 +}
 diff --git a/naga/src/valid/type.rs b/naga/src/valid/type.rs
-index b78a18c5..3e7fd37d 100644
+index b78a18c5..6df76172 100644
 --- a/naga/src/valid/type.rs
 +++ b/naga/src/valid/type.rs
 @@ -118,6 +118,8 @@ pub enum TypeError {
@@ -3555,7 +3555,25 @@ index b78a18c5..3e7fd37d 100644
  }
  
  #[derive(Clone, Debug)]
-@@ -491,6 +486,18 @@ impl super::Validator {
+@@ -288,7 +283,7 @@ impl super::Validator {
+         &self,
+         scalar: crate::Scalar,
+     ) -> Result<ImmediateCompatibility, WidthError> {
+-        let mut immediates_compatibility = Ok(());
++        let immediates_compatibility = Ok(());
+         let good = match scalar.kind {
+             crate::ScalarKind::Bool => scalar.width == crate::BOOL_WIDTH,
+             crate::ScalarKind::Float => match scalar.width {
+@@ -309,8 +304,6 @@ impl super::Validator {
+                         });
+                     }
+ 
+-                    immediates_compatibility = Err(ImmediateError::InvalidScalar(scalar));
+-
+                     true
+                 }
+                 _ => scalar.width == 4,
+@@ -491,6 +484,18 @@ impl super::Validator {
              Ti::Pointer { base, space } => {
                  use crate::AddressSpace as As;
  
@@ -3574,7 +3592,7 @@ index b78a18c5..3e7fd37d 100644
                  let base_info = &self.types[base.index()];
                  if !base_info.flags.contains(TypeFlags::DATA) {
                      return Err(TypeError::InvalidPointerBase(base));
-@@ -584,9 +591,16 @@ impl super::Validator {
+@@ -584,9 +589,16 @@ impl super::Validator {
                  let general_alignment = base_layout.alignment;
                  let uniform_layout = match base_info.uniform_layout {
                      Ok(base_alignment) => {
@@ -3594,7 +3612,7 @@ index b78a18c5..3e7fd37d 100644
                          if alignment.is_aligned(stride) {
                              Ok(alignment)
                          } else {
-@@ -660,7 +674,14 @@ impl super::Validator {
+@@ -660,7 +672,14 @@ impl super::Validator {
                          | TypeFlags::CREATION_RESOLVED,
                      Alignment::ONE,
                  );
@@ -3610,7 +3628,7 @@ index b78a18c5..3e7fd37d 100644
  
                  let mut min_offset = 0;
                  let mut prev_struct_data: Option<(u32, u32)> = None;
-@@ -771,20 +792,22 @@ impl super::Validator {
+@@ -771,20 +790,22 @@ impl super::Validator {
                      // Validate rule: If a structure member itself has a structure type S,
                      // then the number of bytes between the start of that member and
                      // the start of any following member must be at least roundUp(16, SizeOf(S)).
@@ -3646,6 +3664,26 @@ index b78a18c5..3e7fd37d 100644
  
                      prev_struct_data = match gctx.types[member.ty].inner {
                          crate::TypeInner::Struct { span, .. } => Some((span, member.offset)),
+diff --git a/naga/tests/naga/wgsl_errors.rs b/naga/tests/naga/wgsl_errors.rs
+index d0ffd36d..9d4c618c 100644
+--- a/naga/tests/naga/wgsl_errors.rs
++++ b/naga/tests/naga/wgsl_errors.rs
+@@ -1398,14 +1398,7 @@ fn float16_in_immediate() {
+         "enable f16; var<immediate> input: mat4x4<f16>;",
+         "enable f16; struct S { a: f16 }; var<immediate> input: S;",
+         "enable f16; struct S1 { a: f16 }; struct S2 { a : S1 } var<immediate> input: S2;":
+-        Err(naga::valid::ValidationError::GlobalVariable {
+-            source: naga::valid::GlobalVariableError::InvalidImmediateType(
+-                naga::valid::ImmediateError::InvalidScalar(
+-                    naga::Scalar::F16
+-                )
+-            ),
+-            ..
+-        }),
++        Ok(_),
+         naga::valid::Capabilities::SHADER_FLOAT16 | naga::valid::Capabilities::IMMEDIATES
+     }
+ }
 diff --git a/wgpu-core/src/command/compute.rs b/wgpu-core/src/command/compute.rs
 index 7ae15dd5..048d5e63 100644
 --- a/wgpu-core/src/command/compute.rs

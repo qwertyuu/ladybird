@@ -60,9 +60,7 @@ new built-ins passes the stage, input/output, and type matrices; the only skip
 is the CTS-defined vertex-output-without-a-struct case. CTS
 `have_all_language_features` now passes `uniform_buffer_standard_layout`, and
 the full `layout_constraints` group plus all uniform-address-space
-`required_alignment` cases pass. The broader `required_alignment` run still has
-three unrelated failures for `f16` in the immediate address space; CTS has no
-skip for those cases.
+`required_alignment` cases pass. The broader `required_alignment` run initially exposed three failures for `f16` in the immediate address space. Naga now accepts these WGSL-conformant types, and the complete browser CTS group passes 36/36.
 
 `wgpu-native-compilation-info.patch` implements
 `wgpuShaderModuleGetCompilationInfo` and retains Naga WGSL parsing and
