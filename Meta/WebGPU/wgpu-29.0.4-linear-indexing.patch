@@ -13910,10 +13910,22 @@ index d26dae86a3..fee389d0dd 100644
  
      pub fn wgpu_render_bundle_set_index_buffer(
 diff --git a/wgpu-core/src/command/compute.rs b/wgpu-core/src/command/compute.rs
-index 7ae15dd535..048d5e632b 100644
+index 7ae15dd535..f6a7525008 100644
 --- a/wgpu-core/src/command/compute.rs
 +++ b/wgpu-core/src/command/compute.rs
-@@ -127,6 +127,8 @@ pub enum DispatchError {
+@@ -17,7 +17,10 @@ use crate::{
+         memory_init::{fixup_discarded_surfaces, SurfacesInDiscardState},
+         pass::{self, flush_bindings_helper},
+         pass_base, pass_try,
+-        query::{end_pipeline_statistics_query, validate_and_begin_pipeline_statistics_query},
++        query::{
++            end_pipeline_statistics_query, record_pass_timestamp_writes,
++            validate_and_begin_pipeline_statistics_query,
++        },
+         ArcCommand, ArcPassTimestampWrites, BasePass, BindGroupStateChange, CommandEncoder,
+         CommandEncoderError, DebugGroupError, EncoderStateError, InnerCommandEncoder, MapPassErr,
+         PassErrorScope, PassStateError, PassTimestampWrites, QueryUseError, StateChange,
+@@ -127,6 +130,8 @@ pub enum DispatchError {
          "Each current dispatch group size dimension ({current:?}) must be less or equal to {limit}"
      )]
      InvalidGroupSize { current: [u32; 3], limit: u32 },
@@ -13922,7 +13934,7 @@ index 7ae15dd535..048d5e632b 100644
      #[error(transparent)]
      BindingSizeTooSmall(#[from] LateMinBufferBindingSizeMismatch),
  }
-@@ -508,6 +510,31 @@ impl Global {
+@@ -508,6 +513,31 @@ impl Global {
      }
  }
  
@@ -13954,7 +13966,47 @@ index 7ae15dd535..048d5e632b 100644
  pub(super) fn encode_compute_pass(
      parent_state: &mut EncodingState<InnerCommandEncoder>,
      mut base: BasePass<ArcComputeCommand, Infallible>,
-@@ -855,12 +882,50 @@ fn dispatch(state: &mut State, groups: [u32; 3]) -> Result<(), ComputePassErrorI
+@@ -546,6 +576,8 @@ pub(super) fn encode_compute_pass(
+                 indirect_draw_validation_resources: parent_state.indirect_draw_validation_resources,
+                 snatch_guard: parent_state.snatch_guard,
+                 debug_scope_depth: &mut debug_scope_depth,
++                query_set_writes: parent_state.query_set_writes,
++                deferred_query_set_resolves: parent_state.deferred_query_set_resolves,
+             },
+             binder: Binder::new(),
+             temp_offsets: Vec::new(),
+@@ -582,6 +614,8 @@ pub(super) fn encode_compute_pass(
+         if let Some(tw) = timestamp_writes.take() {
+             tw.query_set.same_device(device).map_pass_err(pass_scope)?;
+ 
++            record_pass_timestamp_writes(&tw, state.pass.base.query_set_writes);
++
+             let query_set = state
+                 .pass
+                 .base
+@@ -726,7 +760,11 @@ pub(super) fn encode_compute_pass(
+             }
+             ArcComputeCommand::EndPipelineStatisticsQuery => {
+                 let scope = PassErrorScope::EndPipelineStatisticsQuery;
+-                end_pipeline_statistics_query(state.pass.base.raw_encoder, &mut state.active_query)
++                end_pipeline_statistics_query(
++                    state.pass.base.raw_encoder,
++                    &mut state.active_query,
++                    state.pass.base.query_set_writes,
++                )
+                     .map_pass_err(scope)?;
+             }
+         }
+@@ -781,7 +819,7 @@ pub(super) fn encode_compute_pass(
+     // Close the command encoder, and swap it with the previous.
+     parent_state
+         .raw_encoder
+-        .close_and_swap()
++        .close_and_swap(parent_state.deferred_query_set_resolves)
+         .map_pass_err(pass_scope)?;
+ 
+     Ok(())
+@@ -855,12 +893,50 @@ fn dispatch(state: &mut State, groups: [u32; 3]) -> Result<(), ComputePassErrorI
          ));
      }
  
@@ -14005,7 +14057,7 @@ index 7ae15dd535..048d5e632b 100644
  fn dispatch_indirect(
      state: &mut State,
      device: &Arc<Device>,
-@@ -910,6 +975,7 @@ fn dispatch_indirect(
+@@ -910,6 +986,7 @@ fn dispatch_indirect(
              &state.pass.base.device.limits,
              offset,
              buffer.size,
@@ -14013,7 +14065,7 @@ index 7ae15dd535..048d5e632b 100644
          );
  
          unsafe {
-@@ -924,7 +990,7 @@ fn dispatch_indirect(
+@@ -924,7 +1001,7 @@ fn dispatch_indirect(
              state.pass.base.raw_encoder.set_immediates(
                  params.pipeline_layout,
                  0,
@@ -14041,11 +14093,534 @@ index 642ba95c60..89b0365652 100644
  }
  
  impl WebGpuError for DrawError {
+diff --git a/wgpu-core/src/command/encoder.rs b/wgpu-core/src/command/encoder.rs
+index 19222c6e3a..a0cf3655a0 100644
+--- a/wgpu-core/src/command/encoder.rs
++++ b/wgpu-core/src/command/encoder.rs
+@@ -1,7 +1,10 @@
+ use alloc::{sync::Arc, vec::Vec};
+ 
+ use crate::{
+-    command::memory_init::CommandBufferTextureMemoryActions,
++    command::{
++        memory_init::CommandBufferTextureMemoryActions,
++        query::{DeferredQuerySetResolve, QuerySetWrites},
++    },
+     device::{queue::TempResource, Device},
+     init_tracker::BufferInitTrackerAction,
+     ray_tracing::AsAction,
+@@ -50,4 +53,7 @@ pub(crate) struct EncodingState<'snatch_guard, 'cmd_enc, E: ?Sized = dyn hal::Dy
+     /// When encoding a compute or render pass, this is the depth of debug
+     /// scopes in the pass, not the depth of debug scopes in the parent encoder.
+     pub(crate) debug_scope_depth: &'cmd_enc mut u32,
++
++    pub(crate) query_set_writes: &'cmd_enc mut QuerySetWrites,
++    pub(crate) deferred_query_set_resolves: &'cmd_enc mut Vec<DeferredQuerySetResolve>,
+ }
+diff --git a/wgpu-core/src/command/memory_init.rs b/wgpu-core/src/command/memory_init.rs
+index faca417040..e76b9655bf 100644
+--- a/wgpu-core/src/command/memory_init.rs
++++ b/wgpu-core/src/command/memory_init.rs
+@@ -7,7 +7,7 @@ use core::ops::Range;
+ use hashbrown::hash_map::Entry;
+ 
+ use crate::{
+-    device::Device,
++    device::{Device, DeviceError},
+     init_tracker::*,
+     resource::{DestroyedResourceError, ParentDevice, RawResourceAccess, Texture, Trackable},
+     snatch::SnatchGuard,
+@@ -335,4 +335,74 @@ impl BakedCommands {
+ 
+         Ok(())
+     }
++
++    pub(crate) fn process_deferred_query_set_resolves(
++        &mut self,
++        device: &Device,
++        snatch_guard: &SnatchGuard<'_>,
++    ) -> Result<(), DeviceError> {
++        profiling::scope!("process_deferred_query_set_resolves");
++
++        for mut resolve in self.deferred_query_set_resolves.drain(..).rev() {
++            let raw_dst = resolve.dst_buffer.try_raw(snatch_guard).unwrap();
++            let raw_query_set = resolve.query_set.raw();
++
++            let raw_encoder = self.encoder.open_pass(crate::hal_label(
++                Some("(wgpu internal) Deferred query set resolve"),
++                device.instance_flags,
++            ))?;
++
++            let initialized_slots_guard = resolve.query_set.initialized_slots.lock();
++            let initialized_slots =
++                if let Some(query_set_writes) = resolve.query_set_writes.as_mut() {
++                    query_set_writes.or(&initialized_slots_guard);
++                    &*query_set_writes
++                } else {
++                    &*initialized_slots_guard
++                };
++
++            let mut start = resolve.start_query;
++            while start < resolve.end_query {
++                let is_initialized = initialized_slots[start as usize];
++                let end = (start + 1..resolve.end_query)
++                    .find(|&i| initialized_slots[i as usize] != is_initialized)
++                    .unwrap_or(resolve.end_query);
++
++                let byte_offset = resolve.destination_offset
++                    + (start - resolve.start_query) as u64 * resolve.stride;
++                let byte_len = (end - start) as u64 * resolve.stride;
++
++                if is_initialized {
++                    unsafe {
++                        raw_encoder.copy_query_results(
++                            raw_query_set,
++                            start..end,
++                            raw_dst,
++                            byte_offset,
++                            wgt::BufferSize::new_unchecked(resolve.stride),
++                        );
++                    }
++                } else {
++                    unsafe {
++                        raw_encoder.clear_buffer(raw_dst, byte_offset..byte_offset + byte_len);
++                    }
++                }
++
++                start = end;
++            }
++            drop(initialized_slots_guard);
++
++            self.encoder.close_and_insert_at(resolve.insertion_point)?;
++        }
++
++        // Update query set initialization state.
++        for query_set in &self.trackers.query_sets {
++            if let Some(slots) = self.query_set_writes.get(&query_set.tracker_index()) {
++                let mut initialized = query_set.initialized_slots.lock();
++                initialized.or(slots);
++            }
++        }
++
++        Ok(())
++    }
+ }
+diff --git a/wgpu-core/src/command/mod.rs b/wgpu-core/src/command/mod.rs
+index 9160cdb1e5..bf9f0edf48 100644
+--- a/wgpu-core/src/command/mod.rs
++++ b/wgpu-core/src/command/mod.rs
+@@ -656,14 +656,17 @@ impl InnerCommandEncoder {
+     /// [l]: InnerCommandEncoder::list
+     /// [`transition_buffers`]: hal::CommandEncoder::transition_buffers
+     /// [`transition_textures`]: hal::CommandEncoder::transition_textures
+-    fn close_and_swap(&mut self) -> Result<(), DeviceError> {
+-        assert!(self.is_open);
+-        self.is_open = false;
+-
+-        let new =
+-            unsafe { self.raw.end_encoding() }.map_err(|e| self.device.handle_hal_error(e))?;
+-        self.list.insert(self.list.len() - 1, new);
+-
++    fn close_and_swap(
++        &mut self,
++        deferred_query_set_resolves: &mut [query::DeferredQuerySetResolve],
++    ) -> Result<(), DeviceError> {
++        let insertion_index = self.list.len() - 1;
++        self.close_and_insert_at(insertion_index)?;
++        for resolve in deferred_query_set_resolves {
++            if resolve.insertion_point >= insertion_index {
++                resolve.insertion_point += 1;
++            }
++        }
+         Ok(())
+     }
+ 
+@@ -678,12 +681,16 @@ impl InnerCommandEncoder {
+     ///
+     /// [l]: InnerCommandEncoder::list
+     pub(crate) fn close_and_push_front(&mut self) -> Result<(), DeviceError> {
++        self.close_and_insert_at(0)
++    }
++
++    pub(crate) fn close_and_insert_at(&mut self, index: usize) -> Result<(), DeviceError> {
+         assert!(self.is_open);
+         self.is_open = false;
+ 
+-        let new =
++        let cmd_buf =
+             unsafe { self.raw.end_encoding() }.map_err(|e| self.device.handle_hal_error(e))?;
+-        self.list.insert(0, new);
++        self.list.insert(index, cmd_buf);
+ 
+         Ok(())
+     }
+@@ -806,6 +813,8 @@ pub(crate) struct BakedCommands {
+     pub(crate) indirect_draw_validation_resources: crate::indirect_validation::DrawResources,
+     buffer_memory_init_actions: Vec<BufferInitTrackerAction>,
+     texture_memory_actions: CommandBufferTextureMemoryActions,
++    pub(crate) query_set_writes: query::QuerySetWrites,
++    pub(crate) deferred_query_set_resolves: Vec<query::DeferredQuerySetResolve>,
+ }
+ 
+ /// The mutable state of a [`CommandBuffer`].
+@@ -839,6 +848,11 @@ pub struct CommandBufferMutable {
+     /// with integer pointers, and moves them into `trace_commands`.
+     #[cfg(feature = "trace")]
+     pub(crate) trace_commands: Option<Vec<Command<PointerReferences>>>,
++
++    /// Tracks which query slots have been written by commands in this encoder.
++    pub(crate) query_set_writes: query::QuerySetWrites,
++    /// Query set resolves that had to be deferred to submit time.
++    pub(crate) deferred_query_set_resolves: Vec<query::DeferredQuerySetResolve>,
+ }
+ 
+ impl CommandBufferMutable {
+@@ -850,6 +864,8 @@ impl CommandBufferMutable {
+             indirect_draw_validation_resources: self.indirect_draw_validation_resources,
+             buffer_memory_init_actions: self.buffer_memory_init_actions,
+             texture_memory_actions: self.texture_memory_actions,
++            query_set_writes: self.query_set_writes,
++            deferred_query_set_resolves: self.deferred_query_set_resolves,
+         }
+     }
+ }
+@@ -905,6 +921,8 @@ impl CommandEncoder {
+                     indirect_draw_validation_resources:
+                         crate::indirect_validation::DrawResources::new(device.clone()),
+                     commands: Vec::new(),
++                    query_set_writes: Default::default(),
++                    deferred_query_set_resolves: Default::default(),
+                     #[cfg(feature = "trace")]
+                     trace_commands: if device.trace.lock().is_some() {
+                         Some(Vec::new())
+@@ -1033,12 +1051,15 @@ impl CommandEncoder {
+         for command in commands {
+             if matches!(
+                 command,
+-                ArcCommand::RunRenderPass { .. } | ArcCommand::RunComputePass { .. }
++                ArcCommand::RunRenderPass { .. }
++                    | ArcCommand::RunComputePass { .. }
++                    | ArcCommand::ResolveQuerySet { .. }
+             ) {
+                 // Compute passes and render passes can accept either an
+-                // open or closed encoder. This state object holds an
+-                // `InnerCommandEncoder`. See the documentation of
+-                // [`EncodingState`].
++                // open or closed encoder. Resolving query sets needs to
++                // potentially close and open the encoder. This state
++                // object holds an `InnerCommandEncoder`. See the
++                // documentation of [`EncodingState`].
+                 let mut state = EncodingState {
+                     device,
+                     raw_encoder: &mut cmd_buf_data.encoder,
+@@ -1051,6 +1072,8 @@ impl CommandEncoder {
+                         .indirect_draw_validation_resources,
+                     snatch_guard: &snatch_guard,
+                     debug_scope_depth: &mut debug_scope_depth,
++                    query_set_writes: &mut cmd_buf_data.query_set_writes,
++                    deferred_query_set_resolves: &mut cmd_buf_data.deferred_query_set_resolves,
+                 };
+ 
+                 match command {
+@@ -1104,6 +1127,22 @@ impl CommandEncoder {
+                         }
+                         res?;
+                     }
++                    ArcCommand::ResolveQuerySet {
++                        query_set,
++                        start_query,
++                        query_count,
++                        destination,
++                        destination_offset,
++                    } => {
++                        query::resolve_query_set(
++                            &mut state,
++                            query_set,
++                            start_query,
++                            query_count,
++                            destination,
++                            destination_offset,
++                        )?;
++                    }
+                     _ => unreachable!(),
+                 }
+             } else {
+@@ -1125,6 +1164,8 @@ impl CommandEncoder {
+                         .indirect_draw_validation_resources,
+                     snatch_guard: &snatch_guard,
+                     debug_scope_depth: &mut debug_scope_depth,
++                    query_set_writes: &mut cmd_buf_data.query_set_writes,
++                    deferred_query_set_resolves: &mut cmd_buf_data.deferred_query_set_resolves,
+                 };
+                 match command {
+                     ArcCommand::CopyBufferToBuffer {
+@@ -1162,22 +1203,6 @@ impl CommandEncoder {
+                     } => {
+                         query::write_timestamp(&mut state, query_set, query_index)?;
+                     }
+-                    ArcCommand::ResolveQuerySet {
+-                        query_set,
+-                        start_query,
+-                        query_count,
+-                        destination,
+-                        destination_offset,
+-                    } => {
+-                        query::resolve_query_set(
+-                            &mut state,
+-                            query_set,
+-                            start_query,
+-                            query_count,
+-                            destination,
+-                            destination_offset,
+-                        )?;
+-                    }
+                     ArcCommand::PushDebugGroup(label) => {
+                         push_debug_group(&mut state, &label)?;
+                     }
+@@ -1200,7 +1225,9 @@ impl CommandEncoder {
+                             texture_transitions,
+                         )?;
+                     }
+-                    ArcCommand::RunComputePass { .. } | ArcCommand::RunRenderPass { .. } => {
++                    ArcCommand::RunComputePass { .. }
++                    | ArcCommand::RunRenderPass { .. }
++                    | ArcCommand::ResolveQuerySet { .. } => {
+                         unreachable!()
+                     }
+                 }
+diff --git a/wgpu-core/src/command/pass.rs b/wgpu-core/src/command/pass.rs
+index 67ba4ba6db..a0d07100ee 100644
+--- a/wgpu-core/src/command/pass.rs
++++ b/wgpu-core/src/command/pass.rs
+@@ -306,6 +306,7 @@ where
+         state.base.raw_encoder,
+         query_index,
+         pending_query_resets,
++        state.base.query_set_writes,
+     )?;
+     Ok(())
+ }
+diff --git a/wgpu-core/src/command/query.rs b/wgpu-core/src/command/query.rs
+index b9a69e9b7a..5cf62817b1 100644
+--- a/wgpu-core/src/command/query.rs
++++ b/wgpu-core/src/command/query.rs
+@@ -1,8 +1,9 @@
+ use alloc::{sync::Arc, vec, vec::Vec};
++use bit_vec::BitVec;
+ use core::{iter, mem};
+ 
+ use crate::{
+-    command::{encoder::EncodingState, ArcCommand, EncoderStateError},
++    command::{encoder::EncodingState, ArcCommand, EncoderStateError, InnerCommandEncoder},
+     device::{Device, DeviceError, MissingFeatures},
+     global::Global,
+     id,
+@@ -20,6 +21,48 @@ use wgt::{
+     BufferAddress,
+ };
+ 
++pub(crate) struct DeferredQuerySetResolve {
++    pub(crate) query_set: Arc<QuerySet>,
++    pub(crate) query_set_writes: Option<BitVec>,
++    pub(crate) start_query: u32,
++    pub(crate) end_query: u32,
++    pub(crate) dst_buffer: Arc<Buffer>,
++    pub(crate) destination_offset: BufferAddress,
++    /// Bytes per query slot in the destination buffer
++    /// (accounts for pipeline-statistics element count * `QUERY_SIZE`).
++    pub(crate) stride: u64,
++    /// Index into [`InnerCommandEncoder::list`] at which a new command buffer
++    /// for the resolve operation must be inserted at submit time so that it
++    /// executes at exactly the position it was recorded.
++    pub(crate) insertion_point: usize,
++}
++
++pub(crate) type QuerySetWrites = FastHashMap<TrackerIndex, BitVec>;
++
++pub(super) fn record_pass_timestamp_writes(
++    tw: &crate::command::ArcPassTimestampWrites,
++    query_set_writes: &mut QuerySetWrites,
++) {
++    for index in tw
++        .beginning_of_pass_write_index
++        .into_iter()
++        .chain(tw.end_of_pass_write_index)
++    {
++        record_query_write(query_set_writes, &tw.query_set, index);
++    }
++}
++
++pub(crate) fn record_query_write(
++    query_set_writes: &mut QuerySetWrites,
++    query_set: &Arc<QuerySet>,
++    slot_index: u32,
++) {
++    query_set_writes
++        .entry(query_set.tracker_index())
++        .or_insert_with(|| BitVec::from_elem(query_set.desc.count as usize, false))
++        .set(slot_index as usize, true);
++}
++
+ #[derive(Debug)]
+ pub(crate) struct QueryResetMap {
+     map: FastHashMap<TrackerIndex, (Vec<bool>, Arc<QuerySet>)>,
+@@ -243,6 +286,7 @@ impl QuerySet {
+         raw_encoder: &mut dyn hal::DynCommandEncoder,
+         query_index: u32,
+         reset_state: Option<&mut QueryResetMap>,
++        query_set_writes: &mut QuerySetWrites,
+     ) -> Result<(), QueryUseError> {
+         let needs_reset = reset_state.is_none();
+         self.validate_query(SimplifiedQueryType::Timestamp, query_index, reset_state)?;
+@@ -255,6 +299,8 @@ impl QuerySet {
+             raw_encoder.write_timestamp(self.raw(), query_index);
+         }
+ 
++        record_query_write(query_set_writes, self, query_index);
++
+         Ok(())
+     }
+ }
+@@ -294,9 +340,11 @@ pub(super) fn validate_and_begin_occlusion_query(
+ pub(super) fn end_occlusion_query(
+     raw_encoder: &mut dyn hal::DynCommandEncoder,
+     active_query: &mut Option<(Arc<QuerySet>, u32)>,
++    query_set_writes: &mut QuerySetWrites,
+ ) -> Result<(), QueryUseError> {
+     if let Some((query_set, query_index)) = active_query.take() {
+         unsafe { raw_encoder.end_query(query_set.raw(), query_index) };
++        record_query_write(query_set_writes, &query_set, query_index);
+         Ok(())
+     } else {
+         Err(QueryUseError::AlreadyStopped)
+@@ -345,9 +393,11 @@ pub(super) fn validate_and_begin_pipeline_statistics_query(
+ pub(super) fn end_pipeline_statistics_query(
+     raw_encoder: &mut dyn hal::DynCommandEncoder,
+     active_query: &mut Option<(Arc<QuerySet>, u32)>,
++    query_set_writes: &mut QuerySetWrites,
+ ) -> Result<(), QueryUseError> {
+     if let Some((query_set, query_index)) = active_query.take() {
+         unsafe { raw_encoder.end_query(query_set.raw(), query_index) };
++        record_query_write(query_set_writes, &query_set, query_index);
+         Ok(())
+     } else {
+         Err(QueryUseError::AlreadyStopped)
+@@ -411,7 +461,12 @@ pub(super) fn write_timestamp(
+ 
+     query_set.same_device(state.device)?;
+ 
+-    query_set.validate_and_write_timestamp(state.raw_encoder, query_index, None)?;
++    query_set.validate_and_write_timestamp(
++        state.raw_encoder,
++        query_index,
++        None,
++        state.query_set_writes,
++    )?;
+ 
+     state.tracker.query_sets.insert_single(query_set);
+ 
+@@ -419,7 +474,7 @@ pub(super) fn write_timestamp(
+ }
+ 
+ pub(super) fn resolve_query_set(
+-    state: &mut EncodingState,
++    state: &mut EncodingState<'_, '_, InnerCommandEncoder>,
+     query_set: Arc<QuerySet>,
+     start_query: u32,
+     query_count: u32,
+@@ -482,7 +537,8 @@ pub(super) fn resolve_query_set(
+             bytes_used,
+         })?;
+ 
+-    // TODO(https://github.com/gfx-rs/wgpu/issues/3993): Need to track initialization state.
++    state.tracker.query_sets.insert_single(query_set.clone());
++
+     state
+         .buffer_memory_init_actions
+         .extend(dst_buffer.initialization_status.read().create_action(
+@@ -491,23 +547,47 @@ pub(super) fn resolve_query_set(
+             MemoryInitKind::ImplicitlyInitialized,
+         ));
+ 
++    let raw_encoder = state.raw_encoder.open_if_closed()?;
+     let raw_dst_buffer = dst_buffer.try_raw(state.snatch_guard)?;
+-    unsafe {
+-        state.raw_encoder.transition_buffers(dst_barrier.as_slice());
+-        state.raw_encoder.copy_query_results(
+-            query_set.raw(),
+-            start_query..end_query,
+-            raw_dst_buffer,
+-            destination_offset,
+-            wgt::BufferSize::new_unchecked(stride as u64),
+-        );
++    unsafe { raw_encoder.transition_buffers(dst_barrier.as_slice()) };
++
++    let query_set_writes = state.query_set_writes.get(&query_set.tracker_index());
++    let all_written = query_set_writes
++        .is_some_and(|slots| (start_query..end_query).all(|i| slots[i as usize]));
++
++    if all_written {
++        unsafe {
++            raw_encoder.copy_query_results(
++                query_set.raw(),
++                start_query..end_query,
++                raw_dst_buffer,
++                destination_offset,
++                wgt::BufferSize::new_unchecked(stride as u64),
++            );
++        }
++    } else {
++        state.raw_encoder.close_if_open()?;
++        let insertion_point = state.raw_encoder.list.len();
++        state
++            .deferred_query_set_resolves
++            .push(DeferredQuerySetResolve {
++                query_set: query_set.clone(),
++                query_set_writes: query_set_writes.cloned(),
++                start_query,
++                end_query,
++                dst_buffer: dst_buffer.clone(),
++                destination_offset,
++                stride: stride as u64,
++                insertion_point,
++            });
+     }
+ 
+     if matches!(query_set.desc.ty, wgt::QueryType::Timestamp) {
++        let raw_encoder = state.raw_encoder.open_if_closed()?;
+         // Timestamp normalization is only needed for timestamps.
+         state.device.timestamp_normalizer.get().unwrap().normalize(
+             state.snatch_guard,
+-            state.raw_encoder,
++            raw_encoder,
+             &mut state.tracker.buffers,
+             dst_buffer
+                 .timestamp_normalization_bind_group
+@@ -519,7 +599,5 @@ pub(super) fn resolve_query_set(
+         );
+     }
+ 
+-    state.tracker.query_sets.insert_single(query_set);
+-
+     Ok(())
+ }
 diff --git a/wgpu-core/src/command/render.rs b/wgpu-core/src/command/render.rs
-index 0af7634028..e9c4e7f154 100644
+index 0af7634028..262cb5fa7b 100644
 --- a/wgpu-core/src/command/render.rs
 +++ b/wgpu-core/src/command/render.rs
-@@ -423,6 +423,9 @@ impl VertexLimits {
+@@ -19,8 +19,9 @@ use crate::{
+         pass::{self, flush_bindings_helper},
+         pass_base, pass_try,
+         query::{
+-            end_occlusion_query, end_pipeline_statistics_query, validate_and_begin_occlusion_query,
+-            validate_and_begin_pipeline_statistics_query, QueryResetMap,
++            end_occlusion_query, end_pipeline_statistics_query, record_pass_timestamp_writes,
++            validate_and_begin_occlusion_query, validate_and_begin_pipeline_statistics_query,
++            QueryResetMap, QuerySetWrites,
+         },
+         render_command::ArcRenderCommand,
+         ArcCommand, ArcPassTimestampWrites, BasePass, BindGroupStateChange,
+@@ -423,6 +424,9 @@ impl VertexLimits {
          let mut instance_limit_slot = 0;
  
          for (idx, (buffer_size, step)) in buffer_sizes.zip(pipeline_steps).enumerate() {
@@ -14055,7 +14630,7 @@ index 0af7634028..e9c4e7f154 100644
              let Some(buffer_size) = buffer_size else {
                  // Missing required vertex buffer
                  return Self::default();
-@@ -543,17 +546,38 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
+@@ -543,17 +547,38 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
              }
  
              // Determine how many vertex buffers have already been bound
@@ -14099,7 +14674,41 @@ index 0af7634028..e9c4e7f154 100644
                  });
              }
  
-@@ -2022,6 +2046,10 @@ pub(super) fn encode_render_pass(
+@@ -997,6 +1022,7 @@ impl RenderPassInfo {
+         pending_query_resets: &mut QueryResetMap,
+         pending_discard_init_fixups: &mut SurfacesInDiscardState,
+         snatch_guard: &SnatchGuard<'_>,
++        query_set_writes: &mut QuerySetWrites,
+         multiview_mask: Option<NonZeroU32>,
+     ) -> Result<Self, RenderPassErrorInner> {
+         profiling::scope!("RenderPassInfo::start");
+@@ -1471,6 +1497,8 @@ impl RenderPassInfo {
+                 pending_query_resets.use_query_set(query_set, index);
+             }
+ 
++            record_pass_timestamp_writes(tw, query_set_writes);
++
+             Some(hal::PassTimestampWrites {
+                 query_set: query_set.raw(),
+                 beginning_of_pass_write_index: tw.beginning_of_pass_write_index,
+@@ -1925,6 +1953,7 @@ pub(super) fn encode_render_pass(
+             &mut pending_query_resets,
+             &mut pending_discard_init_fixups,
+             parent_state.snatch_guard,
++            parent_state.query_set_writes,
+             multiview_mask,
+         )
+         .map_pass_err(pass_scope)?;
+@@ -1964,6 +1993,8 @@ pub(super) fn encode_render_pass(
+                         .indirect_draw_validation_resources,
+                     snatch_guard: parent_state.snatch_guard,
+                     debug_scope_depth: &mut debug_scope_depth,
++                    query_set_writes: parent_state.query_set_writes,
++                    deferred_query_set_resolves: parent_state.deferred_query_set_resolves,
+                 },
+                 pending_discard_init_fixups,
+                 scope: device.new_usage_scope(),
+@@ -2022,6 +2053,10 @@ pub(super) fn encode_render_pass(
                      set_vertex_buffer(&mut state, device, slot, buffer, offset, size)
                          .map_pass_err(scope)?;
                  }
@@ -14110,7 +14719,34 @@ index 0af7634028..e9c4e7f154 100644
                  ArcRenderCommand::SetBlendConstant(ref color) => {
                      set_blend_constant(&mut state, color);
                  }
-@@ -2523,6 +2551,22 @@ fn set_vertex_buffer(
+@@ -2211,6 +2246,7 @@ pub(super) fn encode_render_pass(
+                     end_occlusion_query(
+                         state.pass.base.raw_encoder,
+                         &mut state.active_occlusion_query,
++                        state.pass.base.query_set_writes,
+                     )
+                     .map_pass_err(scope)?;
+                 }
+@@ -2242,6 +2278,7 @@ pub(super) fn encode_render_pass(
+                     end_pipeline_statistics_query(
+                         state.pass.base.raw_encoder,
+                         &mut state.active_pipeline_statistics_query,
++                        state.pass.base.query_set_writes,
+                     )
+                     .map_pass_err(scope)?;
+                 }
+@@ -2339,7 +2376,9 @@ pub(super) fn encode_render_pass(
+         }
+     }
+ 
+-    encoder.close_and_swap().map_pass_err(pass_scope)?;
++    encoder
++        .close_and_swap(parent_state.deferred_query_set_resolves)
++        .map_pass_err(pass_scope)?;
+ 
+     Ok(())
+ }
+@@ -2523,6 +2562,22 @@ fn set_vertex_buffer(
      Ok(())
  }
  
@@ -14133,7 +14769,7 @@ index 0af7634028..e9c4e7f154 100644
  fn set_blend_constant(state: &mut State, color: &Color) {
      api_log!("RenderPass::set_blend_constant");
  
-@@ -3144,6 +3188,11 @@ fn execute_bundle(
+@@ -3144,6 +3199,11 @@ fn execute_bundle(
      }
  
      unsafe {
@@ -14145,7 +14781,7 @@ index 0af7634028..e9c4e7f154 100644
          bundle.execute(
              state.pass.base.raw_encoder,
              state.pass.base.indirect_draw_validation_resources,
-@@ -3273,19 +3322,24 @@ impl Global {
+@@ -3273,19 +3333,24 @@ impl Global {
          &self,
          pass: &mut RenderPass,
          slot: u32,
@@ -14242,7 +14878,7 @@ index 4c76fa6d06..bb5e022942 100644
          };
  
 diff --git a/wgpu-core/src/device/queue.rs b/wgpu-core/src/device/queue.rs
-index 30008354fe..742db668a0 100644
+index 30008354fe..236a501500 100644
 --- a/wgpu-core/src/device/queue.rs
 +++ b/wgpu-core/src/device/queue.rs
 @@ -530,14 +530,16 @@ impl Queue {
@@ -14315,8 +14951,22 @@ index 30008354fe..742db668a0 100644
  
          let region = hal::BufferCopy {
              src_offset: 0,
+@@ -1292,6 +1294,13 @@ impl Queue {
+                             }
+                         };
+ 
++                        if let Err(e) = baked.process_deferred_query_set_resolves(
++                            &self.device,
++                            &snatch_guard,
++                        ) {
++                            break 'error Err(e.into());
++                        }
++
+                         // execute resource transitions
+                         if let Err(e) = baked.encoder.open_pass(hal_label(
+                             Some("(wgpu internal) Transit"),
 diff --git a/wgpu-core/src/device/resource.rs b/wgpu-core/src/device/resource.rs
-index e6f0a929ae..85631dffab 100644
+index e6f0a929ae..609b28e5ae 100644
 --- a/wgpu-core/src/device/resource.rs
 +++ b/wgpu-core/src/device/resource.rs
 @@ -2270,7 +2270,7 @@ impl Device {
@@ -14444,6 +15094,17 @@ index e6f0a929ae..85631dffab 100644
          // Multiview is only supported if the feature is enabled
          if let Some(mv_mask) = desc.multiview_mask {
              self.require_features(wgt::Features::MULTIVIEW)?;
+@@ -4940,6 +4951,10 @@ impl Device {
+             label: desc.label.to_string(),
+             tracking_data: TrackingData::new(self.tracker_indices.query_sets.clone()),
+             desc: desc.map_label(|_| ()),
++            initialized_slots: Mutex::new(
++                rank::QUERY_SET_INITIALIZED_SLOTS,
++                bit_vec::BitVec::from_elem(desc.count as usize, false),
++            ),
+         };
+ 
+         let query_set = Arc::new(query_set);
 diff --git a/wgpu-core/src/device/trace/record.rs b/wgpu-core/src/device/trace/record.rs
 index 6e8e686fea..512b4a8eb9 100644
 --- a/wgpu-core/src/device/trace/record.rs
@@ -14639,6 +15300,18 @@ index 06002e3d56..9e703ac19e 100644
  fn calculate_src_buffer_binding_size(buffer_size: u64, limits: &wgt::Limits) -> u64 {
      let alignment = limits.min_storage_buffer_offset_alignment as u64;
  
+diff --git a/wgpu-core/src/lock/rank.rs b/wgpu-core/src/lock/rank.rs
+index 527abf684e..f52a290ef4 100644
+--- a/wgpu-core/src/lock/rank.rs
++++ b/wgpu-core/src/lock/rank.rs
+@@ -141,6 +141,7 @@ define_lock_ranks! {
+     rank REGISTRY_STORAGE "Registry::storage" followed by { }
+     rank RESOURCE_POOL_INNER "ResourcePool::inner" followed by { }
+     rank SHARED_TRACKER_INDEX_ALLOCATOR_INNER "SharedTrackerIndexAllocator::inner" followed by { }
++    rank QUERY_SET_INITIALIZED_SLOTS "QuerySet::initialized_slots" followed by { }
+     rank SURFACE_PRESENTATION "Surface::presentation" followed by { }
+     rank TEXTURE_BIND_GROUPS "Texture::bind_groups" followed by { }
+     rank TEXTURE_INITIALIZATION_STATUS "Texture::initialization_status" followed by { }
 diff --git a/wgpu-core/src/pipeline.rs b/wgpu-core/src/pipeline.rs
 index a9d3ad0a8e..1397a39b44 100644
 --- a/wgpu-core/src/pipeline.rs
@@ -14713,6 +15386,26 @@ index a9d3ad0a8e..1397a39b44 100644
              stride: 0,
              last_stride: 0,
              mode: wgt::VertexStepMode::Vertex,
+diff --git a/wgpu-core/src/resource.rs b/wgpu-core/src/resource.rs
+index e609b9686a..d707be7fec 100644
+--- a/wgpu-core/src/resource.rs
++++ b/wgpu-core/src/resource.rs
+@@ -2165,6 +2165,7 @@ pub struct QuerySet {
+     pub(crate) label: String,
+     pub(crate) tracking_data: TrackingData,
+     pub(crate) desc: wgt::QuerySetDescriptor<()>,
++    pub(crate) initialized_slots: Mutex<bit_vec::BitVec>,
+ }
+ 
+ impl Drop for QuerySet {
+@@ -2188,6 +2189,7 @@ impl QuerySet {
+     pub(crate) fn raw(&self) -> &dyn hal::DynQuerySet {
+         self.raw.as_ref()
+     }
++
+ }
+ 
+ pub type BlasDescriptor<'a> = wgt::CreateBlasDescriptor<Label<'a>>;
 diff --git a/wgpu-core/src/validation.rs b/wgpu-core/src/validation.rs
 index ff467be6ea..28d4141406 100644
 --- a/wgpu-core/src/validation.rs

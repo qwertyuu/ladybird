@@ -189,6 +189,15 @@ focused CTS parameter-type group passes
 79/79; parameter matching passes 62 cases with one failure involving a generated
 workgroup-buffer identifier.
 
+The wgpu-core backport now tracks which query slots have actually been written
+and defers query-result resolves until command-buffer submission. Resolves
+zero-fill unwritten slots without waiting on unavailable Vulkan query results.
+This fixes the CTS regression where an encoded but unsubmitted render pass was
+incorrectly treated as having initialized its occlusion-query slot. With the
+patched v29 source, the full `occlusion_query` CTS group passes 244/244 and the
+`timestampQuery` group passes 20/20 on Vulkan, including unused-slot resolves,
+large query sets, and multiple resolves.
+
 `naga-29.0.4-unrestricted-pointer-parameters.patch` makes this WGSL feature
 reproducible against Naga 29.0.4. Apply it from the Naga crate root used by the
 matching wgpu checkout with:
