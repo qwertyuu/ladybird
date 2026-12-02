@@ -112,6 +112,7 @@ the callee's diagnostic scope. On Windows, focused CTS runs pass
 family reports 3,310 pass, 21 failures, and 3 feature skips, down from 3,141
 pass and 190 failures in the earlier run documented above. Exact hexadecimal
 `f16` literals are now parsed and checked for exact representability. NUL
-characters in comments and unterminated block comments are rejected. Remaining
-parser failures are in unrelated WGSL language features and malformed-input handling;
+characters in comments and unterminated block comments are rejected (CTS: 6/6
+NUL cases, 2/2 block-comment cases). Remaining parser failures are in unrelated
+WGSL language features and malformed-input handling;
 full WebGPU/WGSL conformance remains in progress.
