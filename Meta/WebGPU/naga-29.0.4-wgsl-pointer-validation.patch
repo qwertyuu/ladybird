@@ -468,6 +468,20 @@ index 4023024..3b24eb2 100644
 @@ -121 +121 @@ pub enum IdentExpr<'a> {
 -#[derive(Debug)]
 +#[derive(Debug, Clone)]
+diff --git a/src/front/wgsl/parse/mod.rs b/src/front/wgsl/parse/mod.rs
+index 7da8f4d..a8c6dd2 100644
+--- a/src/front/wgsl/parse/mod.rs
++++ b/src/front/wgsl/parse/mod.rs
+@@ -2143,0 +2144,9 @@ impl Parser {
++                // `@id` is only valid on overrides, while `@workgroup_size` is
++                // only valid on compute entry points. Do not silently discard
++                // either attribute when lowering an ordinary function.
++                if id.value.is_some()
++                    || (workgroup_size.value.is_some()
++                        && stage.value != Some(ShaderStage::Compute))
++                {
++                    return Err(Box::new(Error::UnknownAttribute(attrib_span)));
++                }
 diff --git a/src/proc/constant_evaluator.rs b/src/proc/constant_evaluator.rs
 index f14d702..4183ae0 100644
 --- a/src/proc/constant_evaluator.rs
