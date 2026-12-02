@@ -124,6 +124,8 @@ GC::Ref<WGSLLanguageFeatures> GPU::wgsl_language_features()
     features.set("readonly_and_readwrite_storage_textures"_utf16_fly_string);
     features.set("texture_formats_tier1"_utf16_fly_string);
     features.set("immediate_address_space"_utf16_fly_string);
+    features.set("fragment_depth"_utf16_fly_string);
+    features.set("subgroup_id"_utf16_fly_string);
     m_wgsl_language_features = WGSLLanguageFeatures::create(move(features));
     return *m_wgsl_language_features;
 }

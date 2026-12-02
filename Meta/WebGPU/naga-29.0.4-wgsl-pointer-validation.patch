@@ -1093,19 +1093,21 @@ index 4023024..1b2347d 100644
      Loop {
          body: Block<'a>,
 diff --git a/src/front/wgsl/parse/directive/language_extension.rs b/src/front/wgsl/parse/directive/language_extension.rs
-index c4b003a..9ca77b3 100644
+index c4b003a..f2c2f9a 100644
 --- a/src/front/wgsl/parse/directive/language_extension.rs
 +++ b/src/front/wgsl/parse/directive/language_extension.rs
-@@ -17,6 +17,8 @@ impl LanguageExtension {
+@@ -17,6 +17,10 @@ impl LanguageExtension {
      const PACKED4X8_INTEGER_DOT_PRODUCT: &'static str = "packed_4x8_integer_dot_product";
      const UNRESTRICTED_POINTER_PARAMETERS: &'static str = "unrestricted_pointer_parameters";
      const POINTER_COMPOSITE_ACCESS: &'static str = "pointer_composite_access";
 +    const TEXTURE_FORMATS_TIER1: &'static str = "texture_formats_tier1";
 +    const IMMEDIATE_ADDRESS_SPACE: &'static str = "immediate_address_space";
++    const FRAGMENT_DEPTH: &'static str = "fragment_depth";
++    const SUBGROUP_ID: &'static str = "subgroup_id";
  
      /// Convert from a sentinel word in WGSL into its associated [`LanguageExtension`], if possible.
      pub fn from_ident(s: &str) -> Option<Self> {
-@@ -33,6 +35,12 @@ impl LanguageExtension {
+@@ -33,6 +37,18 @@ impl LanguageExtension {
              Self::POINTER_COMPOSITE_ACCESS => {
                  Self::Implemented(ImplementedLanguageExtension::PointerCompositeAccess)
              }
@@ -1115,28 +1117,38 @@ index c4b003a..9ca77b3 100644
 +            Self::IMMEDIATE_ADDRESS_SPACE => {
 +                Self::Implemented(ImplementedLanguageExtension::ImmediateAddressSpace)
 +            }
++            Self::FRAGMENT_DEPTH => {
++                Self::Implemented(ImplementedLanguageExtension::FragmentDepth)
++            }
++            Self::SUBGROUP_ID => {
++                Self::Implemented(ImplementedLanguageExtension::SubgroupId)
++            }
              _ => return None,
          })
      }
-@@ -57,6 +65,8 @@ pub enum ImplementedLanguageExtension {
+@@ -57,6 +73,10 @@ pub enum ImplementedLanguageExtension {
      ReadOnlyAndReadWriteStorageTextures,
      Packed4x8IntegerDotProduct,
      PointerCompositeAccess,
 +    TextureFormatsTier1,
 +    ImmediateAddressSpace,
++    FragmentDepth,
++    SubgroupId,
  }
  
  impl ImplementedLanguageExtension {
-@@ -65,6 +75,8 @@ impl ImplementedLanguageExtension {
+@@ -65,6 +85,10 @@ impl ImplementedLanguageExtension {
          Self::ReadOnlyAndReadWriteStorageTextures,
          Self::Packed4x8IntegerDotProduct,
          Self::PointerCompositeAccess,
 +        Self::TextureFormatsTier1,
 +        Self::ImmediateAddressSpace,
++        Self::FragmentDepth,
++        Self::SubgroupId,
      ];
  
      /// Returns slice of all variants of [`ImplementedLanguageExtension`].
-@@ -84,6 +96,12 @@ impl ImplementedLanguageExtension {
+@@ -84,6 +108,14 @@ impl ImplementedLanguageExtension {
              ImplementedLanguageExtension::PointerCompositeAccess => {
                  LanguageExtension::POINTER_COMPOSITE_ACCESS
              }
@@ -1146,6 +1158,8 @@ index c4b003a..9ca77b3 100644
 +            ImplementedLanguageExtension::ImmediateAddressSpace => {
 +                LanguageExtension::IMMEDIATE_ADDRESS_SPACE
 +            }
++            ImplementedLanguageExtension::FragmentDepth => LanguageExtension::FRAGMENT_DEPTH,
++            ImplementedLanguageExtension::SubgroupId => LanguageExtension::SUBGROUP_ID,
          }
      }
  }
