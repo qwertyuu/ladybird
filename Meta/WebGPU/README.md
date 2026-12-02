@@ -281,12 +281,12 @@ reads metadata and an `array<f32>` view, writes an element, and reads it back
 through helper functions on an NVIDIA RTX 3090, producing `[21.5, 99.25]`.
 Fixed-size arrays of 32-bit `vec2`, `vec3`, and `vec4` elements are now indexed
 using their element stride; vector reads and writes pass SPIR-V round-trip
-validation. Arrays of packed structures with sequential `u32` members now
-apply both element stride and member offset; a Vulkan shader stores through a
-`vec4f` array view, reads/writes struct members, and reads back
-`[12.0, 77.0, 3.0, 4.0]`, verifying that the operations target their intended
-addresses. The full Naga WGSL/SPIR-V library suite passes 157/157 and the Naga
-multi-backend check succeeds. These focused shader tests
-do not yet validate the Cornell sample or WebGPU CTS. Padded structures,
-vectors with 16-bit components, non-storage pointer parameters, and complete
-CTS coverage remain unimplemented for this path.
+validation. Arrays of word-addressable structures with `u32` members now apply
+element stride and member offsets, including explicit padding and alignment. A
+Vulkan shader stores through a `vec4f` array view, reads/writes padded struct
+members, and reads back `[1.0, 77.0, 3.0, 4.0]`, verifying that the operations
+target their intended addresses. The full Naga WGSL/SPIR-V library suite
+passes 158/158 and the Naga multi-backend check succeeds. These focused shader
+tests do not yet validate the Cornell sample or WebGPU CTS. Other struct member
+types, vectors with 16-bit components, non-storage pointer parameters, and
+complete CTS coverage remain unimplemented for this path.
