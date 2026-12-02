@@ -8376,7 +8376,7 @@ index f8408695e7..184b793c04 100644
          }
      }
 diff --git a/naga/src/front/wgsl/lower/mod.rs b/naga/src/front/wgsl/lower/mod.rs
-index e7fb73e875..c9ff2dde18 100644
+index e7fb73e875..6f3ab59ad8 100644
 --- a/naga/src/front/wgsl/lower/mod.rs
 +++ b/naga/src/front/wgsl/lower/mod.rs
 @@ -3,15 +3,18 @@ use alloc::{
@@ -9141,36 +9141,7 @@ index e7fb73e875..c9ff2dde18 100644
              ast::Expression::Literal(literal) => {
                  let literal = match literal {
                      ast::Literal::Number(Number::F16(f)) => ir::Literal::F16(f),
-@@ -2559,6 +3140,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
-         );
- 
-         if ctx.is_runtime() {
-+            let left_val: Option<bool> = ctx.get_const_val(left).ok();
-+            if left_val.is_some_and(|left_val| {
-+                op == crate::BinaryOperator::LogicalAnd && !left_val
-+                    || op == crate::BinaryOperator::LogicalOr && left_val
-+            }) {
-+                self.validate_short_circuited_type_arguments(right, ctx)?;
-+                if matches!(
-+                    ctx.ast_expressions[right],
-+                    ast::Expression::Ident(_) | ast::Expression::Literal(_)
-+                ) {
-+                    let right = self.expression_for_abstract(right, ctx)?;
-+                    ctx.grow_types(right)?;
-+                    if !matches!(
-+                        resolve_inner!(ctx, right),
-+                        &crate::TypeInner::Scalar(crate::Scalar::BOOL)
-+                    ) {
-+                        return Ok(Typed::Plain(crate::Expression::Binary { op, left, right }));
-+                    }
-+                }
-+                return Ok(Typed::Plain(ctx.get(left).clone()));
-+            }
-+
-             // To simulate short-circuiting behavior, we want to generate IR
-             // like the following for `&&`. For `||`, the condition is `!_lhs`
-             // and the else value is `true`.
-@@ -2649,13 +3252,23 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2649,13 +3230,23 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                  op == crate::BinaryOperator::LogicalAnd && !left_val
                      || op == crate::BinaryOperator::LogicalOr && left_val
              }) {
@@ -9201,7 +9172,7 @@ index e7fb73e875..c9ff2dde18 100644
  
                  Ok(Typed::Plain(ctx.get(left).clone()))
              } else {
-@@ -2672,6 +3285,43 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2672,6 +3263,43 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          }
      }
  
@@ -9245,7 +9216,7 @@ index e7fb73e875..c9ff2dde18 100644
      fn type_expression(
          &mut self,
          expr: Handle<ast::Expression<'source>>,
-@@ -2710,6 +3360,13 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2710,6 +3338,13 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
          };
  
@@ -9259,7 +9230,7 @@ index e7fb73e875..c9ff2dde18 100644
          let mut tl = TemplateListIter::new(ident_span, template_list);
  
          if let Some(global) = ctx.globals.get(ident) {
-@@ -2823,6 +3480,21 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2823,6 +3458,21 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
  
                          ir::TypeInner::Array { base, size, stride }
                      }
@@ -9281,7 +9252,7 @@ index e7fb73e875..c9ff2dde18 100644
                      conv::TypeGenerator::Atomic => {
                          let (scalar, _) = tl.scalar_ty(self, ctx)?;
                          ir::TypeInner::Atomic(scalar)
-@@ -3007,9 +3679,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3007,9 +3657,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
          } else if let Some((axis, ctrl)) = conv::map_derivative(function_name) {
              let mut args = ctx.prepare_args(arguments, 1, function_span);
@@ -9311,7 +9282,7 @@ index e7fb73e875..c9ff2dde18 100644
              (
                  ir::Expression::Derivative { axis, ctrl, expr },
                  MustUse::Yes,
-@@ -3040,6 +3731,12 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3040,6 +3709,12 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                  .map(|result| (result, MustUse::No)));
          } else {
              match function_name {
@@ -9324,7 +9295,7 @@ index e7fb73e875..c9ff2dde18 100644
                  "bitcast" => {
                      let ty = template_params.ty(self, ctx)?;
  
-@@ -3193,6 +3890,47 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3193,6 +3868,47 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
  
                      (ir::Expression::ArrayLength(expr), MustUse::Yes)
                  }
@@ -9372,7 +9343,7 @@ index e7fb73e875..c9ff2dde18 100644
                  "atomicLoad" => {
                      let mut args = ctx.prepare_args(arguments, 1, function_span);
                      let (pointer, _scalar) = self.atomic_pointer(args.next()?, ctx)?;
-@@ -4525,7 +5263,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4525,7 +5241,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          let mode = if let Sg::BroadcastFirst = mode {
              ir::GatherMode::BroadcastFirst
          } else {
@@ -12429,7 +12400,7 @@ index 1d46980774..b78bdb1f37 100644
                  TypeResolution::Value(Ti::Scalar(crate::Scalar::BOOL))
              }
 diff --git a/naga/src/valid/analyzer.rs b/naga/src/valid/analyzer.rs
-index 30ab11aef9..ab7300d6e9 100644
+index 30ab11aef9..2739ec684b 100644
 --- a/naga/src/valid/analyzer.rs
 +++ b/naga/src/valid/analyzer.rs
 @@ -5,20 +5,28 @@
@@ -13080,7 +13051,30 @@ index 30ab11aef9..ab7300d6e9 100644
                          UniformityRequirements::IMPLICIT_LEVEL
                      } else {
                          UniformityRequirements::empty()
-@@ -778,9 +1221,14 @@ impl FunctionInfo {
+@@ -737,13 +1180,21 @@ impl FunctionInfo {
+                 let array_nur = array_index.and_then(|h| self.add_ref(h));
+                 let sample_nur = sample.and_then(|h| self.add_ref(h));
+                 let level_nur = level.and_then(|h| self.add_ref(h));
++                let writable_storage_texture = matches!(
++                    self[image].ty.inner_with(resolve_context.types),
++                    crate::TypeInner::Image {
++                        class: crate::ImageClass::Storage { access, .. },
++                        ..
++                    } if access.contains(crate::StorageAccess::STORE)
++                );
+                 Uniformity {
+                     non_uniform_result: self
+                         .add_ref(image)
+                         .or(self.add_ref(coordinate))
+                         .or(array_nur)
+                         .or(sample_nur)
+-                        .or(level_nur),
++                        .or(level_nur)
++                        .or_else(|| writable_storage_texture.then_some(handle)),
+                     requirements: UniformityRequirements::empty(),
+                 }
+             }
+@@ -778,9 +1229,14 @@ impl FunctionInfo {
              },
              // explicit derivatives require uniform
              E::Derivative { expr, .. } => Uniformity {
@@ -13098,7 +13092,7 @@ index 30ab11aef9..ab7300d6e9 100644
              },
              E::Relational { argument, .. } => Uniformity {
                  non_uniform_result: self.add_ref(argument),
-@@ -805,7 +1253,13 @@ impl FunctionInfo {
+@@ -805,7 +1261,13 @@ impl FunctionInfo {
                  non_uniform_result: self.add_ref(expr),
                  requirements: UniformityRequirements::empty(),
              },
@@ -13113,7 +13107,7 @@ index 30ab11aef9..ab7300d6e9 100644
              E::AtomicResult { .. } | E::RayQueryProceedResult => Uniformity {
                  non_uniform_result: Some(handle),
                  requirements: UniformityRequirements::empty(),
-@@ -821,6 +1275,34 @@ impl FunctionInfo {
+@@ -821,6 +1283,34 @@ impl FunctionInfo {
                  non_uniform_result: self.add_ref_impl(expr, GlobalUse::QUERY),
                  requirements: UniformityRequirements::empty(),
              },
@@ -13148,7 +13142,7 @@ index 30ab11aef9..ab7300d6e9 100644
              E::RayQueryGetIntersection {
                  query,
                  committed: _,
-@@ -829,13 +1311,24 @@ impl FunctionInfo {
+@@ -829,13 +1319,24 @@ impl FunctionInfo {
                  requirements: UniformityRequirements::empty(),
              },
              E::SubgroupBallotResult => Uniformity {
@@ -13178,7 +13172,7 @@ index 30ab11aef9..ab7300d6e9 100644
              E::RayQueryVertexPositions {
                  query,
                  committed: _,
-@@ -854,10 +1347,32 @@ impl FunctionInfo {
+@@ -854,10 +1355,32 @@ impl FunctionInfo {
          };
  
          let ty = resolve_context.resolve(expression, |h| Ok(&self[h].ty))?;
@@ -13211,7 +13205,7 @@ index 30ab11aef9..ab7300d6e9 100644
              ty,
          };
          Ok(())
-@@ -884,9 +1399,10 @@ impl FunctionInfo {
+@@ -884,9 +1407,10 @@ impl FunctionInfo {
          use crate::Statement as S;
  
          let mut combined_uniformity = FunctionUniformity::new();
@@ -13223,7 +13217,7 @@ index 30ab11aef9..ab7300d6e9 100644
                      let mut requirements = UniformityRequirements::empty();
                      for expr in range.clone() {
                          let req = self.expressions[expr.index()].uniformity.requirements;
-@@ -896,21 +1412,24 @@ impl FunctionInfo {
+@@ -896,21 +1420,28 @@ impl FunctionInfo {
                              && !req.is_empty()
                          {
                              if let Some(cause) = disruptor {
@@ -13242,11 +13236,15 @@ index 30ab11aef9..ab7300d6e9 100644
 -                                    // <https://github.com/gfx-rs/wgpu/issues/6458>
 -                                    |e, level| log::log!(level, "{e}"),
 -                                )?;
-+                                let deferred_argument = match cause {
-+                                    UniformityDisruptor::Expression(cause) => {
-+                                        self.expressions[cause.index()].assignable_argument
++                                let deferred_argument = if self.stage.is_none() {
++                                    match cause {
++                                        UniformityDisruptor::Expression(cause) => {
++                                            self.expressions[cause.index()].assignable_argument
++                                        }
++                                        _ => None,
 +                                    }
-+                                    _ => None,
++                                } else {
++                                    None
 +                                };
 +                                if let Some(argument) = deferred_argument {
 +                                    self.argument_uniformity_requirements[argument as usize] |= req;
@@ -13263,7 +13261,7 @@ index 30ab11aef9..ab7300d6e9 100644
                              }
                          }
                          requirements |= req;
-@@ -923,7 +1442,27 @@ impl FunctionInfo {
+@@ -923,7 +1454,27 @@ impl FunctionInfo {
                          exit: ExitFlags::empty(),
                      }
                  }
@@ -13292,7 +13290,7 @@ index 30ab11aef9..ab7300d6e9 100644
                  S::Kill => FunctionUniformity {
                      result: Uniformity::new(),
                      exit: if disruptor.is_some() {
-@@ -932,38 +1471,99 @@ impl FunctionInfo {
+@@ -932,38 +1483,108 @@ impl FunctionInfo {
                          ExitFlags::empty()
                      },
                  },
@@ -13305,11 +13303,15 @@ index 30ab11aef9..ab7300d6e9 100644
 +                        && !requirements.is_empty()
 +                    {
 +                        if let Some(cause) = disruptor {
-+                            let deferred_argument = match cause {
-+                                UniformityDisruptor::Expression(cause) => {
-+                                    self.expressions[cause.index()].assignable_argument
++                            let deferred_argument = if self.stage.is_none() {
++                                match cause {
++                                    UniformityDisruptor::Expression(cause) => {
++                                        self.expressions[cause.index()].assignable_argument
++                                    }
++                                    _ => None,
 +                                }
-+                                _ => None,
++                            } else {
++                                None
 +                            };
 +                            if let Some(argument) = deferred_argument {
 +                                self.argument_uniformity_requirements[argument as usize] |=
@@ -13364,7 +13366,9 @@ index 30ab11aef9..ab7300d6e9 100644
                          if let Some(cause) = this_disruptor {
 -                            return Err(FunctionError::NonUniformWorkgroupUniformLoad(cause)
 -                                .with_span_static(*span, "WorkGroupUniformLoad"));
-+                            let deferred_address_argument = if disruptor.is_none() {
++                            let deferred_address_argument = if self.stage.is_none()
++                                && disruptor.is_none()
++                            {
 +                                _condition_nur
 +                                    .and_then(|handle| {
 +                                        self.expressions[handle.index()].assignable_argument
@@ -13376,8 +13380,11 @@ index 30ab11aef9..ab7300d6e9 100644
 +                            if let Some(argument) = deferred_address_argument {
 +                                self.argument_address_requirements[argument as usize] = true;
 +                            } else if let UniformityDisruptor::Expression(handle) = cause {
-+                                if let Some(argument) =
-+                                    self.expressions[handle.index()].assignable_argument
++                                if let Some(argument) = self
++                                    .stage
++                                    .is_none()
++                                    .then(|| self.expressions[handle.index()].assignable_argument)
++                                    .flatten()
 +                                {
 +                                    self.argument_uniformity_requirements[argument as usize] |=
 +                                        UniformityRequirements::WORK_GROUP_BARRIER;
@@ -13406,7 +13413,7 @@ index 30ab11aef9..ab7300d6e9 100644
                          },
                          exit: ExitFlags::empty(),
                      }
-@@ -975,6 +1575,22 @@ impl FunctionInfo {
+@@ -975,6 +1596,22 @@ impl FunctionInfo {
                      expression_arena,
                      diagnostic_filter_arena,
                  )?,
@@ -13429,7 +13436,7 @@ index 30ab11aef9..ab7300d6e9 100644
                  S::If {
                      condition,
                      ref accept,
-@@ -983,6 +1599,7 @@ impl FunctionInfo {
+@@ -983,6 +1620,7 @@ impl FunctionInfo {
                      let condition_nur = self.add_ref(condition);
                      let branch_disruptor =
                          disruptor.or(condition_nur.map(UniformityDisruptor::Expression));
@@ -13437,7 +13444,7 @@ index 30ab11aef9..ab7300d6e9 100644
                      let accept_uniformity = self.process_block(
                          accept,
                          other_functions,
-@@ -990,6 +1607,8 @@ impl FunctionInfo {
+@@ -990,6 +1628,8 @@ impl FunctionInfo {
                          expression_arena,
                          diagnostic_filter_arena,
                      )?;
@@ -13446,7 +13453,7 @@ index 30ab11aef9..ab7300d6e9 100644
                      let reject_uniformity = self.process_block(
                          reject,
                          other_functions,
-@@ -997,6 +1616,26 @@ impl FunctionInfo {
+@@ -997,6 +1637,26 @@ impl FunctionInfo {
                          expression_arena,
                          diagnostic_filter_arena,
                      )?;
@@ -13473,7 +13480,7 @@ index 30ab11aef9..ab7300d6e9 100644
                      accept_uniformity | reject_uniformity
                  }
                  S::Switch {
-@@ -1008,7 +1647,17 @@ impl FunctionInfo {
+@@ -1008,7 +1668,17 @@ impl FunctionInfo {
                          disruptor.or(selector_nur.map(UniformityDisruptor::Expression));
                      let mut uniformity = FunctionUniformity::new();
                      let mut case_disruptor = branch_disruptor;
@@ -13491,7 +13498,7 @@ index 30ab11aef9..ab7300d6e9 100644
                          let case_uniformity = self.process_block(
                              &case.body,
                              other_functions,
-@@ -1022,7 +1671,34 @@ impl FunctionInfo {
+@@ -1022,7 +1692,34 @@ impl FunctionInfo {
                              branch_disruptor
                          };
                          uniformity = uniformity | case_uniformity;
@@ -13526,10 +13533,11 @@ index 30ab11aef9..ab7300d6e9 100644
                      uniformity
                  }
                  S::Loop {
-@@ -1030,6 +1706,10 @@ impl FunctionInfo {
+@@ -1030,6 +1727,11 @@ impl FunctionInfo {
                      ref continuing,
                      break_if,
                  } => {
++                    let body_definitely_returns = Self::block_definitely_returns(body);
 +                    let incoming_local_uniformity = self.local_uniformity.clone();
 +                    self.break_exit_states.push(Vec::new());
 +                    self.loop_modified_locals
@@ -13537,13 +13545,28 @@ index 30ab11aef9..ab7300d6e9 100644
                      let body_uniformity = self.process_block(
                          body,
                          other_functions,
-@@ -1045,14 +1725,90 @@ impl FunctionInfo {
-                         expression_arena,
+@@ -1038,21 +1740,118 @@ impl FunctionInfo {
                          diagnostic_filter_arena,
                      )?;
--                    if let Some(expr) = break_if {
--                        let _ = self.add_ref(expr);
+                     let continuing_disruptor = disruptor.or(body_uniformity.exit_disruptor());
+-                    let continuing_uniformity = self.process_block(
++                    let continuing_uniformity = if body_definitely_returns {
++                        FunctionUniformity::new()
++                    } else {
++                        self.process_block(
++                            continuing,
++                            other_functions,
++                            continuing_disruptor,
++                            expression_arena,
++                            diagnostic_filter_arena,
++                        )?
++                    };
 +                    let first_continuing_state = self.local_uniformity.clone();
++                    let break_if_uniformity = if body_definitely_returns {
++                        None
++                    } else {
++                        break_if.map(|expr| self.add_ref(expr))
++                    };
 +
 +                    // A later iteration may observe values written by the previous
 +                    // continuing block. Reanalyze with the join of the input and
@@ -13553,26 +13576,36 @@ index 30ab11aef9..ab7300d6e9 100644
 +                        .zip(first_continuing_state.iter())
 +                        .map(|(input, back_edge)| input.or(*back_edge))
 +                        .collect();
++                    let later_body_disruptor = disruptor
++                        .or(body_uniformity.exit_disruptor())
++                        .or(continuing_uniformity.exit_disruptor())
++                        .or_else(|| {
++                            break_if_uniformity
++                                .flatten()
++                                .map(UniformityDisruptor::Expression)
++                        });
 +                    let later_body_uniformity = self.process_block(
 +                        body,
 +                        other_functions,
-+                        disruptor,
++                        later_body_disruptor,
 +                        expression_arena,
 +                        diagnostic_filter_arena,
 +                    )?;
-+                    let continuing_disruptor = disruptor.or(later_body_uniformity.exit_disruptor());
++                    let continuing_disruptor =
++                        later_body_disruptor.or(later_body_uniformity.exit_disruptor());
 +                    let later_continuing_uniformity = self.process_block(
-+                        continuing,
-+                        other_functions,
-+                        continuing_disruptor,
-+                        expression_arena,
-+                        diagnostic_filter_arena,
-+                    )?;
+                         continuing,
+                         other_functions,
+                         continuing_disruptor,
+                         expression_arena,
+                         diagnostic_filter_arena,
+                     )?;
+-                    if let Some(expr) = break_if {
+-                        let _ = self.add_ref(expr);
 +                    let later_continuing_state = self.local_uniformity.clone();
 +
 +                    let mut exit_states = self.break_exit_states.pop().unwrap_or_default();
 +                    let modified_locals = self.loop_modified_locals.pop().unwrap_or_default();
-+                    let break_if_uniformity = break_if.map(|expr| self.add_ref(expr));
 +                    if let (Some(_expr), Some(non_uniform)) =
 +                        (break_if, break_if_uniformity.flatten())
 +                    {
@@ -13590,7 +13623,8 @@ index 30ab11aef9..ab7300d6e9 100644
 +                        exit_states.push(state);
 +                    } else if break_if.is_some() {
 +                        exit_states.push(later_continuing_state.clone());
-+                    }
+                     }
+-                    body_uniformity | continuing_uniformity
 +
 +                    if exit_states.is_empty() {
 +                        self.local_uniformity = incoming_local_uniformity;
@@ -13599,15 +13633,18 @@ index 30ab11aef9..ab7300d6e9 100644
 +                            self.local_uniformity[index] =
 +                                exit_states.iter().find_map(|state| state[index]);
 +                        }
-                     }
--                    body_uniformity | continuing_uniformity
++                    }
 +                    let mut uniformity = body_uniformity
 +                        | continuing_uniformity
 +                        | later_body_uniformity
 +                        | later_continuing_uniformity;
-+                    uniformity
-+                        .exit
-+                        .remove(ExitFlags::MAY_BREAK | ExitFlags::MAY_CONTINUE);
++                    if exit_states.is_empty() {
++                        uniformity.exit = ExitFlags::empty();
++                    } else {
++                        uniformity
++                            .exit
++                            .remove(ExitFlags::MAY_BREAK | ExitFlags::MAY_CONTINUE);
++                    }
 +                    uniformity
                  }
                  S::Return { value } => FunctionUniformity {
@@ -13632,7 +13669,7 @@ index 30ab11aef9..ab7300d6e9 100644
                          requirements: UniformityRequirements::empty(),
                      },
                      exit: if disruptor.is_some() {
-@@ -1066,7 +1822,85 @@ impl FunctionInfo {
+@@ -1066,7 +1865,85 @@ impl FunctionInfo {
                  // so we can ignore their non-uniformity.
                  S::Store { pointer, value } => {
                      let _ = self.add_ref_impl(pointer, GlobalUse::WRITE);
@@ -13718,7 +13755,7 @@ index 30ab11aef9..ab7300d6e9 100644
                      FunctionUniformity::new()
                  }
                  S::ImageStore {
-@@ -1086,14 +1920,209 @@ impl FunctionInfo {
+@@ -1086,14 +1963,209 @@ impl FunctionInfo {
                  S::Call {
                      function,
                      ref arguments,
@@ -13933,7 +13970,7 @@ index 30ab11aef9..ab7300d6e9 100644
                  }
                  S::Atomic {
                      pointer,
-@@ -1102,6 +2131,7 @@ impl FunctionInfo {
+@@ -1102,6 +2174,7 @@ impl FunctionInfo {
                      result: _,
                  } => {
                      let _ = self.add_ref_impl(pointer, GlobalUse::READ | GlobalUse::WRITE);
@@ -13941,7 +13978,7 @@ index 30ab11aef9..ab7300d6e9 100644
                      let _ = self.add_ref(value);
                      if let crate::AtomicFunction::Exchange { compare: Some(cmp) } = *fun {
                          let _ = self.add_ref(cmp);
-@@ -1149,7 +2179,17 @@ impl FunctionInfo {
+@@ -1149,7 +2222,17 @@ impl FunctionInfo {
                      if let Some(predicate) = predicate {
                          let _ = self.add_ref(predicate);
                      }
@@ -13960,7 +13997,7 @@ index 30ab11aef9..ab7300d6e9 100644
                  }
                  S::SubgroupCollectiveOperation {
                      op: _,
-@@ -1158,7 +2198,17 @@ impl FunctionInfo {
+@@ -1158,7 +2241,17 @@ impl FunctionInfo {
                      result: _,
                  } => {
                      let _ = self.add_ref(argument);
@@ -13979,7 +14016,7 @@ index 30ab11aef9..ab7300d6e9 100644
                  }
                  S::SubgroupGather {
                      mode,
-@@ -1166,19 +2216,59 @@ impl FunctionInfo {
+@@ -1166,19 +2259,59 @@ impl FunctionInfo {
                      result: _,
                  } => {
                      let _ = self.add_ref(argument);
@@ -14043,7 +14080,7 @@ index 30ab11aef9..ab7300d6e9 100644
                  }
                  S::CooperativeStore { target, ref data } => FunctionUniformity {
                      result: Uniformity {
-@@ -1206,13 +2296,98 @@ impl FunctionInfo {
+@@ -1206,13 +2339,98 @@ impl FunctionInfo {
                  }
              };
  
@@ -14142,7 +14179,7 @@ index 30ab11aef9..ab7300d6e9 100644
  impl ModuleInfo {
      /// Populates `self.const_expression_types`
      pub(super) fn process_const_expression(
-@@ -1234,19 +2409,53 @@ impl ModuleInfo {
+@@ -1234,19 +2452,53 @@ impl ModuleInfo {
          module: &crate::Module,
          flags: ValidationFlags,
          capabilities: super::Capabilities,
@@ -14196,7 +14233,7 @@ index 30ab11aef9..ab7300d6e9 100644
          let resolve_context =
              ResolveContext::with_locals(module, &fun.local_variables, &fun.arguments);
  
-@@ -1254,7 +2463,7 @@ impl ModuleInfo {
+@@ -1254,7 +2506,7 @@ impl ModuleInfo {
              if let Err(source) = info.process_expression(
                  handle,
                  &fun.expressions,
@@ -14205,7 +14242,7 @@ index 30ab11aef9..ab7300d6e9 100644
                  &resolve_context,
                  capabilities,
              ) {
-@@ -1268,10 +2477,15 @@ impl ModuleInfo {
+@@ -1268,10 +2520,15 @@ impl ModuleInfo {
                  let _ = info.add_ref(init);
              }
          }
@@ -14222,7 +14259,7 @@ index 30ab11aef9..ab7300d6e9 100644
              None,
              &fun.expressions,
              &module.diagnostic_filters,
-@@ -1321,7 +2535,7 @@ fn uniform_control_flow() {
+@@ -1321,7 +2578,7 @@ fn uniform_control_flow() {
              name: None,
              init: None,
              ty,
@@ -14231,7 +14268,7 @@ index 30ab11aef9..ab7300d6e9 100644
              binding: None,
              memory_decorations: crate::MemoryDecorations::empty(),
          },
-@@ -1372,11 +2586,28 @@ fn uniform_control_flow() {
+@@ -1372,11 +2629,28 @@ fn uniform_control_flow() {
  
      let mut info = FunctionInfo {
          flags: ValidationFlags::all(),
@@ -14260,7 +14297,7 @@ index 30ab11aef9..ab7300d6e9 100644
          expressions: vec![ExpressionInfo::new(); expressions.len()].into_boxed_slice(),
          sampling: crate::FastHashSet::default(),
          dual_source_blending: false,
-@@ -1563,7 +2794,7 @@ fn uniform_control_flow() {
+@@ -1563,7 +2837,7 @@ fn uniform_control_flow() {
                  non_uniform_result: Some(non_uniform_global_expr),
                  requirements: UniformityRequirements::empty(),
              },
