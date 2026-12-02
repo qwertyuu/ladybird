@@ -134,9 +134,11 @@ checked later when pipelines/bind groups are created. The corresponding
 backport is `wgpu-29.0.4-shader-module-group-limit.patch`.
 The remaining parse failures include CTS `requires` cases for
 `uniform_buffer_standard_layout`, `subgroup_uniformity`, `swizzle_assignment`,
-`linear_indexing`, `buffer_view`, and `unrestricted_aliasing`; their WGSL
-semantics and feature exposure remain incomplete. `unrestricted_pointer_parameters`
-is now accepted and advertised. The focused CTS parameter-type group passes
+`linear_indexing`, `buffer_view`, and the CTS-only `unrestricted_aliasing` case;
+the latter is absent from the current WGSL spec's language-extension list.
+The normative feature semantics and exposure remain incomplete for the first
+five. `unrestricted_pointer_parameters` is now accepted and advertised. The
+focused CTS parameter-type group passes
 79/79; parameter matching passes 62 cases with one failure involving a generated
 workgroup-buffer identifier.
 
