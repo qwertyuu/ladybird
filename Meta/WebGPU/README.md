@@ -113,7 +113,7 @@ Additional WGSL CTS status (Ladybird, Windows, wgpu-native 29.0.4):
 - `expression`: 23,622 pass, 10,549 feature-dependent skips, 1,084 failures.
 - `parse`: 3,141 pass, 3 skips, 190 failures.
 
-The statement failures identify missing WGSL Ã‚Â§9.7 behavior analysis in Naga,
+The statement failures identify missing WGSL ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§9.7 behavior analysis in Naga,
 including function/loop behavior propagation and `continue` declarations used
 by a loop's `continuing` block. This is tracked upstream in
 [gfx-rs/wgpu#9501](https://github.com/gfx-rs/wgpu/issues/9501) and
@@ -269,7 +269,11 @@ down to whole element strides, checks the view range against `bufferLength`,
 guards the element index, and bitcasts signed/float values to and from the
 backend's `u32` words. Fixed-size uniform and workgroup buffers are also
 supported; uniform offsets are rounded down to the required 16-byte minimum
-alignment. Runtime Vulkan checks read the uniform view at byte offset 16 and`r`nread/write a workgroup view, validating both address spaces on an NVIDIA RTX`r`n3090. Emitted SPIR-V round-trips through Naga's reader and validator, and
+alignment. Runtime Vulkan checks read the uniform view at byte offset 16 and
+read/write a workgroup view, validating both address spaces on an NVIDIA RTX
+3090. A separate Vulkan check reports `arrayLength` 3 for a 36-byte
+`array<Triple>` with a 12-byte stride. Emitted SPIR-V round-trips through
+Naga's reader and validator, and
 the Naga multi-backend check succeeds. Vulkan execution writes
 99.25 through the scalar view and reads it back, and reads/writes a vector view
 as `[9.0, 8.0, 7.0, 6.0]`. Direct `bufferView`
@@ -292,7 +296,7 @@ shader stores through vector and structure views, exercises a direct scalar
 view, and reads back `[1.0, 77.0, 5.5, -7.0]`, verifying the resulting
 addresses and values. The Vulkan harness also stores and reads a dynamic
 `bufferArrayView<array<vec4f>>`, producing `[9.0, 8.0, 7.0, 6.0]`. Naga's
-WGSL/SPIR-V library suite passes 164/164 and the multi-backend check succeeds.
+WGSL/SPIR-V library suite passes 165/165 and the multi-backend check succeeds.
 These focused shader tests do not yet validate the Cornell sample or WebGPU
 CTS. Other struct member types, vectors with 16-bit components, non-storage
 pointer parameters, and complete CTS coverage remain unimplemented for this
