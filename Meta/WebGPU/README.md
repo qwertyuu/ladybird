@@ -252,3 +252,12 @@ back, and validate the resulting modules, including dynamic nested array
 read/write and offset-overflow cases. Other view element types, function
 parameters, deeper pointer provenance, `bufferArrayView`, and full WebGPU CTS
 coverage remain outstanding.
+
+The SPIR-V buffer-view path now also supports selecting fields from packed
+structs made entirely of sequential `u32` members, in addition to scalar and
+fixed-array views. Dynamic offsets, view bounds, field offsets, and read/write
+access are covered by a round-trip test through Naga's SPIR-V reader and
+validator. The focused buffer-view suite passes 7/7 and the Naga multi-backend
+check succeeds. Structs with padding and uniform-address-space struct views
+remain unsupported; the broader feature is still partial and has not yet
+passed WebGPU CTS buffer-view coverage.
