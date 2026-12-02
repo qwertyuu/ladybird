@@ -1224,7 +1224,7 @@ index 6e86ee360e..fda1dcdf03 100644
                  condition,
                  mut accept,
 diff --git a/naga/src/back/spv/block.rs b/naga/src/back/spv/block.rs
-index f83d8920e2..f1e9f82ba9 100644
+index f83d8920e2..4a35e1220d 100644
 --- a/naga/src/back/spv/block.rs
 +++ b/naga/src/back/spv/block.rs
 @@ -104,6 +104,324 @@ enum ExpressionPointer {
@@ -2059,7 +2059,7 @@ index f83d8920e2..f1e9f82ba9 100644
                          {
                              assert!(prev_decomposed_matrix_index.is_none());
                              prev_decomposed_matrix_index = Some(index);
-@@ -2618,66 +3344,1866 @@ impl BlockContext<'_> {
+@@ -2618,66 +3344,1877 @@ impl BlockContext<'_> {
                  crate::Expression::FunctionArgument(index) => {
                      break self.function.parameter_id(index);
                  }
@@ -2184,6 +2184,14 @@ index f83d8920e2..f1e9f82ba9 100644
 +                        } if scalar_array_kind.is_some() => Some(count.get()),
 +                        _ => None,
 +                    };
++                    let u32_dynamic_array = matches!(
++                        self.ir_module.types[base].inner,
++                        crate::TypeInner::Array {
++                            size: crate::ArraySize::Dynamic,
++                            stride: 4,
++                            ..
++                        }
++                    ) && scalar_array_kind.is_some();
 +                    let u32_vector_array = match self.ir_module.types[base].inner {
 +                        crate::TypeInner::Array {
 +                            base: element,
@@ -2470,6 +2478,8 @@ index f83d8920e2..f1e9f82ba9 100644
 +                        count.checked_mul(4).ok_or(Error::Validation(
 +                            "bufferView array size overflows the byte address space",
 +                        ))?
++                    } else if u32_dynamic_array {
++                        0
 +                    } else if let Some((count, stride, _)) = u32_vector_array {
 +                        count.checked_mul(stride).ok_or(Error::Validation(
 +                            "bufferView vector array size overflows the byte address space",
@@ -2491,7 +2501,7 @@ index f83d8920e2..f1e9f82ba9 100644
 +                    let mut struct_vector_whole = None;
 +                    let mut struct_half_component = None;
 +                    let buffer_view_struct_member_count = buffer_view_struct_path.len().max(1);
-+                    let nested_word_offset = if u32_array.is_some() {
++                    let nested_word_offset = if u32_array.is_some() || u32_dynamic_array {
 +                        if self.temp_list.len() != 1 {
 +                            return Err(Error::FeatureNotImplemented(
 +                                "bufferView array must be indexed once before loading",
@@ -2868,13 +2878,14 @@ index f83d8920e2..f1e9f82ba9 100644
 +                        ));
 +                        buffer_array_view_half_access = Some((word_index, half_index));
 +                    }
-+                    if fixed_buffer_bytes.is_none()
++                    if !u32_dynamic_array
++                        && (fixed_buffer_bytes.is_none()
 +                        || !matches!(
 +                            self.ir_function.expressions[offset],
 +                            crate::Expression::Literal(
 +                                crate::Literal::U32(_) | crate::Literal::I32(_)
 +                            )
-+                        )
++                        ))
 +                    {
 +                        // Guard the access before the resulting pointer is dereferenced.
 +                        let length = self.write_buffer_length_for_pointer(pointer, block)?;
@@ -3986,7 +3997,7 @@ index f83d8920e2..f1e9f82ba9 100644
  
      /// Compute a single index operand to an `OpAccessChain` instruction.
      ///
-@@ -2765,7 +5291,125 @@ impl BlockContext<'_> {
+@@ -2765,7 +5302,125 @@ impl BlockContext<'_> {
          access_type_adjustment: AccessTypeAdjustment,
          result_type_id: Word,
      ) -> Result<Word, Error> {
@@ -4113,7 +4124,7 @@ index f83d8920e2..f1e9f82ba9 100644
              Ok(result_id)
          } else if let Some(result_id) =
              self.maybe_write_load_uniform_matcx2_struct_member(pointer, block)?
-@@ -2799,13 +5443,16 @@ impl BlockContext<'_> {
+@@ -2799,13 +5454,16 @@ impl BlockContext<'_> {
                  };
              };
  
@@ -4137,7 +4148,7 @@ index f83d8920e2..f1e9f82ba9 100644
  
              let load_id = match self.write_access_chain(pointer, block, access_type_adjustment)? {
                  ExpressionPointer::Ready { pointer_id } => {
-@@ -2858,6 +5505,100 @@ impl BlockContext<'_> {
+@@ -2858,6 +5516,100 @@ impl BlockContext<'_> {
                          },
                      )
                  }
@@ -4238,7 +4249,7 @@ index f83d8920e2..f1e9f82ba9 100644
              };
  
              match wrapped_load {
-@@ -2882,6 +5623,215 @@ impl BlockContext<'_> {
+@@ -2882,6 +5634,215 @@ impl BlockContext<'_> {
          }
      }
  
@@ -4454,7 +4465,7 @@ index f83d8920e2..f1e9f82ba9 100644
      fn spill_to_internal_variable(&mut self, base: Handle<crate::Expression>, block: &mut Block) {
          use indexmap::map::Entry;
  
-@@ -3446,6 +6396,7 @@ impl BlockContext<'_> {
+@@ -3446,6 +6407,7 @@ impl BlockContext<'_> {
                  matches!(
                      statement,
                      &(Statement::Block(..)
@@ -4462,7 +4473,7 @@ index f83d8920e2..f1e9f82ba9 100644
                          | Statement::Break
                          | Statement::Continue
                          | Statement::Kill
-@@ -3469,7 +6420,11 @@ impl BlockContext<'_> {
+@@ -3469,7 +6431,11 @@ impl BlockContext<'_> {
                          }
                      }
                  }
@@ -4475,7 +4486,7 @@ index f83d8920e2..f1e9f82ba9 100644
                      let scope_id = self.gen_id();
                      self.function.consume(block, Instruction::branch(scope_id));
  
-@@ -3770,57 +6725,164 @@ impl BlockContext<'_> {
+@@ -3770,57 +6736,164 @@ impl BlockContext<'_> {
                      self.writer.write_memory_barrier(flags, &mut block);
                  }
                  Statement::Store { pointer, value } => {
@@ -4689,7 +4700,7 @@ index f83d8920e2..f1e9f82ba9 100644
                  }
                  Statement::ImageStore {
                      image,
-@@ -3835,8 +6897,65 @@ impl BlockContext<'_> {
+@@ -3835,8 +6908,65 @@ impl BlockContext<'_> {
                  } => {
                      let id = self.gen_id();
                      self.temp_list.clear();
@@ -4757,7 +4768,7 @@ index f83d8920e2..f1e9f82ba9 100644
                      }
  
                      let type_id = match result {
-@@ -3882,6 +7001,21 @@ impl BlockContext<'_> {
+@@ -3882,6 +7012,21 @@ impl BlockContext<'_> {
                                  "Atomics out-of-bounds handling",
                              ));
                          }
@@ -4779,7 +4790,7 @@ index f83d8920e2..f1e9f82ba9 100644
                      };
  
                      let space = self.fun_info[pointer]
-@@ -4175,6 +7309,21 @@ impl BlockContext<'_> {
+@@ -4175,6 +7320,21 @@ impl BlockContext<'_> {
                              // is the block we'll leave current on return.
                              selection.finish(self, ());
                          }
@@ -7545,10 +7556,40 @@ index e11d1815c5..35542f548b 100644
  
  #[test]
 diff --git a/naga/src/front/wgsl/parse/mod.rs b/naga/src/front/wgsl/parse/mod.rs
-index 7da8f4db14..0a0b6ee366 100644
+index 7da8f4db14..f3b1263a3b 100644
 --- a/naga/src/front/wgsl/parse/mod.rs
 +++ b/naga/src/front/wgsl/parse/mod.rs
-@@ -1036,6 +1036,7 @@ impl Parser {
+@@ -655,15 +655,21 @@ impl Parser {
+                     this.component_or_swizzle_specifier(span, lexer, ctx, expr)?
+                 }
+                 (Token::Word(word), span) => {
+-                    let ident = this.ident_expr(word, span, ctx);
+-                    let ident = ast::TemplateElaboratedIdent {
+-                        ident,
+-                        ident_span: span,
+-                        template_list: Vec::new(),
+-                        template_list_span: Span::UNDEFINED,
++                    let ident = this.template_elaborated_ident(word, span, lexer, ctx)?;
++                    let expr = if matches!(lexer.peek().0, Token::Paren('(')) {
++                        let arguments = this.arguments(lexer, ctx)?;
++                        ctx.expressions.append(
++                            ast::Expression::Call(ast::CallPhrase {
++                                function: ident,
++                                arguments,
++                            }),
++                            lexer.span_with_start(span),
++                        )
++                    } else {
++                        ctx.expressions
++                            .append(ast::Expression::Ident(ident), span)
+                     };
+-                    let ident = ctx.expressions.append(ast::Expression::Ident(ident), span);
+-                    this.component_or_swizzle_specifier(span, lexer, ctx, ident)?
++                    this.component_or_swizzle_specifier(span, lexer, ctx, expr)?
+                 }
+                 (_, span) => {
+                     return Err(Box::new(Error::Unexpected(span, expected_token)));
+@@ -1036,6 +1042,7 @@ impl Parser {
                  block.stmts.push(ast::Statement {
                      kind: ast::StatementKind::Phony(expr),
                      span,
@@ -7556,7 +7597,7 @@ index 7da8f4db14..0a0b6ee366 100644
                  });
                  return Ok(());
              }
-@@ -1079,6 +1080,7 @@ impl Parser {
+@@ -1079,6 +1086,7 @@ impl Parser {
                  block.stmts.push(ast::Statement {
                      kind: op(target),
                      span,
@@ -7564,7 +7605,7 @@ index 7da8f4db14..0a0b6ee366 100644
                  });
                  return Ok(());
              }
-@@ -1089,6 +1091,7 @@ impl Parser {
+@@ -1089,6 +1097,7 @@ impl Parser {
          block.stmts.push(ast::Statement {
              kind: ast::StatementKind::Assign { target, op, value },
              span,
@@ -7572,7 +7613,7 @@ index 7da8f4db14..0a0b6ee366 100644
          });
          Ok(())
      }
-@@ -1126,6 +1129,7 @@ impl Parser {
+@@ -1126,6 +1135,7 @@ impl Parser {
                  arguments,
              }),
              span,
@@ -7580,7 +7621,7 @@ index 7da8f4db14..0a0b6ee366 100644
          });
  
          self.pop_rule_span(lexer);
-@@ -1236,6 +1240,7 @@ impl Parser {
+@@ -1236,6 +1246,7 @@ impl Parser {
          block.stmts.push(ast::Statement {
              kind: ast::StatementKind::LocalDecl(local_decl),
              span,
@@ -7588,7 +7629,7 @@ index 7da8f4db14..0a0b6ee366 100644
          });
  
          Ok(())
-@@ -1251,6 +1256,22 @@ impl Parser {
+@@ -1251,6 +1262,22 @@ impl Parser {
          self.track_recursion(|this| {
              this.push_rule_span(Rule::Statement, lexer);
  
@@ -7611,7 +7652,7 @@ index 7da8f4db14..0a0b6ee366 100644
              // We peek here instead of eagerly getting the next token since
              // `Parser::block` expects its first token to be `{`.
              //
-@@ -1258,10 +1279,14 @@ impl Parser {
+@@ -1258,10 +1285,14 @@ impl Parser {
              // `statement` is the only exception where there are multiple choices.
              match lexer.peek() {
                  (token, _) if is_start_of_compound_statement(token) => {
@@ -7627,7 +7668,7 @@ index 7da8f4db14..0a0b6ee366 100644
                      });
                      this.pop_rule_span(lexer);
                      return Ok(());
-@@ -1271,6 +1296,12 @@ impl Parser {
+@@ -1271,6 +1302,12 @@ impl Parser {
  
              let kind = match lexer.next() {
                  (Token::Separator(';'), _) => {
@@ -7640,7 +7681,7 @@ index 7da8f4db14..0a0b6ee366 100644
                      this.pop_rule_span(lexer);
                      return Ok(());
                  }
-@@ -1322,6 +1353,7 @@ impl Parser {
+@@ -1322,6 +1359,7 @@ impl Parser {
                          reject.stmts.push(ast::Statement {
                              kind: sub_stmt,
                              span,
@@ -7648,7 +7689,7 @@ index 7da8f4db14..0a0b6ee366 100644
                          })
                      }
  
-@@ -1333,6 +1365,21 @@ impl Parser {
+@@ -1333,6 +1371,21 @@ impl Parser {
                  }
                  (Token::Word("switch"), _) => {
                      let selector = this.expression(lexer, ctx)?;
@@ -7670,7 +7711,7 @@ index 7da8f4db14..0a0b6ee366 100644
                      let brace_span = lexer.expect_span(Token::Paren('{'))?;
                      let brace_nesting_level =
                          Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
-@@ -1392,7 +1439,11 @@ impl Parser {
+@@ -1392,7 +1445,11 @@ impl Parser {
                          }
                      }
  
@@ -7683,7 +7724,7 @@ index 7da8f4db14..0a0b6ee366 100644
                  }
                  (Token::Word("loop"), _) => this.r#loop(lexer, ctx, brace_nesting_level)?,
                  (Token::Word("while"), _) => {
-@@ -1404,6 +1455,7 @@ impl Parser {
+@@ -1404,6 +1461,7 @@ impl Parser {
                      reject.stmts.push(ast::Statement {
                          kind: ast::StatementKind::Break,
                          span,
@@ -7691,7 +7732,7 @@ index 7da8f4db14..0a0b6ee366 100644
                      });
  
                      body.stmts.push(ast::Statement {
-@@ -1413,12 +1465,14 @@ impl Parser {
+@@ -1413,12 +1471,14 @@ impl Parser {
                              reject,
                          },
                          span,
@@ -7706,7 +7747,7 @@ index 7da8f4db14..0a0b6ee366 100644
                      });
  
                      ast::StatementKind::Loop {
-@@ -1455,6 +1509,7 @@ impl Parser {
+@@ -1455,6 +1515,7 @@ impl Parser {
                          reject.stmts.push(ast::Statement {
                              kind: ast::StatementKind::Break,
                              span,
@@ -7714,7 +7755,7 @@ index 7da8f4db14..0a0b6ee366 100644
                          });
                          body.stmts.push(ast::Statement {
                              kind: ast::StatementKind::If {
-@@ -1463,6 +1518,7 @@ impl Parser {
+@@ -1463,6 +1524,7 @@ impl Parser {
                                  reject,
                              },
                              span,
@@ -7722,7 +7763,7 @@ index 7da8f4db14..0a0b6ee366 100644
                          });
                      };
  
-@@ -1483,6 +1539,7 @@ impl Parser {
+@@ -1483,6 +1545,7 @@ impl Parser {
                      body.stmts.push(ast::Statement {
                          kind: ast::StatementKind::Block(block),
                          span,
@@ -7730,7 +7771,7 @@ index 7da8f4db14..0a0b6ee366 100644
                      });
  
                      ctx.local_table.pop_scope();
-@@ -1527,6 +1584,12 @@ impl Parser {
+@@ -1527,6 +1590,12 @@ impl Parser {
                      ast::StatementKind::ConstAssert(condition)
                  }
                  token => {
@@ -7743,7 +7784,7 @@ index 7da8f4db14..0a0b6ee366 100644
                      this.variable_or_value_or_func_call_or_variable_updating_statement(
                          lexer,
                          ctx,
-@@ -1540,8 +1603,26 @@ impl Parser {
+@@ -1540,8 +1609,26 @@ impl Parser {
                  }
              };
  
@@ -7771,7 +7812,7 @@ index 7da8f4db14..0a0b6ee366 100644
  
              Ok(())
          })
-@@ -1557,6 +1638,21 @@ impl Parser {
+@@ -1557,6 +1644,21 @@ impl Parser {
          let mut continuing = ast::Block::default();
          let mut break_if = None;
  
@@ -7793,7 +7834,7 @@ index 7da8f4db14..0a0b6ee366 100644
          let brace_span = lexer.expect_span(Token::Paren('{'))?;
          let brace_nesting_level = Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
  
-@@ -1567,6 +1663,22 @@ impl Parser {
+@@ -1567,6 +1669,22 @@ impl Parser {
                  // Branch for the `continuing` block, this must be
                  // the last thing in the loop body
  
@@ -7816,7 +7857,7 @@ index 7da8f4db14..0a0b6ee366 100644
                  // Expect a opening brace to start the continuing block
                  let brace_span = lexer.expect_span(Token::Paren('{'))?;
                  let brace_nesting_level =
-@@ -1656,15 +1768,6 @@ impl Parser {
+@@ -1656,15 +1774,6 @@ impl Parser {
          }
          self.pop_rule_span(lexer);
  
@@ -7832,7 +7873,7 @@ index 7da8f4db14..0a0b6ee366 100644
          let brace_span = lexer.expect_span(Token::Paren('{'))?;
          let brace_nesting_level = Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
          let mut block = ast::Block::default();
-@@ -1675,7 +1778,13 @@ impl Parser {
+@@ -1675,7 +1784,13 @@ impl Parser {
          ctx.local_table.pop_scope();
  
          let span = self.pop_rule_span(lexer);
@@ -7847,7 +7888,7 @@ index 7da8f4db14..0a0b6ee366 100644
      }
  
      fn varying_binding<'a>(
-@@ -2120,6 +2229,9 @@ impl Parser {
+@@ -2120,6 +2235,9 @@ impl Parser {
              }
              (Token::Word("var"), _) => {
                  ensure_no_diag_attrs("`var`s".into(), diagnostic_filters)?;
@@ -7857,7 +7898,7 @@ index 7da8f4db14..0a0b6ee366 100644
  
                  let mut var = self.variable_decl(lexer, &mut ctx)?;
                  var.binding = binding.take();
-@@ -2141,6 +2253,14 @@ impl Parser {
+@@ -2141,6 +2259,14 @@ impl Parser {
                      out,
                      &mut dependencies,
                  )?;
@@ -7872,7 +7913,7 @@ index 7da8f4db14..0a0b6ee366 100644
                  Some(ast::GlobalDeclKind::Fn(ast::Function {
                      entry_point: if let Some(stage) = stage.value {
                          if stage.compute_like() && workgroup_size.value.is_none() {
-@@ -2275,11 +2395,10 @@ impl Parser {
+@@ -2275,11 +2401,10 @@ impl Parser {
                      DirectiveKind::Requires => {
                          self.directive_ident_list(&mut lexer, |ident, span| {
                              match LanguageExtension::from_ident(ident) {
