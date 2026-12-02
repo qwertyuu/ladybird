@@ -2060,7 +2060,7 @@ index 6e86ee360e..d25e0202a5 100644
                  condition,
                  mut accept,
 diff --git a/naga/src/back/spv/block.rs b/naga/src/back/spv/block.rs
-index f83d8920e2..f637040570 100644
+index f83d8920e2..910729283d 100644
 --- a/naga/src/back/spv/block.rs
 +++ b/naga/src/back/spv/block.rs
 @@ -104,6 +104,332 @@ enum ExpressionPointer {
@@ -2975,7 +2975,7 @@ index f83d8920e2..f637040570 100644
                          {
                              assert!(prev_decomposed_matrix_index.is_none());
                              prev_decomposed_matrix_index = Some(index);
-@@ -2618,270 +3424,3299 @@ impl BlockContext<'_> {
+@@ -2618,270 +3424,3307 @@ impl BlockContext<'_> {
                  crate::Expression::FunctionArgument(index) => {
                      break self.function.parameter_id(index);
                  }
@@ -4335,6 +4335,11 @@ index f83d8920e2..f637040570 100644
 +                    let nested_scalar_array_value_access = (nested_scalar_array.is_some()
 +                        || nested_half_scalar_array.is_some())
 +                        && self.temp_list.len() == 1;
++                    let buffer_array_view_struct_value_access = matches!(
++                        self.ir_module.types[element].inner,
++                        crate::TypeInner::Struct { .. }
++                    ) && self.temp_list.len() == 1
++                        && buffer_view_struct_member.is_none();
 +                    let matrix_value_access = matrix_element.is_some() && self.temp_list.len() == 1;
 +                    let half_vector_value_access =
 +                        half_vector_element.is_some() && self.temp_list.len() == 1;
@@ -4373,6 +4378,7 @@ index f83d8920e2..f637040570 100644
 +                        && nested_half_scalar_array.is_none()
 +                        && matrix_element.is_none()
 +                        && half_vector_element.is_none()
++                        && !buffer_array_view_struct_value_access
 +                        && !half_scalar_element
 +                    {
 +                        return Err(Error::FeatureNotImplemented(
@@ -4964,6 +4970,8 @@ index f83d8920e2..f637040570 100644
 +                        matrix_element.filter(|_| matrix_value_access)
 +                    {
 +                        buffer_array_view_matrix_access = Some((word_index, columns, rows, scalar));
++                    } else if buffer_array_view_struct_value_access {
++                        buffer_view_struct_access = Some((word_index, element));
 +                    } else if let Some((lanes, _)) = vector_element {
 +                        buffer_view_vector_access = Some((word_index, lanes));
 +                    } else {
@@ -6501,7 +6509,7 @@ index f83d8920e2..f637040570 100644
      fn spill_to_internal_variable(&mut self, base: Handle<crate::Expression>, block: &mut Block) {
          use indexmap::map::Entry;
  
-@@ -3446,6 +7281,7 @@ impl BlockContext<'_> {
+@@ -3446,6 +7289,7 @@ impl BlockContext<'_> {
                  matches!(
                      statement,
                      &(Statement::Block(..)
@@ -6509,7 +6517,7 @@ index f83d8920e2..f637040570 100644
                          | Statement::Break
                          | Statement::Continue
                          | Statement::Kill
-@@ -3469,7 +7305,11 @@ impl BlockContext<'_> {
+@@ -3469,7 +7313,11 @@ impl BlockContext<'_> {
                          }
                      }
                  }
@@ -6522,7 +6530,7 @@ index f83d8920e2..f637040570 100644
                      let scope_id = self.gen_id();
                      self.function.consume(block, Instruction::branch(scope_id));
  
-@@ -3770,57 +7610,264 @@ impl BlockContext<'_> {
+@@ -3770,57 +7618,264 @@ impl BlockContext<'_> {
                      self.writer.write_memory_barrier(flags, &mut block);
                  }
                  Statement::Store { pointer, value } => {
@@ -6836,7 +6844,7 @@ index f83d8920e2..f637040570 100644
                  }
                  Statement::ImageStore {
                      image,
-@@ -3835,8 +7882,65 @@ impl BlockContext<'_> {
+@@ -3835,8 +7890,65 @@ impl BlockContext<'_> {
                  } => {
                      let id = self.gen_id();
                      self.temp_list.clear();
@@ -6904,7 +6912,7 @@ index f83d8920e2..f637040570 100644
                      }
  
                      let type_id = match result {
-@@ -3882,6 +7986,26 @@ impl BlockContext<'_> {
+@@ -3882,6 +7994,26 @@ impl BlockContext<'_> {
                                  "Atomics out-of-bounds handling",
                              ));
                          }
@@ -6931,7 +6939,7 @@ index f83d8920e2..f637040570 100644
                      };
  
                      let space = self.fun_info[pointer]
-@@ -4175,6 +8299,26 @@ impl BlockContext<'_> {
+@@ -4175,6 +8307,26 @@ impl BlockContext<'_> {
                              // is the block we'll leave current on return.
                              selection.finish(self, ());
                          }

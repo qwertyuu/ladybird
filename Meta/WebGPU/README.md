@@ -308,9 +308,9 @@ addresses and values. The Vulkan harness also stores and reads a dynamic
 `bufferArrayView<array<vec4f>>`, producing `[9.0, 8.0, 7.0, 6.0]`. Naga's
 WGSL/SPIR-V library suite passes 166/166 and the multi-backend check succeeds.
 These focused shader tests do not yet validate the Cornell sample or WebGPU
-CTS. Other struct member types, vectors with 16-bit components, non-storage
-pointer parameters, and complete CTS coverage remain unimplemented for this
-path.
+CTS. The general WebGPU/WGSL implementation and full CTS coverage remain
+incomplete. Other struct member types, vectors with 16-bit components, and
+non-storage pointer parameters remain unsupported in this path.
 
 CTS follow-up (December 2, 2026): Naga now parses pointer-returning generic
 calls followed directly by member/index selectors on assignment targets. The
@@ -319,6 +319,6 @@ The `bufferView` group passes 319/319, and `bufferLength` passes 35/35. Naga
 propagates minimum buffer sizes through nested pointer parameters and checks
 them at the call site; all 18 `bufferView:early_eval_errors` cases pass,
 including pipeline-override validation. The full `bufferArrayView` spec run
-passes 918/1692; its 774 failures are concentrated in
-`mixed_types_aliasing`, especially structured and padded type pairs. These
-execution failures remain under investigation.
+passes 1692/1692, including all 1458 `mixed_types_aliasing` cases. This
+coverage validates the current buffer-view implementation, not overall WebGPU
+or WGSL conformance.
