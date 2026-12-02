@@ -2,49 +2,22 @@ diff --git a/src/front/wgsl/parse/directive/language_extension.rs b/src/front/wg
 index c4b003a..dd91595 100644
 --- a/src/front/wgsl/parse/directive/language_extension.rs
 +++ b/src/front/wgsl/parse/directive/language_extension.rs
-@@ -28,7 +28,7 @@ impl LanguageExtension {
-                 Self::Implemented(ImplementedLanguageExtension::Packed4x8IntegerDotProduct)
-             }
-             Self::UNRESTRICTED_POINTER_PARAMETERS => {
+@@ -31 +31 @@ impl LanguageExtension {
 -                Self::Unimplemented(UnimplementedLanguageExtension::UnrestrictedPointerParameters)
 +                Self::Implemented(ImplementedLanguageExtension::UnrestrictedPointerParameters)
-             }
-             Self::POINTER_COMPOSITE_ACCESS => {
-                 Self::Implemented(ImplementedLanguageExtension::PointerCompositeAccess)
-@@ -57,6 +57,7 @@ pub enum ImplementedLanguageExtension {
-     ReadOnlyAndReadWriteStorageTextures,
-     Packed4x8IntegerDotProduct,
-     PointerCompositeAccess,
+@@ -59,0 +60 @@ pub enum ImplementedLanguageExtension {
 +    UnrestrictedPointerParameters,
- }
- 
- impl ImplementedLanguageExtension {
-@@ -65,6 +66,7 @@ impl ImplementedLanguageExtension {
-         Self::ReadOnlyAndReadWriteStorageTextures,
-         Self::Packed4x8IntegerDotProduct,
-         Self::PointerCompositeAccess,
+@@ -67,0 +69 @@ impl ImplementedLanguageExtension {
 +        Self::UnrestrictedPointerParameters,
-     ];
- 
-     /// Returns slice of all variants of [`ImplementedLanguageExtension`].
-@@ -84,6 +86,9 @@ impl ImplementedLanguageExtension {
-             ImplementedLanguageExtension::PointerCompositeAccess => {
-                 LanguageExtension::POINTER_COMPOSITE_ACCESS
-             }
+@@ -86,0 +89,3 @@ impl ImplementedLanguageExtension {
 +            ImplementedLanguageExtension::UnrestrictedPointerParameters => {
 +                LanguageExtension::UNRESTRICTED_POINTER_PARAMETERS
 +            }
-         }
-     }
- }
 diff --git a/src/valid/function.rs b/src/valid/function.rs
 index a03564c..2dfb26d 100644
 --- a/src/valid/function.rs
 +++ b/src/valid/function.rs
-@@ -1831,17 +1831,6 @@ impl super::Validator {
-         }
- 
-         for (index, argument) in fun.arguments.iter().enumerate() {
+@@ -1834,11 +1833,0 @@ impl super::Validator {
 -            match module.types[argument.ty].inner.pointer_space() {
 -                Some(crate::AddressSpace::Private | crate::AddressSpace::Function) | None => {}
 -                Some(other) => {
@@ -56,23 +29,17 @@ index a03564c..2dfb26d 100644
 -                    .with_span_handle(argument.ty, &module.types))
 -                }
 -            }
-             // Check for the least informative error last.
-             if !self.types[argument.ty.index()]
-                 .flags
 diff --git a/src/valid/type.rs b/src/valid/type.rs
 index b78a18c..88d6c10 100644
 --- a/src/valid/type.rs
 +++ b/src/valid/type.rs
-@@ -223,19 +223,12 @@ fn check_member_layout(
- /// user-defined function, return `TypeFlags::ARGUMENT`. Otherwise, return
- /// `TypeFlags::empty()`.
- ///
+@@ -226,2 +226,3 @@ fn check_member_layout(
 -/// Pointers passed as arguments to user-defined functions must be in the
 -/// `Function` or `Private` address space.
 +/// With `unrestricted_pointer_parameters`, pointers from any address space may
 +/// be passed to user-defined functions, subject to the ordinary pointer type
 +/// restrictions checked elsewhere.
- const fn ptr_space_argument_flag(space: crate::AddressSpace) -> TypeFlags {
+@@ -229,10 +230,2 @@ const fn ptr_space_argument_flag(space: crate::AddressSpace) -> TypeFlags {
 -    use crate::AddressSpace as As;
 -    match space {
 -        As::Function | As::Private | As::RayPayload | As::IncomingRayPayload => TypeFlags::ARGUMENT,
@@ -85,6 +52,3 @@ index b78a18c..88d6c10 100644
 -    }
 +    let _ = space;
 +    TypeFlags::ARGUMENT
- }
- 
- #[derive(Clone, Debug)]
