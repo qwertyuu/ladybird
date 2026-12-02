@@ -1224,7 +1224,7 @@ index 6e86ee360e..fda1dcdf03 100644
                  condition,
                  mut accept,
 diff --git a/naga/src/back/spv/block.rs b/naga/src/back/spv/block.rs
-index f83d8920e2..6f3460e282 100644
+index f83d8920e2..f1e9f82ba9 100644
 --- a/naga/src/back/spv/block.rs
 +++ b/naga/src/back/spv/block.rs
 @@ -104,6 +104,324 @@ enum ExpressionPointer {
@@ -1982,7 +1982,7 @@ index f83d8920e2..6f3460e282 100644
  
          self.temp_list.clear();
          let root_id = loop {
-@@ -2541,6 +3213,24 @@ impl BlockContext<'_> {
+@@ -2541,6 +3213,25 @@ impl BlockContext<'_> {
                      base
                  }
                  crate::Expression::AccessIndex { base, index } => {
@@ -1992,14 +1992,15 @@ index f83d8920e2..6f3460e282 100644
 +                    // decomposition is for ordinary pointer access chains and
 +                    // replaces a matrix column index with a struct member
 +                    // index.
-+                    let mut buffer_array_view_origin = base;
-+                    let is_buffer_array_view_access = loop {
-+                        match self.ir_function.expressions[buffer_array_view_origin] {
-+                            crate::Expression::BufferArrayView { .. } => break true,
++                    let mut buffer_view_origin = base;
++                    let is_buffer_view_access = loop {
++                        match self.ir_function.expressions[buffer_view_origin] {
++                            crate::Expression::BufferArrayView { .. }
++                            | crate::Expression::BufferView { .. } => break true,
 +                            crate::Expression::Access { base, .. }
 +                            | crate::Expression::AccessIndex { base, .. }
 +                            | crate::Expression::Load { pointer: base } => {
-+                                buffer_array_view_origin = base;
++                                buffer_view_origin = base;
 +                            }
 +                            _ => break false,
 +                        }
@@ -2007,7 +2008,7 @@ index f83d8920e2..6f3460e282 100644
                      // Decide whether we're indexing a struct (bounds checks
                      // forbidden) or anything else (bounds checks required).
                      let mut base_ty = self.fun_info[base].ty.inner_with(&self.ir_module.types);
-@@ -2559,6 +3249,41 @@ impl BlockContext<'_> {
+@@ -2559,6 +3250,41 @@ impl BlockContext<'_> {
                          // accessing a column of a matrix member which has been decomposed directly
                          // into the struct, we must ensure we access the correct column.
                          crate::TypeInner::Struct { .. } => {
@@ -2049,22 +2050,79 @@ index f83d8920e2..6f3460e282 100644
                              let index = match base_ty_handle.and_then(|handle| {
                                  self.writer.std140_compat_uniform_types.get(&handle)
                              }) {
-@@ -2584,7 +3309,7 @@ impl BlockContext<'_> {
+@@ -2584,7 +3310,7 @@ impl BlockContext<'_> {
                              self.fun_info,
                              self.ir_module,
                              base,
 -                        ) =>
-+                        ) && !is_buffer_array_view_access =>
++                        ) && !is_buffer_view_access =>
                          {
                              assert!(prev_decomposed_matrix_index.is_none());
                              prev_decomposed_matrix_index = Some(index);
-@@ -2618,20 +3343,1623 @@ impl BlockContext<'_> {
+@@ -2618,66 +3344,1866 @@ impl BlockContext<'_> {
                  crate::Expression::FunctionArgument(index) => {
                      break self.function.parameter_id(index);
                  }
 -                ref other => unimplemented!("Unexpected pointer expression {:?}", other),
 -            }
 -        };
+-
+-        let (pointer_id, expr_pointer) = if self.temp_list.is_empty() {
+-            (
+-                root_id,
+-                ExpressionPointer::Ready {
+-                    pointer_id: root_id,
+-                },
+-            )
+-        } else {
+-            self.temp_list.reverse();
+-            let pointer_id = self.gen_id();
+-            let access =
+-                Instruction::access_chain(result_type_id, pointer_id, root_id, &self.temp_list);
+-
+-            // If we generated some bounds checks, we need to leave it to our
+-            // caller to generate the branch, the access, the load or store, and
+-            // the zero value (for loads). Otherwise, we can emit the access
+-            // ourselves, and just hand them the id of the pointer.
+-            let expr_pointer = match accumulated_checks {
+-                Some(condition) => ExpressionPointer::Conditional { condition, access },
+-                None => {
+-                    block.body.push(access);
+-                    ExpressionPointer::Ready { pointer_id }
+-                }
+-            };
+-            (pointer_id, expr_pointer)
+-        };
+-        // Subsequent load, store and atomic operations require the pointer to be decorated as NonUniform
+-        // if the binding array was accessed with a non-uniform index
+-        // see VUID-RuntimeSpirv-NonUniform-06274
+-        if is_non_uniform_binding_array {
+-            self.writer
+-                .decorate_non_uniform_binding_array_access(pointer_id)?;
+-        }
+-
+-        Ok(expr_pointer)
+-    }
+-
+-    fn is_nonuniform_binding_array_access(
+-        &mut self,
+-        base: Handle<crate::Expression>,
+-        index: Handle<crate::Expression>,
+-    ) -> bool {
+-        let crate::Expression::GlobalVariable(var_handle) = self.ir_function.expressions[base]
+-        else {
+-            return false;
+-        };
+-
+-        // The access chain needs to be decorated as NonUniform
+-        // see VUID-RuntimeSpirv-NonUniform-06274
+-        let gvar = &self.ir_module.global_variables[var_handle];
+-        let crate::TypeInner::BindingArray { .. } = self.ir_module.types[gvar.ty].inner else {
+-            return false;
+-        };
+-
+-        self.fun_info[index].uniformity.non_uniform_result.is_some()
+-    }
 +                crate::Expression::BufferView {
 +                    pointer,
 +                    offset,
@@ -2248,7 +2306,14 @@ index f83d8920e2..6f3460e282 100644
 +                                && members.iter().all(|member| {
 +                                    let width = match self.ir_module.types[member.ty].inner {
 +                                        crate::TypeInner::Scalar(scalar)
-+                                        | crate::TypeInner::Vector { scalar, .. } => scalar.width,
++                                        | crate::TypeInner::Vector { scalar, .. }
++                                        | crate::TypeInner::Matrix { scalar, .. } => scalar.width,
++                                        crate::TypeInner::Struct { span, .. } => {
++                                            if span % 2 != 0 || member.offset % 2 != 0 {
++                                                return false;
++                                            }
++                                            return true;
++                                        }
 +                                        _ => return false,
 +                                    };
 +                                    matches!(width, 2 | 4)
@@ -2257,16 +2322,121 @@ index f83d8920e2..6f3460e282 100644
 +                            if !half_addressable_struct {
 +                                return None;
 +                            }
-+                            let member = &members[member_index as usize];
-+                            let (scalar, lanes) = match self.ir_module.types[member.ty].inner {
++                            let mut member_type = struct_type;
++                            let mut member_offset = 0u32;
++                            for (_, path_index) in buffer_view_struct_path.iter().rev() {
++                                let crate::TypeInner::Struct { ref members, .. } =
++                                    self.ir_module.types[member_type].inner
++                                else {
++                                    return None;
++                                };
++                                let member = members.get(*path_index as usize)?;
++                                member_offset = member_offset.checked_add(member.offset)?;
++                                member_type = member.ty;
++                            }
++                            if member_type == struct_type {
++                                let member = members.get(member_index as usize)?;
++                                member_offset = member.offset;
++                                member_type = member.ty;
++                            }
++                            let (scalar, lanes) = match self.ir_module.types[member_type].inner {
 +                                    crate::TypeInner::Scalar(scalar) => (scalar, None),
 +                                    crate::TypeInner::Vector { size, scalar } => {
 +                                        (scalar, Some(size as u32))
 +                                    }
-+                                    _ => unreachable!("validated half-addressable struct member"),
++                                    _ => return None,
 +                                };
 +                            (scalar.width == 2)
-+                                .then_some((member.offset, span, scalar, lanes))
++                                .then_some((member_offset, span, scalar, lanes))
++                        });
++                    let buffer_view_matrix_member =
++                        buffer_view_struct_member.and_then(|(view_base, member_index)| {
++                            if view_base != base || buffer_view_struct_path.is_empty() {
++                                return None;
++                            }
++                            let struct_type = match self.ir_module.types[base].inner {
++                                crate::TypeInner::Struct { .. } => base,
++                                _ => return None,
++                            };
++                            let crate::TypeInner::Struct { ref members, span } =
++                                self.ir_module.types[struct_type].inner
++                            else {
++                                return None;
++                            };
++                            let mut member_type = struct_type;
++                            let mut member_offset = 0u32;
++                            for (_, path_index) in buffer_view_struct_path.iter().rev() {
++                                let crate::TypeInner::Struct { ref members, .. } =
++                                    self.ir_module.types[member_type].inner
++                                else {
++                                    return None;
++                                };
++                                let member = members.get(*path_index as usize)?;
++                                member_offset = member_offset.checked_add(member.offset)?;
++                                member_type = member.ty;
++                            }
++                            if member_type == struct_type {
++                                member_type = members.get(member_index as usize)?.ty;
++                                member_offset = members.get(member_index as usize)?.offset;
++                            }
++                            let crate::TypeInner::Matrix { rows, scalar, .. } =
++                                self.ir_module.types[member_type].inner
++                            else {
++                                return None;
++                            };
++                            if scalar.width != 4 {
++                                return None;
++                            }
++                            let rows = rows as u32;
++                            let column_alignment = if rows == 2 { 8 } else { 16 };
++                            let column_stride = (rows * 4 + column_alignment - 1)
++                                & !(column_alignment - 1);
++                            Some((member_offset, span, column_stride / 4, scalar.kind))
++                        });
++                    let buffer_view_half_matrix_member =
++                        buffer_view_struct_member.and_then(|(view_base, member_index)| {
++                            if view_base != base || buffer_view_struct_path.is_empty() {
++                                return None;
++                            }
++                            let struct_type = match self.ir_module.types[base].inner {
++                                crate::TypeInner::Struct { .. } => base,
++                                _ => return None,
++                            };
++                            let crate::TypeInner::Struct { ref members, span } =
++                                self.ir_module.types[struct_type].inner
++                            else {
++                                return None;
++                            };
++                            let mut member_type = struct_type;
++                            let mut member_offset = 0u32;
++                            for (_, path_index) in buffer_view_struct_path.iter().rev() {
++                                let crate::TypeInner::Struct { ref members, .. } =
++                                    self.ir_module.types[member_type].inner
++                                else {
++                                    return None;
++                                };
++                                let member = members.get(*path_index as usize)?;
++                                member_offset = member_offset.checked_add(member.offset)?;
++                                member_type = member.ty;
++                            }
++                            if member_type == struct_type {
++                                let member = members.get(member_index as usize)?;
++                                member_offset = member.offset;
++                                member_type = member.ty;
++                            }
++                            let crate::TypeInner::Matrix { rows, scalar, .. } =
++                                self.ir_module.types[member_type].inner
++                            else {
++                                return None;
++                            };
++                            if scalar.width != 2 {
++                                return None;
++                            }
++                            let rows = rows as u32;
++                            let column_alignment = if rows == 2 { 4 } else { 8 };
++                            let column_stride = (rows * 2 + column_alignment - 1)
++                                & !(column_alignment - 1);
++                            Some((member_offset, span, column_stride / 2))
 +                        });
 +                    let u32_struct_array =
 +                        u32_struct_member.and_then(|_| match self.ir_module.types[base].inner {
@@ -2284,10 +2454,15 @@ index f83d8920e2..6f3460e282 100644
 +                            _ => None,
 +                        });
 +                    let view_scalar_kind = direct_scalar_kind
-+                        .or_else(|| u32_struct_member.map(|(_, _, kind, _)| kind));
++                        .or_else(|| u32_struct_member.map(|(_, _, kind, _)| kind))
++                        .or_else(|| buffer_view_matrix_member.map(|(_, _, _, kind)| kind));
 +                    let view_byte_size = if view_scalar_kind.is_some() {
 +                        u32_struct_member.map_or(4, |(_, span, _, _)| span)
 +                    } else if let Some((_, span, _, _)) = half_struct_member {
++                        span
++                    } else if let Some((_, span, _)) = buffer_view_half_matrix_member {
++                        span
++                    } else if let Some((_, span, _, _)) = buffer_view_matrix_member {
 +                        span
 +                    } else if let Some(count) = u32_vector_size {
 +                        count * 4
@@ -2310,17 +2485,7 @@ index f83d8920e2..6f3460e282 100644
 +                            "bufferView currently supports 32-bit scalars, vectors, word-addressable scalar structs, and fixed scalar/vector arrays",
 +                        ));
 +                    };
- 
--        let (pointer_id, expr_pointer) = if self.temp_list.is_empty() {
--            (
--                root_id,
--                ExpressionPointer::Ready {
--                    pointer_id: root_id,
--                },
--            )
--        } else {
--            self.temp_list.reverse();
--            let pointer_id = self.gen_id();
++
 +                    let mut vector_array_index = None;
 +                    let mut struct_array_index = None;
 +                    let mut struct_vector_whole = None;
@@ -2382,6 +2547,84 @@ index f83d8920e2..6f3460e282 100644
 +                            self.writer.get_index_constant(0)
 +                        };
 +                        struct_half_component = Some((member_offset, component));
++                        None
++                    } else if let Some((member_offset, _, column_stride_words, _)) =
++                        buffer_view_matrix_member
++                    {
++                        if self.temp_list.len() != buffer_view_struct_member_count + 2 {
++                            return Err(Error::FeatureNotImplemented(
++                                "bufferView matrix access has unsupported depth",
++                            ));
++                        }
++                        for _ in 0..buffer_view_struct_member_count {
++                            let _member_index = self.temp_list.pop().unwrap();
++                        }
++                        let column = self.temp_list.pop().unwrap();
++                        let row = self.temp_list.pop().unwrap();
++                        let stride = self
++                            .writer
++                            .get_constant_scalar(crate::Literal::U32(column_stride_words));
++                        let column_offset = self.gen_id();
++                        block.body.push(Instruction::binary(
++                            spirv::Op::IMul,
++                            self.writer.get_u32_type_id(),
++                            column_offset,
++                            column,
++                            stride,
++                        ));
++                        let matrix_offset = self.gen_id();
++                        block.body.push(Instruction::binary(
++                            spirv::Op::IAdd,
++                            self.writer.get_u32_type_id(),
++                            matrix_offset,
++                            column_offset,
++                            row,
++                        ));
++                        let member_word_offset = self
++                            .writer
++                            .get_constant_scalar(crate::Literal::U32(member_offset / 4));
++                        let word_offset = self.gen_id();
++                        block.body.push(Instruction::binary(
++                            spirv::Op::IAdd,
++                            self.writer.get_u32_type_id(),
++                            word_offset,
++                            member_word_offset,
++                            matrix_offset,
++                        ));
++                        Some(word_offset)
++                    } else if let Some((member_offset, _, column_stride_halves)) =
++                        buffer_view_half_matrix_member
++                    {
++                        if self.temp_list.len() != buffer_view_struct_member_count + 2 {
++                            return Err(Error::FeatureNotImplemented(
++                                "bufferView half matrix access has unsupported depth",
++                            ));
++                        }
++                        for _ in 0..buffer_view_struct_member_count {
++                            let _member_index = self.temp_list.pop().unwrap();
++                        }
++                        let column = self.temp_list.pop().unwrap();
++                        let row = self.temp_list.pop().unwrap();
++                        let stride = self
++                            .writer
++                            .get_constant_scalar(crate::Literal::U32(column_stride_halves));
++                        let column_offset = self.gen_id();
++                        block.body.push(Instruction::binary(
++                            spirv::Op::IMul,
++                            self.writer.get_u32_type_id(),
++                            column_offset,
++                            column,
++                            stride,
++                        ));
++                        let half_index = self.gen_id();
++                        block.body.push(Instruction::binary(
++                            spirv::Op::IAdd,
++                            self.writer.get_u32_type_id(),
++                            half_index,
++                            column_offset,
++                            row,
++                        ));
++                        struct_half_component = Some((member_offset, half_index));
 +                        None
 +                    } else if let Some((member_offset, _, _, lanes)) = u32_struct_member {
 +                        if self.temp_list.len() == buffer_view_struct_member_count && lanes.is_some() {
@@ -2466,6 +2709,8 @@ index f83d8920e2..6f3460e282 100644
 +                    };
 +                    if view_scalar_kind.is_some()
 +                        || half_struct_member.is_some()
++                        || buffer_view_matrix_member.is_some()
++                        || buffer_view_half_matrix_member.is_some()
 +                        || scalar_array_kind.is_some()
 +                        || u32_vector_size.is_some()
 +                        || u32_vector_array.is_some()
@@ -3692,10 +3937,56 @@ index f83d8920e2..6f3460e282 100644
 +        } else {
 +            self.temp_list.reverse();
 +            let pointer_id = self.gen_id();
-             let access =
-                 Instruction::access_chain(result_type_id, pointer_id, root_id, &self.temp_list);
++            let access =
++                Instruction::access_chain(result_type_id, pointer_id, root_id, &self.temp_list);
++
++            // If we generated some bounds checks, we need to leave it to our
++            // caller to generate the branch, the access, the load or store, and
++            // the zero value (for loads). Otherwise, we can emit the access
++            // ourselves, and just hand them the id of the pointer.
++            let expr_pointer = match accumulated_checks {
++                Some(condition) => ExpressionPointer::Conditional { condition, access },
++                None => {
++                    block.body.push(access);
++                    ExpressionPointer::Ready { pointer_id }
++                }
++            };
++            (pointer_id, expr_pointer)
++        };
++        // Subsequent load, store and atomic operations require the pointer to be decorated as NonUniform
++        // if the binding array was accessed with a non-uniform index
++        // see VUID-RuntimeSpirv-NonUniform-06274
++        if is_non_uniform_binding_array {
++            self.writer
++                .decorate_non_uniform_binding_array_access(pointer_id)?;
++        }
++
++        Ok(expr_pointer)
++    }
++
++    fn is_nonuniform_binding_array_access(
++        &mut self,
++        base: Handle<crate::Expression>,
++        index: Handle<crate::Expression>,
++    ) -> bool {
++        let crate::Expression::GlobalVariable(var_handle) = self.ir_function.expressions[base]
++        else {
++            return false;
++        };
++
++        // The access chain needs to be decorated as NonUniform
++        // see VUID-RuntimeSpirv-NonUniform-06274
++        let gvar = &self.ir_module.global_variables[var_handle];
++        let crate::TypeInner::BindingArray { .. } = self.ir_module.types[gvar.ty].inner else {
++            return false;
++        };
++
++        self.fun_info[index].uniformity.non_uniform_result.is_some()
++    }
  
-@@ -2765,7 +5093,125 @@ impl BlockContext<'_> {
+     /// Compute a single index operand to an `OpAccessChain` instruction.
+     ///
+@@ -2765,7 +5291,125 @@ impl BlockContext<'_> {
          access_type_adjustment: AccessTypeAdjustment,
          result_type_id: Word,
      ) -> Result<Word, Error> {
@@ -3822,7 +4113,7 @@ index f83d8920e2..6f3460e282 100644
              Ok(result_id)
          } else if let Some(result_id) =
              self.maybe_write_load_uniform_matcx2_struct_member(pointer, block)?
-@@ -2799,13 +5245,16 @@ impl BlockContext<'_> {
+@@ -2799,13 +5443,16 @@ impl BlockContext<'_> {
                  };
              };
  
@@ -3846,7 +4137,7 @@ index f83d8920e2..6f3460e282 100644
  
              let load_id = match self.write_access_chain(pointer, block, access_type_adjustment)? {
                  ExpressionPointer::Ready { pointer_id } => {
-@@ -2858,6 +5307,100 @@ impl BlockContext<'_> {
+@@ -2858,6 +5505,100 @@ impl BlockContext<'_> {
                          },
                      )
                  }
@@ -3947,7 +4238,7 @@ index f83d8920e2..6f3460e282 100644
              };
  
              match wrapped_load {
-@@ -2882,6 +5425,215 @@ impl BlockContext<'_> {
+@@ -2882,6 +5623,215 @@ impl BlockContext<'_> {
          }
      }
  
@@ -4163,7 +4454,7 @@ index f83d8920e2..6f3460e282 100644
      fn spill_to_internal_variable(&mut self, base: Handle<crate::Expression>, block: &mut Block) {
          use indexmap::map::Entry;
  
-@@ -3446,6 +6198,7 @@ impl BlockContext<'_> {
+@@ -3446,6 +6396,7 @@ impl BlockContext<'_> {
                  matches!(
                      statement,
                      &(Statement::Block(..)
@@ -4171,7 +4462,7 @@ index f83d8920e2..6f3460e282 100644
                          | Statement::Break
                          | Statement::Continue
                          | Statement::Kill
-@@ -3469,7 +6222,11 @@ impl BlockContext<'_> {
+@@ -3469,7 +6420,11 @@ impl BlockContext<'_> {
                          }
                      }
                  }
@@ -4184,7 +4475,7 @@ index f83d8920e2..6f3460e282 100644
                      let scope_id = self.gen_id();
                      self.function.consume(block, Instruction::branch(scope_id));
  
-@@ -3770,57 +6527,164 @@ impl BlockContext<'_> {
+@@ -3770,57 +6725,164 @@ impl BlockContext<'_> {
                      self.writer.write_memory_barrier(flags, &mut block);
                  }
                  Statement::Store { pointer, value } => {
@@ -4398,7 +4689,7 @@ index f83d8920e2..6f3460e282 100644
                  }
                  Statement::ImageStore {
                      image,
-@@ -3835,8 +6699,65 @@ impl BlockContext<'_> {
+@@ -3835,8 +6897,65 @@ impl BlockContext<'_> {
                  } => {
                      let id = self.gen_id();
                      self.temp_list.clear();
@@ -4466,7 +4757,7 @@ index f83d8920e2..6f3460e282 100644
                      }
  
                      let type_id = match result {
-@@ -3882,6 +6803,21 @@ impl BlockContext<'_> {
+@@ -3882,6 +7001,21 @@ impl BlockContext<'_> {
                                  "Atomics out-of-bounds handling",
                              ));
                          }
@@ -4488,7 +4779,7 @@ index f83d8920e2..6f3460e282 100644
                      };
  
                      let space = self.fun_info[pointer]
-@@ -4175,6 +7111,21 @@ impl BlockContext<'_> {
+@@ -4175,6 +7309,21 @@ impl BlockContext<'_> {
                              // is the block we'll leave current on return.
                              selection.finish(self, ());
                          }
