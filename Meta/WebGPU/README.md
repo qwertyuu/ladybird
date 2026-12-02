@@ -262,12 +262,14 @@ check succeeds. Structs with padding and uniform-address-space struct views
 remain unsupported; the broader feature is still partial and has not yet
 passed WebGPU CTS buffer-view coverage.
 
-A first SPIR-V `bufferArrayView` path now handles dynamically indexed
-runtime-sized arrays of `u32` on unsized storage buffers. It aligns dynamic
-offsets and sizes down to 4-byte boundaries, checks the view range against
-`bufferLength`, guards the array index, and round-trips the emitted SPIR-V
-through Naga's reader and validator. Its focused test passes; the existing
-`buffer_view` tests remain 7/7 and the Naga multi-backend check succeeds.
-Other element types (including the spec's `array<f32>` example), fixed-size
-buffers, struct layouts, function parameters, and CTS execution remain
-unimplemented for this path.
+The SPIR-V `bufferArrayView` path handles dynamically indexed runtime-sized
+arrays of 32-bit scalars on unsized storage buffers. It aligns dynamic offsets
+and sizes down to 4-byte boundaries, checks the view range against
+`bufferLength`, guards the array index, and bitcasts signed/float elements to
+and from the backend's `u32` words. The focused test passes, the emitted SPIR-V
+round-trips through Naga's reader and validator, the existing `buffer_view`
+tests remain 7/7, and the Naga multi-backend check succeeds. A Vulkan execution
+check on an NVIDIA RTX 3090 reads 32.5 through `bufferArrayView<array<f32>>`,
+writes 99.25 through the view, and reads it back successfully. Vector and
+struct elements, fixed-size buffers, function parameters, and complete CTS
+coverage remain unimplemented for this path.
