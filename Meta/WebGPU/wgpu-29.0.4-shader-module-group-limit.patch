@@ -1,0 +1,52 @@
+diff --git a/wgpu-core/src/device/resource.rs b/wgpu-core/src/device/resource.rs
+index e6f0a92..38b955d 100644
+--- a/wgpu-core/src/device/resource.rs
++++ b/wgpu-core/src/device/resource.rs
+@@ -2317,19 +2317,6 @@ impl Device {
+             pipeline::ShaderModuleSource::Naga(module) => (module, String::new()),
+             pipeline::ShaderModuleSource::Dummy(_) => panic!("found `ShaderModuleSource::Dummy`"),
+         };
+-        for (_, var) in module.global_variables.iter() {
+-            match var.binding {
+-                Some(br) if br.group >= self.limits.max_bind_groups => {
+-                    return Err(pipeline::CreateShaderModuleError::InvalidGroupIndex {
+-                        bind: br,
+-                        group: br.group,
+-                        limit: self.limits.max_bind_groups,
+-                    });
+-                }
+-                _ => continue,
+-            };
+-        }
+-
+         profiling::scope!("naga::validate");
+         let debug_source =
+             if self.instance_flags.contains(wgt::InstanceFlags::DEBUG) && !source.is_empty() {
+diff --git a/wgpu-core/src/pipeline.rs b/wgpu-core/src/pipeline.rs
+index a9d3ad0..d9d3983 100644
+--- a/wgpu-core/src/pipeline.rs
++++ b/wgpu-core/src/pipeline.rs
+@@ -125,14 +125,6 @@ pub enum CreateShaderModuleError {
+     Validation(#[from] ShaderError<naga::WithSpan<naga::valid::ValidationError>>),
+     #[error(transparent)]
+     MissingFeatures(#[from] MissingFeatures),
+-    #[error(
+-        "Shader global {bind:?} uses a group index {group} that exceeds the max_bind_groups limit of {limit}."
+-    )]
+-    InvalidGroupIndex {
+-        bind: naga::ResourceBinding,
+-        group: u32,
+-        limit: u32,
+-    },
+     #[error("Generic shader passthrough does not contain any code compatible with this backend.")]
+     NotCompiledForBackend,
+ }
+@@ -145,7 +137,7 @@ impl WebGpuError for CreateShaderModuleError {
+ 
+             Self::Generation => ErrorType::Internal,
+ 
+-            Self::Validation(..) | Self::InvalidGroupIndex { .. } => ErrorType::Validation,
++            Self::Validation(..) => ErrorType::Validation,
+             #[cfg(feature = "wgsl")]
+             Self::Parsing(..) => ErrorType::Validation,
+             #[cfg(feature = "glsl")]

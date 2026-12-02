@@ -109,7 +109,7 @@ blocks, and applies them to uniformity diagnostics. Fragment-stage derivative
 uniformity checks are enabled. Filter inheritance through function calls uses
 the callee's diagnostic scope. On Windows, focused CTS runs pass
 `valid_locations` (68/68) and `diagnostic_scoping` (18/18). The broad parse
-family reports 3,318 pass, 13 failures, and 3 feature skips, down from 3,141
+family reports 3,324 pass, 7 failures, and 3 feature skips, down from 3,141
 pass and 190 failures in the earlier run documented above. Exact hexadecimal
 `f16` literals are now parsed and checked for exact representability. NUL
 characters in comments and unterminated block comments are rejected (CTS: 6/6
@@ -122,3 +122,18 @@ unit tests parse and validate a shader that copies a texture into a local `let`.
 CTS `wgsl_matches_api` and `requires` pass 15/15 each. Remaining parser
 failures are in WGSL features and parsing/typing gaps;
 full WebGPU/WGSL conformance remains in progress.
+
+Recent CTS follow-up: `shadow_builtins` passes 30/30, including texture handle
+type shadowing. Ladybird's external-texture compatibility rewrite now replaces
+`texture_external` only in type annotations, preserving identifier shadowing.
+Constant evaluation now handles abstract-float `mix`, `smoothstep`, and
+`determinant`, plus matrix `transpose`; Naga's WGSL unit tests pass 111/111.
+The `attribute:expressions` CTS group passes 42/42 after removing wgpu-core's
+premature `max_bind_groups` rejection from shader-module creation. The limit is
+checked later when pipelines/bind groups are created. The corresponding
+backport is `wgpu-29.0.4-shader-module-group-limit.patch`.
+The remaining parse failures are all CTS `requires` cases for
+`unrestricted_pointer_parameters`, `uniform_buffer_standard_layout`,
+`subgroup_uniformity`, `swizzle_assignment`, `linear_indexing`, `buffer_view`,
+and `unrestricted_aliasing`; their WGSL semantics and feature exposure remain
+unimplemented.

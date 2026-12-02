@@ -361,36 +361,67 @@ GC::Ref<GPUShaderModule> GPUDevice::create_shader_module(Bindings::GPUShaderModu
     auto label = descriptor.label.to_utf8();
     auto code = descriptor.code.to_utf8();
     if (code.bytes_as_string_view().contains("texture_external"sv)) {
-        code = MUST(code.replace("texture_external"sv, "texture_2d<f32>"sv, ReplaceMode::All));
+        auto input = code.bytes_as_string_view();
+        constexpr StringView external_texture_type = "texture_external"sv;
+        StringBuilder type_rewritten;
+        size_t copied_until = 0;
+        size_t search_from = 0;
+        auto has_module_scope_external_texture_shadow = input.contains("var<private> texture_external"sv)
+            || input.contains("var <private> texture_external"sv)
+            || input.contains("var<private>texture_external"sv);
+        while (true) {
+            auto match = input.find(external_texture_type, search_from);
+            if (!match.has_value())
+                break;
+            auto is_identifier_character = [&](size_t index) {
+                auto character = input[index];
+                return character == '_' || is_ascii_alphanumeric(character);
+            };
+            auto has_identifier_boundaries = (*match == 0 || !is_identifier_character(*match - 1))
+                && (*match + external_texture_type.length() == input.length() || !is_identifier_character(*match + external_texture_type.length()));
+            auto previous_non_whitespace = *match;
+            while (previous_non_whitespace > 0 && is_ascii_space(input[previous_non_whitespace - 1]))
+                --previous_non_whitespace;
+            auto is_type_annotation = previous_non_whitespace > 0 && input[previous_non_whitespace - 1] == ':';
+            if (!has_module_scope_external_texture_shadow && has_identifier_boundaries && is_type_annotation) {
+                type_rewritten.append(input.substring_view(copied_until, *match - copied_until));
+                type_rewritten.append("texture_2d<f32>"sv);
+                copied_until = *match + external_texture_type.length();
+            }
+            search_from = *match + external_texture_type.length();
+        }
+        if (copied_until < input.length())
+            type_rewritten.append(input.substring_view(copied_until));
+        code = MUST(type_rewritten.to_string());
         code = MUST(code.replace("textureSampleBaseClampToEdge"sv, "textureSampleLevel"sv, ReplaceMode::All));
         constexpr StringView sampler_function = "textureSampleLevel("sv;
-        auto input = code.bytes_as_string_view();
+        auto sampler_input = code.bytes_as_string_view();
         StringBuilder transformed;
         size_t cursor = 0;
         while (true) {
-            auto match = input.find(sampler_function, cursor);
+            auto match = sampler_input.find(sampler_function, cursor);
             if (!match.has_value())
                 break;
-            transformed.append(input.substring_view(cursor, *match + sampler_function.length() - cursor));
+            transformed.append(sampler_input.substring_view(cursor, *match + sampler_function.length() - cursor));
             size_t close = *match + sampler_function.length();
             unsigned nesting = 1;
-            for (; close < input.length() && nesting; ++close) {
-                if (input[close] == '(')
+            for (; close < sampler_input.length() && nesting; ++close) {
+                if (sampler_input[close] == '(')
                     ++nesting;
-                else if (input[close] == ')')
+                else if (sampler_input[close] == ')')
                     --nesting;
             }
             if (nesting) {
-                transformed.append(input.substring_view(*match + sampler_function.length()));
-                cursor = input.length();
+                transformed.append(sampler_input.substring_view(*match + sampler_function.length()));
+                cursor = sampler_input.length();
                 break;
             }
-            transformed.append(input.substring_view(*match + sampler_function.length(), close - (*match + sampler_function.length()) - 1));
+            transformed.append(sampler_input.substring_view(*match + sampler_function.length(), close - (*match + sampler_function.length()) - 1));
             transformed.append(", 0.0)"sv);
             cursor = close;
         }
-        if (cursor < input.length())
-            transformed.append(input.substring_view(cursor));
+        if (cursor < sampler_input.length())
+            transformed.append(sampler_input.substring_view(cursor));
         code = MUST(transformed.to_string());
     }
     WGPUShaderSourceWGSL wgsl = {};
