@@ -221,6 +221,27 @@ index 31e75e5898..3728992dcd 100644
          offset,
          size.and_then(NonZeroU64::new),
        )
+diff --git a/deno_webgpu/render_pipeline.rs b/deno_webgpu/render_pipeline.rs
+index 613f795b03..658cb13611 100644
+--- a/deno_webgpu/render_pipeline.rs
++++ b/deno_webgpu/render_pipeline.rs
+@@ -510,6 +510,8 @@ pub(crate) enum GPUVertexFormat {
+   Unorm1010102,
+   #[webidl(rename = "unorm8x4-bgra")]
+   Unorm8x4Bgra,
++  #[webidl(rename = "snorm10-10-10-2")]
++  Snorm1010102,
+ }
+ 
+ impl From<GPUVertexFormat> for wgpu_types::VertexFormat {
+@@ -556,6 +558,7 @@ impl From<GPUVertexFormat> for wgpu_types::VertexFormat {
+       GPUVertexFormat::Sint32x4 => Self::Sint32x4,
+       GPUVertexFormat::Unorm1010102 => Self::Unorm10_10_10_2,
+       GPUVertexFormat::Unorm8x4Bgra => Self::Unorm8x4Bgra,
++      GPUVertexFormat::Snorm1010102 => Self::Snorm10_10_10_2,
+     }
+   }
+ }
 diff --git a/naga/src/back/dot/mod.rs b/naga/src/back/dot/mod.rs
 index 9c617a3b1e..55a833b777 100644
 --- a/naga/src/back/dot/mod.rs
@@ -683,10 +704,19 @@ index 24b3ec83ae..326bef7756 100644
  
  #[cfg(any(hlsl_out, glsl_out))]
 diff --git a/naga/src/back/msl/mod.rs b/naga/src/back/msl/mod.rs
-index 39b508df68..21df1d2e97 100644
+index 39b508df68..da139e4cd5 100644
 --- a/naga/src/back/msl/mod.rs
 +++ b/naga/src/back/msl/mod.rs
-@@ -708,6 +708,9 @@ impl ResolvedBinding {
+@@ -417,6 +417,8 @@ pub enum VertexFormat {
+         serde(rename = "unorm8x4-bgra")
+     )]
+     Unorm8x4Bgra = 44,
++    /// Four signed normalized packed components in a 10:10:10:2 word.
++    Snorm10_10_10_2 = 45,
+ }
+ 
+ /// Defines how to advance the data in vertex buffers.
+@@ -708,6 +710,9 @@ impl ResolvedBinding {
                      Bi::WorkGroupId => "threadgroup_position_in_grid",
                      Bi::WorkGroupSize => "dispatch_threads_per_threadgroup",
                      Bi::NumWorkGroups => "threadgroups_per_grid",
@@ -697,7 +727,7 @@ index 39b508df68..21df1d2e97 100644
                      Bi::NumSubgroups => "simdgroups_per_threadgroup",
                      Bi::SubgroupId => "simdgroup_index_in_threadgroup",
 diff --git a/naga/src/back/msl/writer.rs b/naga/src/back/msl/writer.rs
-index 3eaa14e69f..7aea525963 100644
+index 3eaa14e69f..7d82dba75b 100644
 --- a/naga/src/back/msl/writer.rs
 +++ b/naga/src/back/msl/writer.rs
 @@ -290,6 +290,7 @@ impl Display for TypeContext<'_> {
@@ -740,7 +770,28 @@ index 3eaa14e69f..7aea525963 100644
                      if !block.is_empty() {
                          writeln!(self.out, "{level}{{")?;
                          self.put_block(level.next(), block, context)?;
-@@ -7255,12 +7265,51 @@ template <typename A>
+@@ -5715,6 +5725,20 @@ template <typename A>
+                 writeln!(self.out, "}}")?;
+                 Ok((name, 4, Some(VectorSize::Quad), Scalar::F32))
+             }
++            Snorm10_10_10_2 => {
++                let name = self.namer.call("unpackSnorm10_10_10_2");
++                writeln!(
++                    self.out,
++                    "metal::float4 {name}(uint b0, uint b1, uint b2, uint b3) {{"
++                )?;
++                writeln!(
++                    self.out,
++                    "{}uint v = b3 << 24 | b2 << 16 | b1 << 8 | b0; \\\n                     int r = int(v << 22) >> 22; \\\n                     int g = int(v << 12) >> 22; \\\n                     int b = int(v << 2) >> 22; \\\n                     int a = int(v) >> 30; \\\n                     return metal::float4(max(float(r) / 511.0f, -1.0f), \\\n                                          max(float(g) / 511.0f, -1.0f), \\\n                                          max(float(b) / 511.0f, -1.0f), \\\n                                          max(float(a), -1.0f));",
++                    back::INDENT
++                )?;
++                writeln!(self.out, "}}")?;
++                Ok((name, 4, Some(VectorSize::Quad), Scalar::F32))
++            }
+         }
+     }
+ 
+@@ -7255,12 +7279,51 @@ template <typename A>
              }
  
              let mut local_invocation_id = None;
@@ -792,7 +843,7 @@ index 3eaa14e69f..7aea525963 100644
                      Some(binding @ &crate::Binding::BuiltIn { .. }) => binding,
                      _ => continue,
                  };
-@@ -7297,6 +7346,28 @@ template <typename A>
+@@ -7297,6 +7360,28 @@ template <typename A>
                  writeln!(self.out)?;
              }
  
@@ -821,7 +872,7 @@ index 3eaa14e69f..7aea525963 100644
              let need_workgroup_variables_initialization =
                  self.need_workgroup_variables_initialization(options, ep, module, fun_info);
  
-@@ -7563,6 +7634,76 @@ template <typename A>
+@@ -7563,6 +7648,76 @@ template <typename A>
              // end of the entry point argument list
              writeln!(self.out, ") {{")?;
  
@@ -898,7 +949,7 @@ index 3eaa14e69f..7aea525963 100644
              // Starting the function body.
              if do_vertex_pulling {
                  // Provide zero values for all the attributes, which we will overwrite with
-@@ -8150,6 +8291,55 @@ mod workgroup_mem_init {
+@@ -8150,6 +8305,55 @@ mod workgroup_mem_init {
      }
  }
  
@@ -13401,13 +13452,32 @@ index 642ba95c60..89b0365652 100644
  
  impl WebGpuError for DrawError {
 diff --git a/wgpu-core/src/command/render.rs b/wgpu-core/src/command/render.rs
-index 0af7634028..87d1492dab 100644
+index 0af7634028..b71e830409 100644
 --- a/wgpu-core/src/command/render.rs
 +++ b/wgpu-core/src/command/render.rs
-@@ -549,6 +549,27 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
+@@ -423,6 +423,9 @@ impl VertexLimits {
+         let mut instance_limit_slot = 0;
+ 
+         for (idx, (buffer_size, step)) in buffer_sizes.zip(pipeline_steps).enumerate() {
++            if !step.required {
++                continue;
++            }
+             let Some(buffer_size) = buffer_size else {
+                 // Missing required vertex buffer
+                 return Self::default();
+@@ -543,17 +546,38 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
+             }
+ 
+             // Determine how many vertex buffers have already been bound
+-            let vertex_buffer_count = self
++            let missing_vertex_buffer = self
+                 .vertex
+                 .buffer_sizes
                  .iter()
-                 .take_while(|v| v.is_some())
-                 .count() as u32;
+-                .take_while(|v| v.is_some())
+-                .count() as u32;
++                .zip(&pipeline.vertex_steps)
++                .position(|(buffer, step)| step.required && buffer.is_none());
 +
 +            let bind_group_slots = self.pass.binder.bind_group_space_used() as u32;
 +            let vertex_buffer_slots = self
@@ -13430,9 +13500,16 @@ index 0af7634028..87d1492dab 100644
 +                });
 +            }
              // Compare with the needed quantity
-             if vertex_buffer_count < pipeline.vertex_steps.len() as u32 {
+-            if vertex_buffer_count < pipeline.vertex_steps.len() as u32 {
++            if let Some(index) = missing_vertex_buffer {
                  return Err(DrawError::MissingVertexBuffer {
-@@ -2022,6 +2043,10 @@ pub(super) fn encode_render_pass(
+                     pipeline: pipeline.error_ident(),
+-                    index: vertex_buffer_count,
++                    index: index as u32,
+                 });
+             }
+ 
+@@ -2022,6 +2046,10 @@ pub(super) fn encode_render_pass(
                      set_vertex_buffer(&mut state, device, slot, buffer, offset, size)
                          .map_pass_err(scope)?;
                  }
@@ -13443,7 +13520,7 @@ index 0af7634028..87d1492dab 100644
                  ArcRenderCommand::SetBlendConstant(ref color) => {
                      set_blend_constant(&mut state, color);
                  }
-@@ -2523,6 +2548,22 @@ fn set_vertex_buffer(
+@@ -2523,6 +2551,22 @@ fn set_vertex_buffer(
      Ok(())
  }
  
@@ -13466,7 +13543,7 @@ index 0af7634028..87d1492dab 100644
  fn set_blend_constant(state: &mut State, color: &Color) {
      api_log!("RenderPass::set_blend_constant");
  
-@@ -3273,19 +3314,24 @@ impl Global {
+@@ -3273,19 +3317,24 @@ impl Global {
          &self,
          pass: &mut RenderPass,
          slot: u32,
@@ -13513,7 +13590,7 @@ index aa0068cd57..7ebc7a92ea 100644
      SetStencilReference(u32),
      SetViewport {
 diff --git a/wgpu-core/src/device/resource.rs b/wgpu-core/src/device/resource.rs
-index e6f0a929ae..8f6ef1b0a7 100644
+index e6f0a929ae..a2282c6286 100644
 --- a/wgpu-core/src/device/resource.rs
 +++ b/wgpu-core/src/device/resource.rs
 @@ -2270,7 +2270,7 @@ impl Device {
@@ -13606,7 +13683,22 @@ index e6f0a929ae..8f6ef1b0a7 100644
              late_sized_buffer_groups,
              label: desc.label.to_string(),
              tracking_data: TrackingData::new(self.tracker_indices.compute_pipelines.clone()),
-@@ -4622,6 +4622,17 @@ impl Device {
+@@ -4078,13 +4078,11 @@ impl Device {
+                     last_stride = last_stride.max(attribute_stride);
+                 }
+                 vertex_steps.push(pipeline::VertexStep {
++                    required: !vb_state.attributes.is_empty(),
+                     stride: vb_state.array_stride,
+                     last_stride,
+                     mode: vb_state.step_mode,
+                 });
+-                if vb_state.attributes.is_empty() {
+-                    continue;
+-                }
+                 vertex_buffers.push(hal::VertexBufferLayout {
+                     array_stride: vb_state.array_stride,
+                     step_mode: vb_state.step_mode,
+@@ -4622,6 +4620,17 @@ impl Device {
              }
          };
  
@@ -13820,7 +13912,7 @@ index 06002e3d56..9e703ac19e 100644
      let alignment = limits.min_storage_buffer_offset_alignment as u64;
  
 diff --git a/wgpu-core/src/pipeline.rs b/wgpu-core/src/pipeline.rs
-index a9d3ad0a8e..7468e3efb4 100644
+index a9d3ad0a8e..1397a39b44 100644
 --- a/wgpu-core/src/pipeline.rs
 +++ b/wgpu-core/src/pipeline.rs
 @@ -125,14 +125,6 @@ pub enum CreateShaderModuleError {
@@ -13876,8 +13968,25 @@ index a9d3ad0a8e..7468e3efb4 100644
              | Self::TooManyVertexAttributes { .. }
              | Self::VertexAttributeLocationTooLarge { .. }
              | Self::VertexStrideTooLarge { .. }
+@@ -783,6 +783,8 @@ bitflags::bitflags! {
+ /// How a render pipeline will retrieve attributes from a particular vertex buffer.
+ #[derive(Clone, Copy, Debug)]
+ pub struct VertexStep {
++    /// Whether this slot has attributes consumed by the vertex shader.
++    pub required: bool,
+     /// The byte stride in the buffer between one attribute value and the next.
+     pub stride: wgt::BufferAddress,
+ 
+@@ -796,6 +798,7 @@ pub struct VertexStep {
+ impl Default for VertexStep {
+     fn default() -> Self {
+         Self {
++            required: false,
+             stride: 0,
+             last_stride: 0,
+             mode: wgt::VertexStepMode::Vertex,
 diff --git a/wgpu-core/src/validation.rs b/wgpu-core/src/validation.rs
-index ff467be6ea..29144ff01d 100644
+index ff467be6ea..28d4141406 100644
 --- a/wgpu-core/src/validation.rs
 +++ b/wgpu-core/src/validation.rs
 @@ -25,7 +25,7 @@ pub mod shader_io_deductions;
@@ -13929,7 +14038,17 @@ index ff467be6ea..29144ff01d 100644
              },
              ResourceType::Sampler { comparison } => BindingType::Sampler(if comparison {
                  wgt::SamplerBindingType::Comparison
-@@ -1003,7 +1008,42 @@ impl Interface {
+@@ -772,7 +777,8 @@ impl NumericType {
+             | Vf::Float16x4
+             | Vf::Float32x4
+             | Vf::Unorm10_10_10_2
+-            | Vf::Unorm8x4Bgra => (NumericDimension::Vector(Vs::Quad), Scalar::F32),
++            | Vf::Unorm8x4Bgra
++            | Vf::Snorm10_10_10_2 => (NumericDimension::Vector(Vs::Quad), Scalar::F32),
+             Vf::Float64 => (NumericDimension::Scalar, Scalar::F64),
+             Vf::Float64x2 => (NumericDimension::Vector(Vs::Bi), Scalar::F64),
+             Vf::Float64x3 => (NumericDimension::Vector(Vs::Tri), Scalar::F64),
+@@ -1003,7 +1009,42 @@ impl Interface {
          list.push(varying);
      }
  
@@ -13973,7 +14092,7 @@ index ff467be6ea..29144ff01d 100644
          let mut resources = naga::Arena::new();
          let mut resource_mapping = FastHashMap::default();
          for (var_handle, var) in module.global_variables.iter() {
-@@ -1033,7 +1073,7 @@ impl Interface {
+@@ -1033,7 +1074,7 @@ impl Interface {
                      ResourceType::AccelerationStructure { vertex_return }
                  }
                  ref other => ResourceType::Buffer {
@@ -13982,7 +14101,7 @@ index ff467be6ea..29144ff01d 100644
                  },
              };
              let handle = resources.append(
-@@ -1055,6 +1095,21 @@ impl Interface {
+@@ -1055,6 +1096,21 @@ impl Interface {
              let mut ep = EntryPoint::default();
              for arg in entry_point.function.arguments.iter() {
                  Self::populate(&mut ep.inputs, arg.binding.as_ref(), arg.ty, &module.types);
@@ -14004,7 +14123,7 @@ index ff467be6ea..29144ff01d 100644
              }
              if let Some(ref result) = entry_point.function.result {
                  Self::populate(
-@@ -1112,6 +1167,7 @@ impl Interface {
+@@ -1112,6 +1168,7 @@ impl Interface {
              limits,
              resources,
              entry_points,
@@ -14012,7 +14131,7 @@ index ff467be6ea..29144ff01d 100644
          }
      }
  
-@@ -1164,7 +1220,7 @@ impl Interface {
+@@ -1164,7 +1221,7 @@ impl Interface {
                  match layouts {
                      BindingLayoutSource::Provided(pipeline_layout) => {
                          // update the required binding size for this buffer
@@ -14021,7 +14140,7 @@ index ff467be6ea..29144ff01d 100644
                              match shader_binding_sizes.entry(res.bind) {
                                  Entry::Occupied(e) => {
                                      *e.into_mut() = size.max(*e.get());
-@@ -1679,6 +1735,57 @@ impl Interface {
+@@ -1679,6 +1736,57 @@ impl Interface {
              .ok_or(StageError::MissingEntryPoint(pair.1))
              .map(|ep| ep.dual_source_blending)
      }
@@ -14079,7 +14198,7 @@ index ff467be6ea..29144ff01d 100644
  }
  
  /// Validate a list of color attachment formats against `maxColorAttachmentBytesPerSample`.
-@@ -1746,3 +1853,32 @@ impl ShaderStageForValidation {
+@@ -1746,3 +1854,32 @@ impl ShaderStageForValidation {
          }
      }
  }
@@ -14128,6 +14247,21 @@ index 678fff5d68..91ca37eaab 100644
              | BuiltIn::WorkGroupSize
              | BuiltIn::NumWorkGroups
              | BuiltIn::NumSubgroups
+diff --git a/wgpu-hal/src/auxil/dxgi/conv.rs b/wgpu-hal/src/auxil/dxgi/conv.rs
+index 6e27081aac..3a17cafa5c 100644
+--- a/wgpu-hal/src/auxil/dxgi/conv.rs
++++ b/wgpu-hal/src/auxil/dxgi/conv.rs
+@@ -278,6 +278,10 @@ pub fn map_vertex_format(format: wgt::VertexFormat) -> Dxgi::Common::DXGI_FORMAT
+         Vf::Sint32x4 => DXGI_FORMAT_R32G32B32A32_SINT,
+         Vf::Float32x4 => DXGI_FORMAT_R32G32B32A32_FLOAT,
+         Vf::Unorm10_10_10_2 => DXGI_FORMAT_R10G10B10A2_UNORM,
++        // DXGI has no packed signed-normalized 10:10:10:2 input format.
++        // This fallback preserves the packed field layout; shader-side SNORM
++        // conversion still needs a backend translation path.
++        Vf::Snorm10_10_10_2 => DXGI_FORMAT_R10G10B10A2_UNORM,
+         Vf::Unorm8x4Bgra => DXGI_FORMAT_B8G8R8A8_UNORM,
+         Vf::Float64 | Vf::Float64x2 | Vf::Float64x3 | Vf::Float64x4 => unimplemented!(),
+     }
 diff --git a/wgpu-hal/src/dx12/adapter.rs b/wgpu-hal/src/dx12/adapter.rs
 index 1e54cec016..21a23cc06c 100644
 --- a/wgpu-hal/src/dx12/adapter.rs
@@ -14152,6 +14286,42 @@ index f97548a5bd..aee33eab4d 100644
              // No real limit.
              max_bindings_per_bind_group: u32::MAX,
              max_dynamic_uniform_buffers_per_pipeline_layout: max_uniform_buffers_per_shader_stage,
+diff --git a/wgpu-hal/src/gles/conv.rs b/wgpu-hal/src/gles/conv.rs
+index 5b54f8f1eb..802837128d 100644
+--- a/wgpu-hal/src/gles/conv.rs
++++ b/wgpu-hal/src/gles/conv.rs
+@@ -224,6 +224,7 @@ pub(super) fn describe_vertex_format(vertex_format: wgt::VertexFormat) -> super:
+         Vf::Sint32x4 => (4, glow::INT, Vak::Integer),
+         Vf::Float32x4 => (4, glow::FLOAT, Vak::Float),
+         Vf::Unorm10_10_10_2 => (4, glow::UNSIGNED_INT_2_10_10_10_REV, Vak::Float),
++        Vf::Snorm10_10_10_2 => (4, glow::INT_2_10_10_10_REV, Vak::Float),
+         Vf::Unorm8x4Bgra => (glow::BGRA as i32, glow::UNSIGNED_BYTE, Vak::Float),
+         Vf::Float64 | Vf::Float64x2 | Vf::Float64x3 | Vf::Float64x4 => unimplemented!(),
+     };
+diff --git a/wgpu-hal/src/metal/conv.rs b/wgpu-hal/src/metal/conv.rs
+index 1d0a3e24bc..63615cc654 100644
+--- a/wgpu-hal/src/metal/conv.rs
++++ b/wgpu-hal/src/metal/conv.rs
+@@ -240,6 +240,7 @@ pub fn map_vertex_format(format: wgt::VertexFormat) -> MTLVertexFormat {
+         Vf::Sint32x4 => MTL::Int4,
+         Vf::Float32x4 => MTL::Float4,
+         Vf::Unorm10_10_10_2 => MTL::UInt1010102Normalized,
++        Vf::Snorm10_10_10_2 => MTL::Int1010102Normalized,
+         Vf::Unorm8x4Bgra => MTL::UChar4Normalized_BGRA,
+         Vf::Float64 | Vf::Float64x2 | Vf::Float64x3 | Vf::Float64x4 => unimplemented!(),
+     }
+diff --git a/wgpu-hal/src/metal/device.rs b/wgpu-hal/src/metal/device.rs
+index 5000ec096b..1a17cb4b3c 100644
+--- a/wgpu-hal/src/metal/device.rs
++++ b/wgpu-hal/src/metal/device.rs
+@@ -124,6 +124,7 @@ const fn convert_vertex_format_to_naga(format: wgt::VertexFormat) -> naga::back:
+         wgt::VertexFormat::Sint32x4 => naga::back::msl::VertexFormat::Sint32x4,
+         wgt::VertexFormat::Unorm10_10_10_2 => naga::back::msl::VertexFormat::Unorm10_10_10_2,
+         wgt::VertexFormat::Unorm8x4Bgra => naga::back::msl::VertexFormat::Unorm8x4Bgra,
++        wgt::VertexFormat::Snorm10_10_10_2 => naga::back::msl::VertexFormat::Snorm10_10_10_2,
+ 
+         wgt::VertexFormat::Float64
+         | wgt::VertexFormat::Float64x2
 diff --git a/wgpu-hal/src/noop/mod.rs b/wgpu-hal/src/noop/mod.rs
 index 588a284789..a06e925624 100644
 --- a/wgpu-hal/src/noop/mod.rs
@@ -14184,6 +14354,18 @@ index 6e4bbf04bf..7d08298c1c 100644
              store_op_none: phd_capabilities.device_api_version >= vk::API_VERSION_1_3,
              store_op_none_khr: phd_capabilities.supports_extension(khr::load_store_op_none::NAME)
                  || phd_capabilities.supports_extension(khr::load_store_op_none::NAME)
+diff --git a/wgpu-hal/src/vulkan/conv.rs b/wgpu-hal/src/vulkan/conv.rs
+index fa85d53db2..14484fce79 100644
+--- a/wgpu-hal/src/vulkan/conv.rs
++++ b/wgpu-hal/src/vulkan/conv.rs
+@@ -433,6 +433,7 @@ pub fn map_vertex_format(vertex_format: wgt::VertexFormat) -> vk::Format {
+         Vf::Float64x3 => vk::Format::R64G64B64_SFLOAT,
+         Vf::Float64x4 => vk::Format::R64G64B64A64_SFLOAT,
+         Vf::Unorm10_10_10_2 => vk::Format::A2B10G10R10_UNORM_PACK32,
++        Vf::Snorm10_10_10_2 => vk::Format::A2B10G10R10_SNORM_PACK32,
+         Vf::Unorm8x4Bgra => vk::Format::B8G8R8A8_UNORM,
+     }
+ }
 diff --git a/wgpu-hal/src/vulkan/mod.rs b/wgpu-hal/src/vulkan/mod.rs
 index 025f2d3248..8dfc2fb6b9 100644
 --- a/wgpu-hal/src/vulkan/mod.rs
@@ -14303,6 +14485,30 @@ index 122d1a474d..97b29a1e67 100644
      ///     max_bindings_per_bind_group: 1000,
      ///     max_dynamic_uniform_buffers_per_pipeline_layout: 8,
      ///     max_dynamic_storage_buffers_per_pipeline_layout: 0, // +
+diff --git a/wgpu-types/src/vertex.rs b/wgpu-types/src/vertex.rs
+index 4a3bc405c8..925471c2b4 100644
+--- a/wgpu-types/src/vertex.rs
++++ b/wgpu-types/src/vertex.rs
+@@ -203,6 +203,9 @@ pub enum VertexFormat {
+     /// Four unsigned 8-bit integers (u8) in BGRA. [0, 255] converted to float [0, 1] `vec4<f32>` RGBA in shaders.
+     #[cfg_attr(feature = "serde", serde(rename = "unorm8x4-bgra"))]
+     Unorm8x4Bgra = 44,
++    /// Three signed 10-bit integers and one 2-bit integer packed into 32 bits, converted to `vec4<f32>`.
++    #[cfg_attr(feature = "serde", serde(rename = "snorm10-10-10-2"))]
++    Snorm10_10_10_2 = 45,
+ }
+ 
+ impl VertexFormat {
+@@ -233,7 +236,8 @@ impl VertexFormat {
+             | Self::Uint32
+             | Self::Sint32
+             | Self::Unorm10_10_10_2
+-            | Self::Unorm8x4Bgra => 4,
++            | Self::Unorm8x4Bgra
++            | Self::Snorm10_10_10_2 => 4,
+             Self::Uint16x4
+             | Self::Sint16x4
+             | Self::Unorm16x4
 diff --git a/wgpu/src/api/instance.rs b/wgpu/src/api/instance.rs
 index 673f017952..3c16bb6d71 100644
 --- a/wgpu/src/api/instance.rs
@@ -14323,10 +14529,18 @@ index 673f017952..3c16bb6d71 100644
  }
  
 diff --git a/wgpu/src/backend/webgpu.rs b/wgpu/src/backend/webgpu.rs
-index 4796bdb7e4..d646da866f 100644
+index 4796bdb7e4..062214cf3f 100644
 --- a/wgpu/src/backend/webgpu.rs
 +++ b/wgpu/src/backend/webgpu.rs
-@@ -796,6 +796,7 @@ fn map_wgt_limits(limits: webgpu_sys::GpuSupportedLimits) -> wgt::Limits {
+@@ -547,6 +547,7 @@ fn map_vertex_format(format: wgt::VertexFormat) -> webgpu_sys::GpuVertexFormat {
+         VertexFormat::Sint32x4 => vf::Sint32x4,
+         VertexFormat::Unorm10_10_10_2 => vf::Unorm1010102,
+         VertexFormat::Unorm8x4Bgra => vf::Unorm8x4Bgra,
++        VertexFormat::Snorm10_10_10_2 => vf::Snorm1010102,
+         VertexFormat::Float64
+         | VertexFormat::Float64x2
+         | VertexFormat::Float64x3
+@@ -796,6 +797,7 @@ fn map_wgt_limits(limits: webgpu_sys::GpuSupportedLimits) -> wgt::Limits {
          max_texture_dimension_3d: limits.max_texture_dimension_3d(),
          max_texture_array_layers: limits.max_texture_array_layers(),
          max_bind_groups: limits.max_bind_groups(),
@@ -14334,7 +14548,7 @@ index 4796bdb7e4..d646da866f 100644
          max_bindings_per_bind_group: limits.max_bindings_per_bind_group(),
          max_dynamic_uniform_buffers_per_pipeline_layout: limits
              .max_dynamic_uniform_buffers_per_pipeline_layout(),
-@@ -902,7 +903,7 @@ fn map_js_sys_limits(limits: &wgt::Limits) -> js_sys::Object {
+@@ -902,7 +904,7 @@ fn map_js_sys_limits(limits: &wgt::Limits) -> js_sys::Object {
          (maxTextureDimension3D, max_texture_dimension_3d),
          (maxTextureArrayLayers, max_texture_array_layers),
          (maxBindGroups, max_bind_groups),
@@ -14343,7 +14557,7 @@ index 4796bdb7e4..d646da866f 100644
          (maxBindingsPerBindGroup, max_bindings_per_bind_group),
          (maxDynamicUniformBuffersPerPipelineLayout, max_dynamic_uniform_buffers_per_pipeline_layout),
          (maxDynamicStorageBuffersPerPipelineLayout, max_dynamic_storage_buffers_per_pipeline_layout),
-@@ -1658,6 +1659,10 @@ impl dispatch::InstanceInterface for ContextWebGpu {
+@@ -1658,6 +1660,10 @@ impl dispatch::InstanceInterface for ContextWebGpu {
                      "pointer_composite_access" => {
                          Some(crate::WgslLanguageFeatures::PointerCompositeAccess)
                      }
@@ -14354,6 +14568,16 @@ index 4796bdb7e4..d646da866f 100644
                      _ => None,
                  })
                  .for_each(|wlf| {
+diff --git a/wgpu/src/backend/webgpu/webgpu_sys/gen_GpuVertexFormat.rs b/wgpu/src/backend/webgpu/webgpu_sys/gen_GpuVertexFormat.rs
+index 167c67a606..3dae6ca060 100644
+--- a/wgpu/src/backend/webgpu/webgpu_sys/gen_GpuVertexFormat.rs
++++ b/wgpu/src/backend/webgpu/webgpu_sys/gen_GpuVertexFormat.rs
+@@ -73,4 +73,5 @@ pub enum GpuVertexFormat {
+     Sint32x4 = "sint32x4",
+     Unorm1010102 = "unorm10-10-10-2",
+     Unorm8x4Bgra = "unorm8x4-bgra",
++    Snorm1010102 = "snorm10-10-10-2",
+ }
 diff --git a/wgpu/src/backend/wgpu_core.rs b/wgpu/src/backend/wgpu_core.rs
 index 612a226712..ccf2aa53fb 100644
 --- a/wgpu/src/backend/wgpu_core.rs
