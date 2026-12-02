@@ -1224,7 +1224,7 @@ index 6e86ee360e..fda1dcdf03 100644
                  condition,
                  mut accept,
 diff --git a/naga/src/back/spv/block.rs b/naga/src/back/spv/block.rs
-index f83d8920e2..4dc73ec927 100644
+index f83d8920e2..6242af3afa 100644
 --- a/naga/src/back/spv/block.rs
 +++ b/naga/src/back/spv/block.rs
 @@ -104,6 +104,136 @@ enum ExpressionPointer {
@@ -1585,16 +1585,19 @@ index f83d8920e2..4dc73ec927 100644
              let resolution = &self.fun_info[expr_handle].ty;
              match type_adjustment {
                  AccessTypeAdjustment::None => self.writer.get_expression_type_id(resolution),
-@@ -2517,6 +2799,8 @@ impl BlockContext<'_> {
+@@ -2517,6 +2799,11 @@ impl BlockContext<'_> {
          // iteration will append the correct index to the list for accessing
          // said column from the containing struct.
          let mut prev_decomposed_matrix_index = None;
 +        let mut buffer_view_struct_member = None;
++        let mut buffer_array_view_struct_offset = 0u32;
++        let mut buffer_array_view_struct_member_count = 0usize;
++        let mut buffer_array_view_terminal_member_type = None;
 +        let mut buffer_view_vector_access = None;
  
          self.temp_list.clear();
          let root_id = loop {
-@@ -2559,6 +2843,27 @@ impl BlockContext<'_> {
+@@ -2559,6 +2846,40 @@ impl BlockContext<'_> {
                          // accessing a column of a matrix member which has been decomposed directly
                          // into the struct, we must ensure we access the correct column.
                          crate::TypeInner::Struct { .. } => {
@@ -1611,6 +1614,19 @@ index f83d8920e2..4dc73ec927 100644
 +                                        base: view_base, ..
 +                                    } => {
 +                                        buffer_view_struct_member = Some((view_base, index));
++                                        if let Some(struct_type) = base_ty_handle {
++                                            if let crate::TypeInner::Struct { ref members, .. } =
++                                                self.ir_module.types[struct_type].inner
++                                            {
++                                                let member = &members[index as usize];
++                                                if buffer_array_view_terminal_member_type.is_none() {
++                                                    buffer_array_view_terminal_member_type =
++                                                        Some(member.ty);
++                                                }
++                                                buffer_array_view_struct_offset += member.offset;
++                                                buffer_array_view_struct_member_count += 1;
++                                            }
++                                        }
 +                                        break;
 +                                    }
 +                                    crate::Expression::Access { base, .. }
@@ -1622,7 +1638,7 @@ index f83d8920e2..4dc73ec927 100644
                              let index = match base_ty_handle.and_then(|handle| {
                                  self.writer.std140_compat_uniform_types.get(&handle)
                              }) {
-@@ -2618,10 +2923,864 @@ impl BlockContext<'_> {
+@@ -2618,10 +2939,1040 @@ impl BlockContext<'_> {
                  crate::Expression::FunctionArgument(index) => {
                      break self.function.parameter_id(index);
                  }
@@ -2169,16 +2185,23 @@ index f83d8920e2..4dc73ec927 100644
 +                        }
 +                        _ => None,
 +                    };
-+                    let struct_member = buffer_view_struct_member
++                    let mut nested_array_strides = Vec::new();
++                    let mut nested_element = element;
++                    while let crate::TypeInner::Array {
++                        base: inner,
++                        size: crate::ArraySize::Constant(_),
++                        stride: nested_stride,
++                    } = self.ir_module.types[nested_element].inner
++                    {
++                        nested_array_strides.push(nested_stride);
++                        nested_element = inner;
++                    }
++                    let mut struct_member = buffer_view_struct_member
 +                        .and_then(|(view_base, member_index)| {
 +                            if view_base != base {
 +                                return None;
 +                            }
-+                            let crate::TypeInner::Array { base: struct_type, .. } =
-+                                self.ir_module.types[base].inner
-+                            else {
-+                                return None;
-+                            };
++                            let struct_type = nested_element;
 +                            let crate::TypeInner::Struct { ref members, span } =
 +                                self.ir_module.types[struct_type].inner
 +                            else {
@@ -2202,27 +2225,99 @@ index f83d8920e2..4dc73ec927 100644
 +                            };
 +                            Some((member.offset, kind, lanes))
 +                        });
++                    if struct_member.is_none() && buffer_array_view_struct_offset != 0 {
++                        if let Some(member_type) = buffer_array_view_terminal_member_type {
++                            if let crate::TypeInner::Scalar(scalar) =
++                                self.ir_module.types[member_type].inner
++                            {
++                                if scalar.width == 4
++                                    && matches!(
++                                        scalar.kind,
++                                        crate::ScalarKind::Uint
++                                            | crate::ScalarKind::Sint
++                                            | crate::ScalarKind::Float
++                                    )
++                                {
++                                    struct_member = Some((
++                                        buffer_array_view_struct_offset,
++                                        scalar.kind,
++                                        None,
++                                    ));
++                                }
++                            }
++                        }
++                    }
++                    let matrix_struct_member = if struct_member.is_none() {
++                        buffer_array_view_terminal_member_type.and_then(|member_type| {
++                            let crate::TypeInner::Matrix {
++                                rows,
++                                scalar,
++                                ..
++                            } = self.ir_module.types[member_type].inner
++                            else {
++                                return None;
++                            };
++                            if scalar.width != 4 {
++                                return None;
++                            }
++                            let row_count = rows as u32;
++                            let column_alignment = if row_count == 2 { 8 } else { 16 };
++                            let column_stride = (row_count * 4 + column_alignment - 1)
++                                & !(column_alignment - 1);
++                            Some((buffer_array_view_struct_offset, scalar.kind, column_stride / 4))
++                        })
++                    } else {
++                        None
++                    };
++                    let has_struct_field = struct_member.is_some() || matrix_struct_member.is_some();
++                    let struct_member_index_count = if has_struct_field {
++                        buffer_array_view_struct_member_count.max(1)
++                    } else {
++                        0
++                    };
++                    let nested_array_index_count = if has_struct_field {
++                        nested_array_strides.len()
++                    } else {
++                        0
++                    };
++                    let matrix_component_access = matrix_struct_member.is_some()
++                        && self.temp_list.len()
++                            == struct_member_index_count + nested_array_index_count + 3;
 +                    let vector_component_access =
 +                        vector_element.is_some() && self.temp_list.len() == 2;
 +                    let struct_vector_component_access = struct_member
 +                        .is_some_and(|(_, _, lanes)| lanes.is_some())
-+                        && self.temp_list.len() == 3;
++                        && self.temp_list.len()
++                            == struct_member_index_count + nested_array_index_count + 2;
 +                    if stride < 4 || stride % 4 != 0 || (scalar_element && stride != 4) {
 +                        return Err(Error::FeatureNotImplemented(
 +                            "SPIR-V bufferArrayView element stride is not word-addressable",
 +                        ));
 +                    }
-+                    if !scalar_element && vector_element.is_none() && struct_member.is_none() {
++                    if !scalar_element
++                        && vector_element.is_none()
++                        && !has_struct_field
++                    {
 +                        return Err(Error::FeatureNotImplemented(
 +                            "SPIR-V bufferArrayView currently supports indexed arrays of 32-bit scalars, vectors, or scalar-member structures",
 +                        ));
 +                    }
 +                    if (struct_member.is_none()
++                        && matrix_struct_member.is_none()
 +                        && !vector_component_access
 +                        && self.temp_list.len() != 1)
 +                        || (struct_member.is_some()
 +                            && self.temp_list.len()
-+                                != if struct_vector_component_access { 3 } else { 2 })
++                                != struct_member_index_count + nested_array_index_count
++                                    + if struct_vector_component_access {
++                                        2
++                                    } else {
++                                        1
++                                    })
++                        || (matrix_struct_member.is_some()
++                            && !matrix_component_access
++                            && self.temp_list.len()
++                                != struct_member_index_count + nested_array_index_count + 1)
 +                    {
 +                        return Err(Error::FeatureNotImplemented(
 +                            "SPIR-V bufferArrayView access path has unsupported depth",
@@ -2376,7 +2471,9 @@ index f83d8920e2..4dc73ec927 100644
 +                    let vector_component = if vector_component_access {
 +                        Some(self.temp_list.pop().unwrap())
 +                    } else if struct_vector_component_access {
-+                        let _member_index = self.temp_list.pop().unwrap();
++                        for _ in 0..struct_member_index_count {
++                            let _member_index = self.temp_list.pop().unwrap();
++                        }
 +                        let component = self.temp_list.pop().unwrap();
 +                        Some(component)
 +                    } else {
@@ -2395,6 +2492,36 @@ index f83d8920e2..4dc73ec927 100644
 +                        index_in_bounds,
 +                        block,
 +                    );
++                    let mut nested_array_word_offset = None;
++                    for nested_stride in &nested_array_strides {
++                        let nested_index = self.temp_list.pop().unwrap();
++                        let nested_stride_words = self
++                            .writer
++                            .get_constant_scalar(crate::Literal::U32(nested_stride / 4));
++                        let scaled_index = self.gen_id();
++                        block.body.push(Instruction::binary(
++                            spirv::Op::IMul,
++                            self.writer.get_u32_type_id(),
++                            scaled_index,
++                            nested_index,
++                            nested_stride_words,
++                        ));
++                        nested_array_word_offset = Some(if let Some(previous_offset) =
++                            nested_array_word_offset
++                        {
++                            let combined_offset = self.gen_id();
++                            block.body.push(Instruction::binary(
++                                spirv::Op::IAdd,
++                                self.writer.get_u32_type_id(),
++                                combined_offset,
++                                previous_offset,
++                                scaled_index,
++                            ));
++                            combined_offset
++                        } else {
++                            scaled_index
++                        });
++                    }
 +                    let offset_in_words = self.gen_id();
 +                    let word_shift = self.writer.get_constant_scalar(crate::Literal::U32(2));
 +                    block.body.push(Instruction::binary(
@@ -2428,7 +2555,70 @@ index f83d8920e2..4dc73ec927 100644
 +                        offset_in_words,
 +                        element_word_offset,
 +                    ));
-+                    if let Some((member_offset, _, lanes)) = struct_member {
++                    let word_index = if let Some(nested_offset) = nested_array_word_offset {
++                        let combined_index = self.gen_id();
++                        block.body.push(Instruction::binary(
++                            spirv::Op::IAdd,
++                            self.writer.get_u32_type_id(),
++                            combined_index,
++                            word_index,
++                            nested_offset,
++                        ));
++                        combined_index
++                    } else {
++                        word_index
++                    };
++                    if let Some((member_offset, _, column_stride_words)) = matrix_struct_member {
++                        for _ in 0..struct_member_index_count {
++                            let _member_index = self.temp_list.pop().unwrap();
++                        }
++                        let column_index = self.temp_list.pop().unwrap();
++                        let row_index = self.temp_list.pop().unwrap();
++                        let column_offset = self.gen_id();
++                        let column_stride = self.writer.get_constant_scalar(
++                            crate::Literal::U32(column_stride_words),
++                        );
++                        block.body.push(Instruction::binary(
++                            spirv::Op::IMul,
++                            self.writer.get_u32_type_id(),
++                            column_offset,
++                            column_index,
++                            column_stride,
++                        ));
++                        let matrix_offset = self.gen_id();
++                        block.body.push(Instruction::binary(
++                            spirv::Op::IAdd,
++                            self.writer.get_u32_type_id(),
++                            matrix_offset,
++                            column_offset,
++                            row_index,
++                        ));
++                        let field_offset = self.writer.get_constant_scalar(
++                            crate::Literal::U32(member_offset / 4),
++                        );
++                        let field_and_matrix_offset = self.gen_id();
++                        block.body.push(Instruction::binary(
++                            spirv::Op::IAdd,
++                            self.writer.get_u32_type_id(),
++                            field_and_matrix_offset,
++                            field_offset,
++                            matrix_offset,
++                        ));
++                        let final_word_index = self.gen_id();
++                        block.body.push(Instruction::binary(
++                            spirv::Op::IAdd,
++                            self.writer.get_u32_type_id(),
++                            final_word_index,
++                            word_index,
++                            field_and_matrix_offset,
++                        ));
++                        self.temp_list.push(final_word_index);
++                    } else if let Some((member_offset, _, lanes)) = struct_member {
++                        let member_offset = if buffer_array_view_struct_member_count > 0 {
++                            buffer_array_view_struct_offset
++                        } else {
++                            member_offset
++                        };
 +                        let member_word_offset = self.writer.get_constant_scalar(
 +                            crate::Literal::U32(member_offset / 4),
 +                        );
@@ -2441,7 +2631,9 @@ index f83d8920e2..4dc73ec927 100644
 +                            member_word_offset,
 +                        ));
 +                        if lanes.is_none() {
-+                            let _member_index = self.temp_list.pop().unwrap();
++                            for _ in 0..struct_member_index_count {
++                                let _member_index = self.temp_list.pop().unwrap();
++                            }
 +                            self.temp_list.push(member_word_index);
 +                        } else if let Some(component) = vector_component {
 +                            let component_index = self.gen_id();
@@ -2487,7 +2679,7 @@ index f83d8920e2..4dc73ec927 100644
          let (pointer_id, expr_pointer) = if self.temp_list.is_empty() {
              (
                  root_id,
-@@ -2765,7 +3924,11 @@ impl BlockContext<'_> {
+@@ -2765,7 +4116,11 @@ impl BlockContext<'_> {
          access_type_adjustment: AccessTypeAdjustment,
          result_type_id: Word,
      ) -> Result<Word, Error> {
@@ -2500,7 +2692,7 @@ index f83d8920e2..4dc73ec927 100644
              Ok(result_id)
          } else if let Some(result_id) =
              self.maybe_write_load_uniform_matcx2_struct_member(pointer, block)?
-@@ -2799,13 +3962,16 @@ impl BlockContext<'_> {
+@@ -2799,13 +4154,16 @@ impl BlockContext<'_> {
                  };
              };
  
@@ -2524,7 +2716,7 @@ index f83d8920e2..4dc73ec927 100644
  
              let load_id = match self.write_access_chain(pointer, block, access_type_adjustment)? {
                  ExpressionPointer::Ready { pointer_id } => {
-@@ -2858,6 +4024,30 @@ impl BlockContext<'_> {
+@@ -2858,6 +4216,30 @@ impl BlockContext<'_> {
                          },
                      )
                  }
@@ -2555,7 +2747,7 @@ index f83d8920e2..4dc73ec927 100644
              };
  
              match wrapped_load {
-@@ -2882,6 +4072,80 @@ impl BlockContext<'_> {
+@@ -2882,6 +4264,80 @@ impl BlockContext<'_> {
          }
      }
  
@@ -2636,7 +2828,7 @@ index f83d8920e2..4dc73ec927 100644
      fn spill_to_internal_variable(&mut self, base: Handle<crate::Expression>, block: &mut Block) {
          use indexmap::map::Entry;
  
-@@ -3446,6 +4710,7 @@ impl BlockContext<'_> {
+@@ -3446,6 +4902,7 @@ impl BlockContext<'_> {
                  matches!(
                      statement,
                      &(Statement::Block(..)
@@ -2644,7 +2836,7 @@ index f83d8920e2..4dc73ec927 100644
                          | Statement::Break
                          | Statement::Continue
                          | Statement::Kill
-@@ -3469,7 +4734,11 @@ impl BlockContext<'_> {
+@@ -3469,7 +4926,11 @@ impl BlockContext<'_> {
                          }
                      }
                  }
@@ -2657,7 +2849,7 @@ index f83d8920e2..4dc73ec927 100644
                      let scope_id = self.gen_id();
                      self.function.consume(block, Instruction::branch(scope_id));
  
-@@ -3770,57 +5039,150 @@ impl BlockContext<'_> {
+@@ -3770,57 +5231,150 @@ impl BlockContext<'_> {
                      self.writer.write_memory_barrier(flags, &mut block);
                  }
                  Statement::Store { pointer, value } => {
@@ -2857,7 +3049,7 @@ index f83d8920e2..4dc73ec927 100644
                  }
                  Statement::ImageStore {
                      image,
-@@ -3835,8 +5197,65 @@ impl BlockContext<'_> {
+@@ -3835,8 +5389,65 @@ impl BlockContext<'_> {
                  } => {
                      let id = self.gen_id();
                      self.temp_list.clear();
@@ -2925,7 +3117,7 @@ index f83d8920e2..4dc73ec927 100644
                      }
  
                      let type_id = match result {
-@@ -3882,6 +5301,11 @@ impl BlockContext<'_> {
+@@ -3882,6 +5493,11 @@ impl BlockContext<'_> {
                                  "Atomics out-of-bounds handling",
                              ));
                          }
@@ -2937,7 +3129,7 @@ index f83d8920e2..4dc73ec927 100644
                      };
  
                      let space = self.fun_info[pointer]
-@@ -4175,6 +5599,11 @@ impl BlockContext<'_> {
+@@ -4175,6 +5791,11 @@ impl BlockContext<'_> {
                              // is the block we'll leave current on return.
                              selection.finish(self, ());
                          }
