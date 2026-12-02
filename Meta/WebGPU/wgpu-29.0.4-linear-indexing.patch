@@ -1,3 +1,226 @@
+diff --git a/deno_webgpu/01_webgpu.js b/deno_webgpu/01_webgpu.js
+index 3e5f98a051..2aa056ae33 100644
+--- a/deno_webgpu/01_webgpu.js
++++ b/deno_webgpu/01_webgpu.js
+@@ -271,8 +271,7 @@ ObjectDefineProperty(GPUSupportedLimitsPrototype, privateCustomInspect, {
+           "maxTextureDimension3D",
+           "maxTextureArrayLayers",
+           "maxBindGroups",
+-          // TODO(@crowlKats): support max_bind_groups_plus_vertex_buffers
+-          // "maxBindGroupsPlusVertexBuffers",
++          "maxBindGroupsPlusVertexBuffers",
+           "maxBindingsPerBindGroup",
+           "maxDynamicUniformBuffersPerPipelineLayout",
+           "maxDynamicStorageBuffersPerPipelineLayout",
+diff --git a/deno_webgpu/adapter.rs b/deno_webgpu/adapter.rs
+index 4de33c6986..62d54d7129 100644
+--- a/deno_webgpu/adapter.rs
++++ b/deno_webgpu/adapter.rs
+@@ -1,6 +1,7 @@
+ // Copyright 2018-2025 the Deno authors. MIT license.
+ 
+ use std::ops::BitOr;
++use std::cell::Cell;
+ use std::rc::Rc;
+ 
+ use deno_core::cppgc::SameObject;
+@@ -55,6 +56,7 @@ pub struct GPUAdapter {
+   pub features: SameObject<GPUSupportedFeatures>,
+   pub limits: SameObject<GPUSupportedLimits>,
+   pub info: Rc<SameObject<GPUAdapterInfo>>,
++  pub(crate) consumed: Cell<bool>,
+ }
+ 
+ impl Drop for GPUAdapter {
+@@ -115,7 +117,11 @@ impl GPUAdapter {
+     scope: &mut v8::HandleScope,
+     #[webidl] descriptor: GPUDeviceDescriptor,
+   ) -> Result<v8::Global<v8::Value>, CreateDeviceError> {
+-    let supported_features = self.instance.adapter_features(self.id);
++    if self.consumed.get() {
++      return Err(CreateDeviceError::Consumed);
++    }
++    let supported_features = self.instance.adapter_features(self.id)
++      & wgpu_types::Features::all_webgpu_mask();
+     let required_features = descriptor
+       .required_features
+       .iter()
+@@ -143,8 +149,77 @@ impl GPUAdapter {
+     //
+     // Support for compatibility mode is tracked in
+     // https://github.com/gfx-rs/wgpu/issues/8124.
++    // WebIDL converts an explicitly `undefined` dictionary member to `None`.
++    // Omit those entries before serde conversion so they use the Limits
++    // defaults, as required for optional GPUDeviceDescriptor members.
++    let mut required_limits = descriptor
++      .required_limits
++      .into_iter()
++      .filter_map(|(name, value)| value.map(|value| (name, value)))
++      .collect::<indexmap::IndexMap<_, _>>();
++
++    // Serde ignores unknown struct fields by default, while WebGPU requires
++    // requestDevice() to reject any defined required limit it does not know.
++    let known_limits = serde_json::to_value(wgpu_types::Limits::default())?;
++    let known_limits = known_limits.as_object().unwrap();
++    if required_limits.keys().any(|name| {
++      !known_limits.contains_key(name)
++        && !matches!(name.as_str(),
++          "maxStorageBuffersInFragmentStage"
++          | "maxStorageBuffersInVertexStage"
++          | "maxStorageTexturesInFragmentStage"
++          | "maxStorageTexturesInVertexStage")
++    }) {
++      return Err(CreateDeviceError::InvalidRequiredLimits);
++    }
++
++    // The stage-specific names are aliases for the per-shader-stage limits
++    // exposed by this implementation.
++    for (alias, base) in [
++      ("maxStorageBuffersInFragmentStage", "maxStorageBuffersPerShaderStage"),
++      ("maxStorageBuffersInVertexStage", "maxStorageBuffersPerShaderStage"),
++      ("maxStorageTexturesInFragmentStage", "maxStorageTexturesPerShaderStage"),
++      ("maxStorageTexturesInVertexStage", "maxStorageTexturesPerShaderStage"),
++    ] {
++      if let Some(value) = required_limits.shift_remove(alias) {
++        let base_value = required_limits.entry(base.to_owned()).or_insert(value);
++        *base_value = (*base_value).max(value);
++      }
++    }
++
++    for name in [
++      "minUniformBufferOffsetAlignment",
++      "minStorageBufferOffsetAlignment",
++    ] {
++      if let Some(value) = required_limits.get(name) {
++        if *value == 0 || *value > (1 << 31) || !value.is_power_of_two() {
++          return Err(CreateDeviceError::InvalidRequiredLimits);
++        }
++      }
++    }
++
++    // The WebGPU-defined maximum for this limit is 1000, even when the
++    // underlying graphics API advertises a larger descriptor count.
++    if required_limits
++      .get("maxBindingsPerBindGroup")
++      .is_some_and(|value| *value > 1000)
++    {
++      return Err(CreateDeviceError::InvalidRequiredLimits);
++    }
++
++    // A safely representable JS integer above u32 is a WebGPU limit request
++    // that exceeds this implementation's supported range, not malformed JSON.
++    if required_limits.iter().any(|(name, value)| {
++      *value > u32::MAX as u64
++        && !matches!(name.as_str(),
++          "maxUniformBufferBindingSize"
++          | "maxStorageBufferBindingSize"
++          | "maxBufferSize")
++    }) {
++      return Err(CreateDeviceError::InvalidRequiredLimits);
++    }
+     let required_limits = serde_json::from_value::<wgpu_types::Limits>(
+-      serde_json::to_value(descriptor.required_limits)?,
++      serde_json::to_value(required_limits)?,
+     )?
+     .or_better_values_from(&wgpu_types::Limits::default());
+ 
+@@ -167,6 +242,7 @@ impl GPUAdapter {
+       None,
+       None,
+     )?;
++    self.consumed.set(true);
+ 
+     // Associate external memory with the device to encourage V8 to garbage
+     // collect devices promptly.
+@@ -245,9 +321,15 @@ impl GPUAdapter {
+ 
+ #[derive(Debug, thiserror::Error, deno_error::JsError)]
+ pub enum CreateDeviceError {
++  #[class("DOMExceptionOperationError")]
++  #[error("adapter has already created a device")]
++  Consumed,
+   #[class(type)]
+   #[error("requiredFeatures must be a subset of the adapter features")]
+   RequiredFeaturesNotASubset,
++  #[class("DOMExceptionOperationError")]
++  #[error("requiredLimits contains an unsupported or out-of-range limit")]
++  InvalidRequiredLimits,
+   #[class(inherit)]
+   #[error(transparent)]
+   Serde(#[from] serde_json::Error),
+@@ -297,11 +379,14 @@ impl GPUSupportedLimits {
+     self.0.max_bind_groups
+   }
+ 
+-  // TODO(@crowlKats): support max_bind_groups_plus_vertex_buffers
++  #[getter]
++  fn maxBindGroupsPlusVertexBuffers(&self) -> u32 {
++    self.0.max_bind_groups_plus_vertex_buffers
++  }
+ 
+   #[getter]
+   fn maxBindingsPerBindGroup(&self) -> u32 {
+-    self.0.max_bindings_per_bind_group
++    self.0.max_bindings_per_bind_group.min(1000)
+   }
+ 
+   #[getter]
+diff --git a/deno_webgpu/lib.rs b/deno_webgpu/lib.rs
+index f09d633842..ffaa215449 100644
+--- a/deno_webgpu/lib.rs
++++ b/deno_webgpu/lib.rs
+@@ -239,6 +239,7 @@ impl GPU {
+       limits: SameObject::new(),
+       info: Rc::new(SameObject::new()),
+       id,
++      consumed: std::cell::Cell::new(false),
+     })
+   }
+ 
+diff --git a/deno_webgpu/render_bundle.rs b/deno_webgpu/render_bundle.rs
+index 964d72413f..64d31aee34 100644
+--- a/deno_webgpu/render_bundle.rs
++++ b/deno_webgpu/render_bundle.rs
+@@ -275,7 +275,7 @@ impl GPURenderBundleEncoder {
+   fn set_vertex_buffer(
+     &self,
+     #[webidl(options(enforce_range = true))] slot: u32,
+-    #[webidl] buffer: Ptr<GPUBuffer>, // TODO(wgpu): support nullable buffer
++    #[webidl] buffer: Nullable<Ptr<GPUBuffer>>,
+     #[webidl(default = 0, options(enforce_range = true))] offset: u64,
+     #[webidl(options(enforce_range = true))] size: Option<u64>,
+   ) -> Result<(), JsErrorBox> {
+@@ -287,7 +287,7 @@ impl GPURenderBundleEncoder {
+     wgpu_core::command::bundle_ffi::wgpu_render_bundle_set_vertex_buffer(
+       encoder,
+       slot,
+-      buffer.id,
++      buffer.into_option().map(|buffer| buffer.id),
+       offset,
+       size.and_then(NonZeroU64::new),
+     );
+diff --git a/deno_webgpu/render_pass.rs b/deno_webgpu/render_pass.rs
+index 31e75e5898..3728992dcd 100644
+--- a/deno_webgpu/render_pass.rs
++++ b/deno_webgpu/render_pass.rs
+@@ -347,7 +347,7 @@ impl GPURenderPassEncoder {
+   fn set_vertex_buffer(
+     &self,
+     #[webidl(options(enforce_range = true))] slot: u32,
+-    #[webidl] buffer: Ptr<GPUBuffer>, // TODO(wgpu): support nullable buffer
++    #[webidl] buffer: Nullable<Ptr<GPUBuffer>>,
+     #[webidl(default = 0, options(enforce_range = true))] offset: u64,
+     #[webidl(options(enforce_range = true))] size: Option<u64>,
+   ) {
+@@ -356,7 +356,7 @@ impl GPURenderPassEncoder {
+       .render_pass_set_vertex_buffer(
+         &mut self.render_pass.borrow_mut(),
+         slot,
+-        buffer.id,
++        buffer.into_option().map(|buffer| buffer.id),
+         offset,
+         size.and_then(NonZeroU64::new),
+       )
 diff --git a/naga/src/back/dot/mod.rs b/naga/src/back/dot/mod.rs
 index 9c617a3b1e..55a833b777 100644
 --- a/naga/src/back/dot/mod.rs
@@ -12918,6 +13141,133 @@ index 69f8f1d48b..ce8a123324 100644
      let phony_1 = unpack4xU8(12u).y;
      return;
  }
+diff --git a/wgpu-core/src/command/bind.rs b/wgpu-core/src/command/bind.rs
+index c073393455..deb8cfae66 100644
+--- a/wgpu-core/src/command/bind.rs
++++ b/wgpu-core/src/command/bind.rs
+@@ -257,6 +257,13 @@ mod compat {
+                 .filter_map(|(i, e)| if e.is_active() { Some(i) } else { None })
+         }
+ 
++        pub fn assigned_space_used(&self) -> usize {
++            self.entries
++                .iter()
++                .rposition(|entry| entry.assigned.is_some())
++                .map_or(0, |index| index + 1)
++        }
++
+         pub fn list_valid(&self) -> impl Iterator<Item = usize> + '_ {
+             self.entries
+                 .iter()
+@@ -334,6 +341,10 @@ impl Binder {
+             payloads: Default::default(),
+         }
+     }
++
++    pub(super) fn bind_group_space_used(&self) -> usize {
++        self.manager.assigned_space_used()
++    }
+     pub(super) fn reset(&mut self) {
+         self.pipeline_layout = None;
+         self.manager = compat::BoundBindGroupLayouts::new();
+diff --git a/wgpu-core/src/command/bundle.rs b/wgpu-core/src/command/bundle.rs
+index d26dae86a3..fee389d0dd 100644
+--- a/wgpu-core/src/command/bundle.rs
++++ b/wgpu-core/src/command/bundle.rs
+@@ -351,6 +351,10 @@ impl RenderBundleEncoder {
+                     set_vertex_buffer(&mut state, &buffer_guard, slot, buffer, offset, size)
+                         .map_pass_err(scope)?;
+                 }
++                &RenderCommand::ClearVertexBuffer { slot } => {
++                    let scope = PassErrorScope::SetVertexBuffer;
++                    clear_vertex_buffer(&mut state, slot).map_pass_err(scope)?;
++                }
+                 &RenderCommand::SetImmediate {
+                     offset,
+                     size_bytes,
+@@ -694,6 +698,19 @@ fn set_vertex_buffer(
+     Ok(())
+ }
+ 
++fn clear_vertex_buffer(state: &mut State, slot: u32) -> Result<(), RenderBundleErrorInner> {
++    let max_vertex_buffers = state.device.limits.max_vertex_buffers;
++    if slot >= max_vertex_buffers {
++        return Err(RenderCommandError::VertexBufferIndexOutOfRange {
++            index: slot,
++            max: max_vertex_buffers,
++        }
++        .into());
++    }
++    state.vertex[slot as usize] = None;
++    Ok(())
++}
++
+ fn set_immediates(
+     state: &mut State,
+     offset: u32,
+@@ -1144,7 +1161,8 @@ impl RenderBundle {
+                 | Cmd::SetBlendConstant(_)
+                 | Cmd::SetStencilReference(_)
+                 | Cmd::SetViewport { .. }
+-                | Cmd::SetScissor(_) => unreachable!(),
++                | Cmd::SetScissor(_)
++                | Cmd::ClearVertexBuffer { .. } => unreachable!(),
+             }
+         }
+ 
+@@ -1407,6 +1425,21 @@ impl State {
+                 .check_compatibility(pipeline.pipeline.as_ref())?;
+             self.binder.check_late_buffer_bindings()?;
+ 
++            let bind_group_slots = self.binder.bind_group_space_used() as u32;
++            let vertex_buffer_slots = self
++                .vertex
++                .iter()
++                .rposition(Option::is_some)
++                .map_or(0, |index| index as u32 + 1);
++            let max_slots = self.device.limits.max_bind_groups_plus_vertex_buffers;
++            if bind_group_slots + vertex_buffer_slots > max_slots {
++                return Err(DrawError::BindGroupAndVertexBufferSlotsOutOfRange {
++                    bind_group_slots,
++                    vertex_buffer_slots,
++                    max: max_slots,
++                });
++            }
++
+             if family == DrawCommandFamily::DrawIndexed {
+                 let pipeline = &pipeline.pipeline;
+                 let index_format = match &self.index {
+@@ -1585,16 +1618,23 @@ pub mod bundle_ffi {
+     pub fn wgpu_render_bundle_set_vertex_buffer(
+         bundle: &mut RenderBundleEncoder,
+         slot: u32,
+-        buffer_id: id::BufferId,
++        buffer_id: Option<id::BufferId>,
+         offset: BufferAddress,
+         size: Option<BufferSize>,
+     ) {
+-        bundle.base.commands.push(RenderCommand::SetVertexBuffer {
+-            slot,
+-            buffer: buffer_id,
+-            offset,
+-            size,
+-        });
++        if let Some(buffer) = buffer_id {
++            bundle.base.commands.push(RenderCommand::SetVertexBuffer {
++                slot,
++                buffer,
++                offset,
++                size,
++            });
++        } else {
++            bundle
++                .base
++                .commands
++                .push(RenderCommand::ClearVertexBuffer { slot });
++        }
+     }
+ 
+     pub fn wgpu_render_bundle_set_index_buffer(
 diff --git a/wgpu-core/src/command/compute.rs b/wgpu-core/src/command/compute.rs
 index 7ae15dd535..048d5e632b 100644
 --- a/wgpu-core/src/command/compute.rs
@@ -13031,8 +13381,139 @@ index 7ae15dd535..048d5e632b 100644
              );
          }
  
+diff --git a/wgpu-core/src/command/draw.rs b/wgpu-core/src/command/draw.rs
+index 642ba95c60..89b0365652 100644
+--- a/wgpu-core/src/command/draw.rs
++++ b/wgpu-core/src/command/draw.rs
+@@ -75,6 +75,14 @@ pub enum DrawError {
+         highest_view_index: u32,
+         max_multiviews: u32,
+     },
++    #[error(
++        "The combined bind group and vertex buffer slot space ({bind_group_slots} + {vertex_buffer_slots}) exceeds the device limit {max}"
++    )]
++    BindGroupAndVertexBufferSlotsOutOfRange {
++        bind_group_slots: u32,
++        vertex_buffer_slots: u32,
++        max: u32,
++    },
+ }
+ 
+ impl WebGpuError for DrawError {
+diff --git a/wgpu-core/src/command/render.rs b/wgpu-core/src/command/render.rs
+index 0af7634028..87d1492dab 100644
+--- a/wgpu-core/src/command/render.rs
++++ b/wgpu-core/src/command/render.rs
+@@ -549,6 +549,27 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
+                 .iter()
+                 .take_while(|v| v.is_some())
+                 .count() as u32;
++
++            let bind_group_slots = self.pass.binder.bind_group_space_used() as u32;
++            let vertex_buffer_slots = self
++                .vertex
++                .buffer_sizes
++                .iter()
++                .rposition(Option::is_some)
++                .map_or(0, |index| index as u32 + 1);
++            let max_slots = self
++                .pass
++                .base
++                .device
++                .limits
++                .max_bind_groups_plus_vertex_buffers;
++            if bind_group_slots + vertex_buffer_slots > max_slots {
++                return Err(DrawError::BindGroupAndVertexBufferSlotsOutOfRange {
++                    bind_group_slots,
++                    vertex_buffer_slots,
++                    max: max_slots,
++                });
++            }
+             // Compare with the needed quantity
+             if vertex_buffer_count < pipeline.vertex_steps.len() as u32 {
+                 return Err(DrawError::MissingVertexBuffer {
+@@ -2022,6 +2043,10 @@ pub(super) fn encode_render_pass(
+                     set_vertex_buffer(&mut state, device, slot, buffer, offset, size)
+                         .map_pass_err(scope)?;
+                 }
++                ArcRenderCommand::ClearVertexBuffer { slot } => {
++                    let scope = PassErrorScope::SetVertexBuffer;
++                    clear_vertex_buffer(&mut state, slot).map_pass_err(scope)?;
++                }
+                 ArcRenderCommand::SetBlendConstant(ref color) => {
+                     set_blend_constant(&mut state, color);
+                 }
+@@ -2523,6 +2548,22 @@ fn set_vertex_buffer(
+     Ok(())
+ }
+ 
++fn clear_vertex_buffer(state: &mut State, slot: u32) -> Result<(), RenderPassErrorInner> {
++    let max_vertex_buffers = state.pass.base.device.limits.max_vertex_buffers;
++    if slot >= max_vertex_buffers {
++        return Err(RenderCommandError::VertexBufferIndexOutOfRange {
++            index: slot,
++            max: max_vertex_buffers,
++        }
++        .into());
++    }
++    state.vertex.buffer_sizes[slot as usize] = None;
++    if let Some(pipeline) = state.pipeline.as_ref() {
++        state.vertex.update_limits(&pipeline.vertex_steps);
++    }
++    Ok(())
++}
++
+ fn set_blend_constant(state: &mut State, color: &Color) {
+     api_log!("RenderPass::set_blend_constant");
+ 
+@@ -3273,19 +3314,24 @@ impl Global {
+         &self,
+         pass: &mut RenderPass,
+         slot: u32,
+-        buffer_id: id::BufferId,
++        buffer_id: Option<id::BufferId>,
+         offset: BufferAddress,
+         size: Option<BufferSize>,
+     ) -> Result<(), PassStateError> {
+         let scope = PassErrorScope::SetVertexBuffer;
+         let base = pass_base!(pass, scope);
+ 
+-        base.commands.push(ArcRenderCommand::SetVertexBuffer {
+-            slot,
+-            buffer: pass_try!(base, scope, self.resolve_buffer_id(buffer_id)),
+-            offset,
+-            size,
+-        });
++        if let Some(buffer_id) = buffer_id {
++            base.commands.push(ArcRenderCommand::SetVertexBuffer {
++                slot,
++                buffer: pass_try!(base, scope, self.resolve_buffer_id(buffer_id)),
++                offset,
++                size,
++            });
++        } else {
++            base.commands
++                .push(ArcRenderCommand::ClearVertexBuffer { slot });
++        }
+ 
+         Ok(())
+     }
+diff --git a/wgpu-core/src/command/render_command.rs b/wgpu-core/src/command/render_command.rs
+index aa0068cd57..7ebc7a92ea 100644
+--- a/wgpu-core/src/command/render_command.rs
++++ b/wgpu-core/src/command/render_command.rs
+@@ -31,6 +31,9 @@ pub enum RenderCommand<R: ReferenceType> {
+         offset: BufferAddress,
+         size: Option<BufferSize>,
+     },
++    ClearVertexBuffer {
++        slot: u32,
++    },
+     SetBlendConstant(Color),
+     SetStencilReference(u32),
+     SetViewport {
 diff --git a/wgpu-core/src/device/resource.rs b/wgpu-core/src/device/resource.rs
-index e6f0a929ae..c11afd319f 100644
+index e6f0a929ae..8f6ef1b0a7 100644
 --- a/wgpu-core/src/device/resource.rs
 +++ b/wgpu-core/src/device/resource.rs
 @@ -2270,7 +2270,7 @@ impl Device {
@@ -13125,6 +13606,36 @@ index e6f0a929ae..c11afd319f 100644
              late_sized_buffer_groups,
              label: desc.label.to_string(),
              tracking_data: TrackingData::new(self.tracker_indices.compute_pipelines.clone()),
+@@ -4622,6 +4622,17 @@ impl Device {
+             }
+         };
+ 
++        let bind_group_slots = pipeline_layout.bind_group_layouts.len() as u32;
++        let vertex_buffer_slots = vertex_buffers.len() as u32;
++        let max_slots = self.limits.max_bind_groups_plus_vertex_buffers;
++        if bind_group_slots + vertex_buffer_slots > max_slots {
++            return Err(pipeline::CreateRenderPipelineError::BindGroupAndVertexBufferSlotsOutOfRange {
++                bind_group_slots,
++                vertex_buffer_slots,
++                max: max_slots,
++            });
++        }
++
+         // Multiview is only supported if the feature is enabled
+         if let Some(mv_mask) = desc.multiview_mask {
+             self.require_features(wgt::Features::MULTIVIEW)?;
+diff --git a/wgpu-core/src/device/trace/record.rs b/wgpu-core/src/device/trace/record.rs
+index 6e8e686fea..512b4a8eb9 100644
+--- a/wgpu-core/src/device/trace/record.rs
++++ b/wgpu-core/src/device/trace/record.rs
+@@ -516,6 +516,7 @@ impl IntoTrace for ArcRenderCommand {
+                 offset,
+                 size,
+             },
++            C::ClearVertexBuffer { slot } => C::ClearVertexBuffer { slot },
+             C::SetBlendConstant(color) => C::SetBlendConstant(color),
+             C::SetStencilReference(val) => C::SetStencilReference(val),
+             C::SetViewport {
 diff --git a/wgpu-core/src/indirect_validation/dispatch.rs b/wgpu-core/src/indirect_validation/dispatch.rs
 index 06002e3d56..9e703ac19e 100644
 --- a/wgpu-core/src/indirect_validation/dispatch.rs
@@ -13309,7 +13820,7 @@ index 06002e3d56..9e703ac19e 100644
      let alignment = limits.min_storage_buffer_offset_alignment as u64;
  
 diff --git a/wgpu-core/src/pipeline.rs b/wgpu-core/src/pipeline.rs
-index a9d3ad0a8e..56844f010b 100644
+index a9d3ad0a8e..7468e3efb4 100644
 --- a/wgpu-core/src/pipeline.rs
 +++ b/wgpu-core/src/pipeline.rs
 @@ -125,14 +125,6 @@ pub enum CreateShaderModuleError {
@@ -13344,6 +13855,27 @@ index a9d3ad0a8e..56844f010b 100644
      pub(crate) late_sized_buffer_groups: ArrayVec<LateSizedBufferGroup, { hal::MAX_BIND_GROUPS }>,
      /// The `label` from the descriptor used to create the resource.
      pub(crate) label: String,
+@@ -671,6 +664,12 @@ pub enum CreateRenderPipelineError {
+     InvalidSampleCount(u32),
+     #[error("The number of vertex buffers {given} exceeds the limit {limit}")]
+     TooManyVertexBuffers { given: u32, limit: u32 },
++    #[error("The combined bind group and vertex buffer slot space ({bind_group_slots} + {vertex_buffer_slots}) exceeds the device limit {max}")]
++    BindGroupAndVertexBufferSlotsOutOfRange {
++        bind_group_slots: u32,
++        vertex_buffer_slots: u32,
++        max: u32,
++    },
+     #[error("The total number of vertex attributes {given} exceeds the limit {limit}")]
+     TooManyVertexAttributes { given: u32, limit: u32 },
+     #[error("Vertex attribute location {given} must be less than limit {limit}")]
+@@ -751,6 +750,7 @@ impl WebGpuError for CreateRenderPipelineError {
+             | Self::DepthStencilState(_)
+             | Self::InvalidSampleCount(_)
+             | Self::TooManyVertexBuffers { .. }
++            | Self::BindGroupAndVertexBufferSlotsOutOfRange { .. }
+             | Self::TooManyVertexAttributes { .. }
+             | Self::VertexAttributeLocationTooLarge { .. }
+             | Self::VertexStrideTooLarge { .. }
 diff --git a/wgpu-core/src/validation.rs b/wgpu-core/src/validation.rs
 index ff467be6ea..29144ff01d 100644
 --- a/wgpu-core/src/validation.rs
@@ -13596,11 +14128,55 @@ index 678fff5d68..91ca37eaab 100644
              | BuiltIn::WorkGroupSize
              | BuiltIn::NumWorkGroups
              | BuiltIn::NumSubgroups
+diff --git a/wgpu-hal/src/dx12/adapter.rs b/wgpu-hal/src/dx12/adapter.rs
+index 1e54cec016..21a23cc06c 100644
+--- a/wgpu-hal/src/dx12/adapter.rs
++++ b/wgpu-hal/src/dx12/adapter.rs
+@@ -879,6 +879,7 @@ impl super::Adapter {
+                     max_texture_dimension_3d: Direct3D12::D3D12_REQ_TEXTURE3D_U_V_OR_W_DIMENSION,
+                     // 2048
+                     max_texture_array_layers: Direct3D12::D3D12_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION,
++                    max_bind_groups_plus_vertex_buffers: 24,
+                     // No real limit.
+                     max_bindings_per_bind_group: u32::MAX,
+                     max_sampled_textures_per_shader_stage,
+diff --git a/wgpu-hal/src/gles/adapter.rs b/wgpu-hal/src/gles/adapter.rs
+index f97548a5bd..aee33eab4d 100644
+--- a/wgpu-hal/src/gles/adapter.rs
++++ b/wgpu-hal/src/gles/adapter.rs
+@@ -716,6 +716,7 @@ impl super::Adapter {
+                 gl.get_parameter_i32(glow::MAX_ARRAY_TEXTURE_LAYERS)
+             } as u32,
+             max_bind_groups: crate::MAX_BIND_GROUPS as u32,
++            max_bind_groups_plus_vertex_buffers: 24,
+             // No real limit.
+             max_bindings_per_bind_group: u32::MAX,
+             max_dynamic_uniform_buffers_per_pipeline_layout: max_uniform_buffers_per_shader_stage,
+diff --git a/wgpu-hal/src/noop/mod.rs b/wgpu-hal/src/noop/mod.rs
+index 588a284789..a06e925624 100644
+--- a/wgpu-hal/src/noop/mod.rs
++++ b/wgpu-hal/src/noop/mod.rs
+@@ -169,6 +169,7 @@ pub const CAPABILITIES: crate::Capabilities = {
+             max_texture_dimension_3d: ALLOC_MAX_U32,
+             max_texture_array_layers: ALLOC_MAX_U32,
+             max_bind_groups: ALLOC_MAX_U32,
++            max_bind_groups_plus_vertex_buffers: ALLOC_MAX_U32,
+             max_bindings_per_bind_group: ALLOC_MAX_U32,
+             max_dynamic_uniform_buffers_per_pipeline_layout: ALLOC_MAX_U32,
+             max_dynamic_storage_buffers_per_pipeline_layout: ALLOC_MAX_U32,
 diff --git a/wgpu-hal/src/vulkan/adapter.rs b/wgpu-hal/src/vulkan/adapter.rs
-index 6e4bbf04bf..74250d5ee0 100644
+index 6e4bbf04bf..7d08298c1c 100644
 --- a/wgpu-hal/src/vulkan/adapter.rs
 +++ b/wgpu-hal/src/vulkan/adapter.rs
-@@ -2348,7 +2348,6 @@ impl super::Instance {
+@@ -1642,6 +1642,7 @@ impl PhysicalDeviceProperties {
+             max_texture_dimension_3d: limits.max_image_dimension3_d,
+             max_texture_array_layers: limits.max_image_array_layers,
+             max_bind_groups: limits.max_bound_descriptor_sets,
++            max_bind_groups_plus_vertex_buffers: 24,
+             max_bindings_per_bind_group,
+             max_dynamic_uniform_buffers_per_pipeline_layout: limits
+                 .max_descriptor_set_uniform_buffers_dynamic,
+@@ -2348,7 +2349,6 @@ impl super::Instance {
                  .map(|a| a.max_multiview_instance_index)
                  .unwrap_or(0),
              scratch_buffer_alignment: alignments.ray_tracing_scratch_buffer_alignment,
@@ -13645,6 +14221,88 @@ index 91a200bdff..aa0d236520 100644
      naga::valid::Validator::new(flags, caps)
  }
  
+diff --git a/wgpu-types/src/limits.rs b/wgpu-types/src/limits.rs
+index 122d1a474d..97b29a1e67 100644
+--- a/wgpu-types/src/limits.rs
++++ b/wgpu-types/src/limits.rs
+@@ -23,6 +23,7 @@ macro_rules! with_limits {
+         $macro_name!(max_texture_dimension_3d, Ordering::Less);
+         $macro_name!(max_texture_array_layers, Ordering::Less);
+         $macro_name!(max_bind_groups, Ordering::Less);
++        $macro_name!(max_bind_groups_plus_vertex_buffers, Ordering::Less);
+         $macro_name!(max_bindings_per_bind_group, Ordering::Less);
+         $macro_name!(
+             max_dynamic_uniform_buffers_per_pipeline_layout,
+@@ -139,6 +140,8 @@ pub struct Limits {
+     pub max_texture_array_layers: u32,
+     /// Amount of bind groups that can be attached to a pipeline at the same time. Defaults to 4. Higher is "better".
+     pub max_bind_groups: u32,
++    /// Maximum combined number of bind group slots and vertex buffer slots. Defaults to 24. Higher is "better".
++    pub max_bind_groups_plus_vertex_buffers: u32,
+     /// Maximum binding index allowed in `create_bind_group_layout`. Defaults to 1000. Higher is "better".
+     pub max_bindings_per_bind_group: u32,
+     /// Amount of uniform buffer bindings that can be dynamic in a single pipeline. Defaults to 8. Higher is "better".
+@@ -189,7 +192,7 @@ pub struct Limits {
+     /// Defaults to 2048. Higher is "better".
+     pub max_vertex_buffer_array_stride: u32,
+     /// Maximum value for the number of input or output variables for inter-stage communication
+-    /// (like vertex outputs or fragment inputs) `@location(…)`s (in WGSL parlance)
++    /// (like vertex outputs or fragment inputs) `@location(â€¦)`s (in WGSL parlance)
+     /// when creating a `RenderPipeline`.
+     /// Defaults to 16. Higher is "better".
+     pub max_inter_stage_shader_variables: u32,
+@@ -207,7 +210,7 @@ pub struct Limits {
+     /// pipeline output data, across all color attachments as described by [`TextureFormat::target_pixel_byte_cost`]
+     /// and [`TextureFormat::target_component_alignment`]. Defaults to 32. Higher is "better".
+     ///
+-    /// ⚠️ `Rgba8Unorm`/`Rgba8Snorm`/`Bgra8Unorm`/`Bgra8Snorm` are deceptively 8 bytes per sample. ⚠️
++    /// âš ï¸ `Rgba8Unorm`/`Rgba8Snorm`/`Bgra8Unorm`/`Bgra8Snorm` are deceptively 8 bytes per sample. âš ï¸
+     pub max_color_attachment_bytes_per_sample: u32,
+     /// Maximum number of bytes used for workgroup memory in a compute entry point. Defaults to
+     /// 16384. Higher is "better".
+@@ -241,8 +244,8 @@ pub struct Limits {
+     /// Maximum number of live non-sampler bindings.
+     ///
+     /// <div class="warning">
+-    /// The default value is **1_000_000**, On systems with integrated GPUs (iGPUs)—particularly on Windows using the D3D12
+-    /// backend—this can lead to significant system RAM consumption since iGPUs share system memory directly with the CPU.
++    /// The default value is **1_000_000**, On systems with integrated GPUs (iGPUs)â€”particularly on Windows using the D3D12
++    /// backendâ€”this can lead to significant system RAM consumption since iGPUs share system memory directly with the CPU.
+     /// </div>
+     ///
+     /// This limit only affects the d3d12 backend. Using a large number will allow the device
+@@ -318,6 +321,7 @@ impl Limits {
+     ///     max_texture_dimension_3d: 2048,
+     ///     max_texture_array_layers: 256,
+     ///     max_bind_groups: 4,
++    ///     max_bind_groups_plus_vertex_buffers: 24,
+     ///     max_bindings_per_bind_group: 1000,
+     ///     max_dynamic_uniform_buffers_per_pipeline_layout: 8,
+     ///     max_dynamic_storage_buffers_per_pipeline_layout: 4,
+@@ -377,6 +381,7 @@ impl Limits {
+             max_texture_dimension_3d: 2048,
+             max_texture_array_layers: 256,
+             max_bind_groups: 4,
++            max_bind_groups_plus_vertex_buffers: 24,
+             max_bindings_per_bind_group: 1000,
+             max_dynamic_uniform_buffers_per_pipeline_layout: 8,
+             max_dynamic_storage_buffers_per_pipeline_layout: 4,
+@@ -440,6 +445,7 @@ impl Limits {
+     ///     max_texture_dimension_3d: 256, // *
+     ///     max_texture_array_layers: 256,
+     ///     max_bind_groups: 4,
++    ///     max_bind_groups_plus_vertex_buffers: 24,
+     ///     max_bindings_per_bind_group: 1000,
+     ///     max_dynamic_uniform_buffers_per_pipeline_layout: 8,
+     ///     max_dynamic_storage_buffers_per_pipeline_layout: 4,
+@@ -519,6 +525,7 @@ impl Limits {
+     ///     max_texture_dimension_3d: 256, // *
+     ///     max_texture_array_layers: 256,
+     ///     max_bind_groups: 4,
++    ///     max_bind_groups_plus_vertex_buffers: 24,
+     ///     max_bindings_per_bind_group: 1000,
+     ///     max_dynamic_uniform_buffers_per_pipeline_layout: 8,
+     ///     max_dynamic_storage_buffers_per_pipeline_layout: 0, // +
 diff --git a/wgpu/src/api/instance.rs b/wgpu/src/api/instance.rs
 index 673f017952..3c16bb6d71 100644
 --- a/wgpu/src/api/instance.rs
@@ -13665,10 +14323,27 @@ index 673f017952..3c16bb6d71 100644
  }
  
 diff --git a/wgpu/src/backend/webgpu.rs b/wgpu/src/backend/webgpu.rs
-index 4796bdb7e4..3f1dc99d41 100644
+index 4796bdb7e4..d646da866f 100644
 --- a/wgpu/src/backend/webgpu.rs
 +++ b/wgpu/src/backend/webgpu.rs
-@@ -1658,6 +1658,10 @@ impl dispatch::InstanceInterface for ContextWebGpu {
+@@ -796,6 +796,7 @@ fn map_wgt_limits(limits: webgpu_sys::GpuSupportedLimits) -> wgt::Limits {
+         max_texture_dimension_3d: limits.max_texture_dimension_3d(),
+         max_texture_array_layers: limits.max_texture_array_layers(),
+         max_bind_groups: limits.max_bind_groups(),
++        max_bind_groups_plus_vertex_buffers: limits.max_bind_groups_plus_vertex_buffers(),
+         max_bindings_per_bind_group: limits.max_bindings_per_bind_group(),
+         max_dynamic_uniform_buffers_per_pipeline_layout: limits
+             .max_dynamic_uniform_buffers_per_pipeline_layout(),
+@@ -902,7 +903,7 @@ fn map_js_sys_limits(limits: &wgt::Limits) -> js_sys::Object {
+         (maxTextureDimension3D, max_texture_dimension_3d),
+         (maxTextureArrayLayers, max_texture_array_layers),
+         (maxBindGroups, max_bind_groups),
+-        // TODO: (maxBindGroupsPlusVertexBuffers, max_bind_groups_plus_vertex_buffers),
++        (maxBindGroupsPlusVertexBuffers, max_bind_groups_plus_vertex_buffers),
+         (maxBindingsPerBindGroup, max_bindings_per_bind_group),
+         (maxDynamicUniformBuffersPerPipelineLayout, max_dynamic_uniform_buffers_per_pipeline_layout),
+         (maxDynamicStorageBuffersPerPipelineLayout, max_dynamic_storage_buffers_per_pipeline_layout),
+@@ -1658,6 +1659,10 @@ impl dispatch::InstanceInterface for ContextWebGpu {
                      "pointer_composite_access" => {
                          Some(crate::WgslLanguageFeatures::PointerCompositeAccess)
                      }
@@ -13680,7 +14355,7 @@ index 4796bdb7e4..3f1dc99d41 100644
                  })
                  .for_each(|wlf| {
 diff --git a/wgpu/src/backend/wgpu_core.rs b/wgpu/src/backend/wgpu_core.rs
-index 612a226712..f528eb912b 100644
+index 612a226712..ccf2aa53fb 100644
 --- a/wgpu/src/backend/wgpu_core.rs
 +++ b/wgpu/src/backend/wgpu_core.rs
 @@ -902,6 +902,19 @@ impl dispatch::InstanceInterface for ContextWgpuCore {
@@ -13703,3 +14378,27 @@ index 612a226712..f528eb912b 100644
                  }
              },
          )
+@@ -3190,7 +3203,7 @@ impl dispatch::RenderPassInterface for CoreRenderPass {
+         if let Err(cause) = self.context.0.render_pass_set_vertex_buffer(
+             &mut self.pass,
+             slot,
+-            buffer.id,
++            Some(buffer.id),
+             offset,
+             size,
+         ) {
+@@ -3772,7 +3785,13 @@ impl dispatch::RenderBundleEncoderInterface for CoreRenderBundleEncoder {
+     ) {
+         let buffer = buffer.as_core();
+ 
+-        wgpu_render_bundle_set_vertex_buffer(&mut self.encoder, slot, buffer.id, offset, size)
++        wgpu_render_bundle_set_vertex_buffer(
++            &mut self.encoder,
++            slot,
++            Some(buffer.id),
++            offset,
++            size,
++        )
+     }
+ 
+     fn set_immediates(&mut self, offset: u32, data: &[u8]) {
