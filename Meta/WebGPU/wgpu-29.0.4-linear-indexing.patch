@@ -14042,7 +14042,7 @@ index 642ba95c60..89b0365652 100644
  
  impl WebGpuError for DrawError {
 diff --git a/wgpu-core/src/command/render.rs b/wgpu-core/src/command/render.rs
-index 0af7634028..b71e830409 100644
+index 0af7634028..e9c4e7f154 100644
 --- a/wgpu-core/src/command/render.rs
 +++ b/wgpu-core/src/command/render.rs
 @@ -423,6 +423,9 @@ impl VertexLimits {
@@ -14061,19 +14061,19 @@ index 0af7634028..b71e830409 100644
              // Determine how many vertex buffers have already been bound
 -            let vertex_buffer_count = self
 +            let missing_vertex_buffer = self
-                 .vertex
-                 .buffer_sizes
-                 .iter()
--                .take_while(|v| v.is_some())
--                .count() as u32;
++                .vertex
++                .buffer_sizes
++                .iter()
 +                .zip(&pipeline.vertex_steps)
 +                .position(|(buffer, step)| step.required && buffer.is_none());
 +
 +            let bind_group_slots = self.pass.binder.bind_group_space_used() as u32;
 +            let vertex_buffer_slots = self
-+                .vertex
-+                .buffer_sizes
-+                .iter()
+                 .vertex
+                 .buffer_sizes
+                 .iter()
+-                .take_while(|v| v.is_some())
+-                .count() as u32;
 +                .rposition(Option::is_some)
 +                .map_or(0, |index| index as u32 + 1);
 +            let max_slots = self
@@ -14133,7 +14133,19 @@ index 0af7634028..b71e830409 100644
  fn set_blend_constant(state: &mut State, color: &Color) {
      api_log!("RenderPass::set_blend_constant");
  
-@@ -3273,19 +3317,24 @@ impl Global {
+@@ -3144,6 +3188,11 @@ fn execute_bundle(
+     }
+ 
+     unsafe {
++        state
++            .pass
++            .base
++            .raw_encoder
++            .set_stencil_reference(state.stencil_reference);
+         bundle.execute(
+             state.pass.base.raw_encoder,
+             state.pass.base.indirect_draw_validation_resources,
+@@ -3273,19 +3322,24 @@ impl Global {
          &self,
          pass: &mut RenderPass,
          slot: u32,
