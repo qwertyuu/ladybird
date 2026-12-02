@@ -14169,6 +14169,35 @@ index aa0068cd57..7ebc7a92ea 100644
      SetBlendConstant(Color),
      SetStencilReference(u32),
      SetViewport {
+diff --git a/wgpu-core/src/command/transfer.rs b/wgpu-core/src/command/transfer.rs
+index a9208a76b9..7d4a8e2f0a 100644
+--- a/wgpu-core/src/command/transfer.rs
++++ b/wgpu-core/src/command/transfer.rs
+@@ -654,12 +654,22 @@ fn handle_texture_init(
+     copy_size: &Extent3d,
+     texture: &Arc<Texture>,
+ ) -> Result<(), ClearError> {
++    // Initialization tracking is per mip and array layer. A 3D texture has
++    // exactly one tracked layer regardless of its depth; its Z slices cannot
++    // be tracked independently. Keeping the copy's Z range here can mark an
++    // out-of-range tracker span as initialized nowhere, causing a later queue
++    // submission to clear the whole volume and erase a prior partial copy.
++    let layer_range = if texture.desc.dimension == wgt::TextureDimension::D3 {
++        0..1
++    } else {
++        copy_texture.origin.z..copy_texture.origin.z + copy_size.depth_or_array_layers
++    };
++
+     let init_action = TextureInitTrackerAction {
+         texture: texture.clone(),
+         range: TextureInitRange {
+             mip_range: copy_texture.mip_level..copy_texture.mip_level + 1,
+-            layer_range: copy_texture.origin.z
+-                ..(copy_texture.origin.z + copy_size.depth_or_array_layers),
++            layer_range,
+         },
+         kind: init_kind,
+     };
 diff --git a/wgpu-core/src/device/global.rs b/wgpu-core/src/device/global.rs
 index 4c76fa6d06..bb5e022942 100644
 --- a/wgpu-core/src/device/global.rs
