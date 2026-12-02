@@ -1224,7 +1224,7 @@ index 6e86ee360e..fda1dcdf03 100644
                  condition,
                  mut accept,
 diff --git a/naga/src/back/spv/block.rs b/naga/src/back/spv/block.rs
-index f83d8920e2..f45f0a65f8 100644
+index f83d8920e2..0715005a4b 100644
 --- a/naga/src/back/spv/block.rs
 +++ b/naga/src/back/spv/block.rs
 @@ -104,6 +104,136 @@ enum ExpressionPointer {
@@ -1622,7 +1622,7 @@ index f83d8920e2..f45f0a65f8 100644
                              let index = match base_ty_handle.and_then(|handle| {
                                  self.writer.std140_compat_uniform_types.get(&handle)
                              }) {
-@@ -2618,10 +2923,817 @@ impl BlockContext<'_> {
+@@ -2618,10 +2923,870 @@ impl BlockContext<'_> {
                  crate::Expression::FunctionArgument(index) => {
                      break self.function.parameter_id(index);
                  }
@@ -2169,7 +2169,7 @@ index f83d8920e2..f45f0a65f8 100644
 +                        }
 +                        _ => None,
 +                    };
-+                    let scalar_struct_member = buffer_view_struct_member
++                    let struct_member = buffer_view_struct_member
 +                        .and_then(|(view_base, member_index)| {
 +                            if view_base != base {
 +                                return None;
@@ -2187,41 +2187,48 @@ index f83d8920e2..f45f0a65f8 100644
 +                            let word_addressable = span % 4 == 0
 +                                && members.iter().all(|member| {
 +                                    member.offset % 4 == 0
-+                                        && matches!(
-+                                            self.ir_module.types[member.ty].inner,
-+                                            crate::TypeInner::Scalar(scalar)
-+                                                if scalar.width == 4
-+                                                    && matches!(
-+                                                        scalar.kind,
-+                                                        crate::ScalarKind::Uint
-+                                                            | crate::ScalarKind::Sint
-+                                                            | crate::ScalarKind::Float
-+                                                    )
-+                                        )
++                                        && match self.ir_module.types[member.ty].inner {
++                                            crate::TypeInner::Scalar(scalar) => scalar.width == 4
++                                                && matches!(scalar.kind, crate::ScalarKind::Uint | crate::ScalarKind::Sint | crate::ScalarKind::Float),
++                                            crate::TypeInner::Vector { scalar, .. } => scalar.width == 4
++                                                && matches!(scalar.kind, crate::ScalarKind::Uint | crate::ScalarKind::Sint | crate::ScalarKind::Float),
++                                            _ => false,
++                                        }
 +                                });
 +                            if !word_addressable {
 +                                return None;
 +                            }
 +                            let member = &members[member_index as usize];
-+                            let crate::TypeInner::Scalar(scalar) =
-+                                self.ir_module.types[member.ty].inner
-+                            else {
-+                                unreachable!("word-addressable struct members are scalars")
++                            let (kind, lanes) = match self.ir_module.types[member.ty].inner {
++                                crate::TypeInner::Scalar(scalar) => (scalar.kind, None),
++                                crate::TypeInner::Vector { size, scalar } => {
++                                    (scalar.kind, Some(size as u32))
++                                }
++                                _ => unreachable!("word-addressable member is scalar or vector"),
 +                            };
-+                            Some((member.offset, scalar.kind))
++                            Some((member.offset, kind, lanes))
 +                        });
++                    let vector_component_access =
++                        vector_element.is_some() && self.temp_list.len() == 2;
++                    let struct_vector_component_access = struct_member
++                        .is_some_and(|(_, _, lanes)| lanes.is_some())
++                        && self.temp_list.len() == 3;
 +                    if stride < 4 || stride % 4 != 0 || (scalar_element && stride != 4) {
 +                        return Err(Error::FeatureNotImplemented(
 +                            "SPIR-V bufferArrayView element stride is not word-addressable",
 +                        ));
 +                    }
-+                    if !scalar_element && vector_element.is_none() && scalar_struct_member.is_none() {
++                    if !scalar_element && vector_element.is_none() && struct_member.is_none() {
 +                        return Err(Error::FeatureNotImplemented(
 +                            "SPIR-V bufferArrayView currently supports indexed arrays of 32-bit scalars, vectors, or scalar-member structures",
 +                        ));
 +                    }
-+                    if (scalar_struct_member.is_none() && self.temp_list.len() != 1)
-+                        || (scalar_struct_member.is_some() && self.temp_list.len() != 2)
++                    if (struct_member.is_none()
++                        && !vector_component_access
++                        && self.temp_list.len() != 1)
++                        || (struct_member.is_some()
++                            && self.temp_list.len()
++                                != if struct_vector_component_access { 3 } else { 2 })
 +                    {
 +                        return Err(Error::FeatureNotImplemented(
 +                            "SPIR-V bufferArrayView access path has unsupported depth",
@@ -2289,16 +2296,31 @@ index f83d8920e2..f45f0a65f8 100644
 +                    };
 +                    let raw_offset = to_u32(self, offset, block)?;
 +                    let raw_size = to_u32(self, size, block)?;
++                    let struct_alignment = match self.ir_module.types[element].inner {
++                        crate::TypeInner::Struct { ref members, .. } => members
++                            .iter()
++                            .map(|member| match self.ir_module.types[member.ty].inner {
++                                crate::TypeInner::Scalar(_) => 4,
++                                crate::TypeInner::Vector { size, .. } => match size {
++                                    crate::VectorSize::Bi => 8,
++                                    _ => 16,
++                                },
++                                _ => 4,
++                            })
++                            .max()
++                            .unwrap_or(4),
++                        _ => 4,
++                    };
 +                    let element_alignment = match vector_element {
 +                        Some((lanes, _)) if lanes == crate::VectorSize::Bi as u32 => 8,
 +                        Some(_) => 16,
-+                        None => 4,
++                        None => struct_alignment,
 +                    };
-+                    let offset_alignment = if space == crate::AddressSpace::Uniform {
-+                        element_alignment.max(16)
-+                    } else {
-+                        element_alignment
-+                    };
++                    // A legal bufferArrayView element type has already passed
++                    // WGSL validation for this address space. Use its actual
++                    // type alignment here: forcing the legacy 16-byte uniform
++                    // alignment breaks uniform_buffer_standard_layout.
++                    let offset_alignment = element_alignment;
 +                    let offset_mask = self
 +                        .writer
 +                        .get_constant_scalar(crate::Literal::U32(!(offset_alignment - 1)));
@@ -2357,6 +2379,15 @@ index f83d8920e2..f45f0a65f8 100644
 +                        stride_id,
 +                    ));
 +                    let index = self.temp_list.pop().unwrap();
++                    let vector_component = if vector_component_access {
++                        Some(self.temp_list.pop().unwrap())
++                    } else if struct_vector_component_access {
++                        let _member_index = self.temp_list.pop().unwrap();
++                        let component = self.temp_list.pop().unwrap();
++                        Some(component)
++                    } else {
++                        None
++                    };
 +                    let index_in_bounds = self.gen_id();
 +                    block.body.push(Instruction::binary(
 +                        spirv::Op::ULessThan,
@@ -2403,7 +2434,7 @@ index f83d8920e2..f45f0a65f8 100644
 +                        offset_in_words,
 +                        element_word_offset,
 +                    ));
-+                    if let Some((member_offset, _)) = scalar_struct_member {
++                    if let Some((member_offset, _, lanes)) = struct_member {
 +                        let member_word_offset = self.writer.get_constant_scalar(
 +                            crate::Literal::U32(member_offset / 4),
 +                        );
@@ -2415,8 +2446,30 @@ index f83d8920e2..f45f0a65f8 100644
 +                            word_index,
 +                            member_word_offset,
 +                        ));
-+                        let _member_index = self.temp_list.pop().unwrap();
-+                        self.temp_list.push(member_word_index);
++                        if lanes.is_none() {
++                            let _member_index = self.temp_list.pop().unwrap();
++                            self.temp_list.push(member_word_index);
++                        } else if let Some(component) = vector_component {
++                            let component_index = self.gen_id();
++                            block.body.push(Instruction::binary(
++                                spirv::Op::IAdd,
++                                self.writer.get_u32_type_id(),
++                                component_index,
++                                member_word_index,
++                                component,
++                            ));
++                            self.temp_list.push(component_index);
++                        }
++                    } else if let Some(component_index) = vector_component {
++                        let component_word_index = self.gen_id();
++                        block.body.push(Instruction::binary(
++                            spirv::Op::IAdd,
++                            self.writer.get_u32_type_id(),
++                            component_word_index,
++                            word_index,
++                            component_index,
++                        ));
++                        self.temp_list.push(component_word_index);
 +                    } else if let Some((lanes, _)) = vector_element {
 +                        buffer_view_vector_access = Some((word_index, lanes));
 +                    } else {
@@ -2440,7 +2493,7 @@ index f83d8920e2..f45f0a65f8 100644
          let (pointer_id, expr_pointer) = if self.temp_list.is_empty() {
              (
                  root_id,
-@@ -2765,7 +3877,11 @@ impl BlockContext<'_> {
+@@ -2765,7 +3930,11 @@ impl BlockContext<'_> {
          access_type_adjustment: AccessTypeAdjustment,
          result_type_id: Word,
      ) -> Result<Word, Error> {
@@ -2453,7 +2506,7 @@ index f83d8920e2..f45f0a65f8 100644
              Ok(result_id)
          } else if let Some(result_id) =
              self.maybe_write_load_uniform_matcx2_struct_member(pointer, block)?
-@@ -2799,13 +3915,16 @@ impl BlockContext<'_> {
+@@ -2799,13 +3968,16 @@ impl BlockContext<'_> {
                  };
              };
  
@@ -2477,7 +2530,7 @@ index f83d8920e2..f45f0a65f8 100644
  
              let load_id = match self.write_access_chain(pointer, block, access_type_adjustment)? {
                  ExpressionPointer::Ready { pointer_id } => {
-@@ -2858,6 +3977,30 @@ impl BlockContext<'_> {
+@@ -2858,6 +4030,30 @@ impl BlockContext<'_> {
                          },
                      )
                  }
@@ -2508,7 +2561,7 @@ index f83d8920e2..f45f0a65f8 100644
              };
  
              match wrapped_load {
-@@ -2882,6 +4025,80 @@ impl BlockContext<'_> {
+@@ -2882,6 +4078,80 @@ impl BlockContext<'_> {
          }
      }
  
@@ -2589,7 +2642,7 @@ index f83d8920e2..f45f0a65f8 100644
      fn spill_to_internal_variable(&mut self, base: Handle<crate::Expression>, block: &mut Block) {
          use indexmap::map::Entry;
  
-@@ -3446,6 +4663,7 @@ impl BlockContext<'_> {
+@@ -3446,6 +4716,7 @@ impl BlockContext<'_> {
                  matches!(
                      statement,
                      &(Statement::Block(..)
@@ -2597,7 +2650,7 @@ index f83d8920e2..f45f0a65f8 100644
                          | Statement::Break
                          | Statement::Continue
                          | Statement::Kill
-@@ -3469,7 +4687,11 @@ impl BlockContext<'_> {
+@@ -3469,7 +4740,11 @@ impl BlockContext<'_> {
                          }
                      }
                  }
@@ -2610,7 +2663,7 @@ index f83d8920e2..f45f0a65f8 100644
                      let scope_id = self.gen_id();
                      self.function.consume(block, Instruction::branch(scope_id));
  
-@@ -3770,57 +4992,150 @@ impl BlockContext<'_> {
+@@ -3770,57 +5045,150 @@ impl BlockContext<'_> {
                      self.writer.write_memory_barrier(flags, &mut block);
                  }
                  Statement::Store { pointer, value } => {
@@ -2810,7 +2863,7 @@ index f83d8920e2..f45f0a65f8 100644
                  }
                  Statement::ImageStore {
                      image,
-@@ -3835,8 +5150,65 @@ impl BlockContext<'_> {
+@@ -3835,8 +5203,65 @@ impl BlockContext<'_> {
                  } => {
                      let id = self.gen_id();
                      self.temp_list.clear();
@@ -2878,7 +2931,7 @@ index f83d8920e2..f45f0a65f8 100644
                      }
  
                      let type_id = match result {
-@@ -3882,6 +5254,11 @@ impl BlockContext<'_> {
+@@ -3882,6 +5307,11 @@ impl BlockContext<'_> {
                                  "Atomics out-of-bounds handling",
                              ));
                          }
@@ -2890,7 +2943,7 @@ index f83d8920e2..f45f0a65f8 100644
                      };
  
                      let space = self.fun_info[pointer]
-@@ -4175,6 +5552,11 @@ impl BlockContext<'_> {
+@@ -4175,6 +5605,11 @@ impl BlockContext<'_> {
                              // is the block we'll leave current on return.
                              selection.finish(self, ());
                          }
