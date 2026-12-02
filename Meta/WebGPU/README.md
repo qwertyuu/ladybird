@@ -70,6 +70,7 @@ Additional WGSL CTS status (Ladybird, Windows, wgpu-native 29.0.4):
 
 - `const_assert`: 18 pass, no failures.
 - `statement`: 1,081 pass, 62 feature-dependent skips, 16 failures.
+- `functions`: 361 pass, 629 feature-dependent skips, 12 failures.
 
 The statement failures identify missing WGSL §9.7 behavior analysis in Naga,
 including function/loop behavior propagation and `continue` declarations used
@@ -77,3 +78,7 @@ by a loop's `continuing` block. This is tracked upstream in
 [gfx-rs/wgpu#9501](https://github.com/gfx-rs/wgpu/issues/9501) and
 [gfx-rs/wgpu#9397](https://github.com/gfx-rs/wgpu/issues/9397); these cases
 remain conformance gaps in the current fork.
+
+The function failures cover six alias-analysis cases and six parameter/attribute
+restriction cases. These remain unimplemented validation gaps; CTS feature skips
+are reported separately and are not counted as failures.
