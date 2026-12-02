@@ -10266,7 +10266,7 @@ index ea3e43e3dd..381c0cf1d8 100644
              Ok(num) => Ok(Number::F32(num)),
              // can only be ParseHexfErrorKind::Inexact but we can't check since it's private
 diff --git a/naga/src/front/wgsl/tests.rs b/naga/src/front/wgsl/tests.rs
-index c94ea1d0ae..e561c30eb7 100644
+index c94ea1d0ae..4e4a084f51 100644
 --- a/naga/src/front/wgsl/tests.rs
 +++ b/naga/src/front/wgsl/tests.rs
 @@ -28,6 +28,82 @@ fn parse_types() {
@@ -10368,7 +10368,7 @@ index c94ea1d0ae..e561c30eb7 100644
      parse_str(
          "
          @group(0) @binding(0)
-@@ -801,52 +877,1440 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
+@@ -801,52 +877,1433 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
          );
      }
  
@@ -10557,19 +10557,12 @@ index c94ea1d0ae..e561c30eb7 100644
 +                 }",
 +            )
 +            .unwrap();
-+            let info = crate::valid::Validator::new(
++            let validation = crate::valid::Validator::new(
 +                crate::valid::ValidationFlags::all(),
 +                crate::valid::Capabilities::all(),
 +            )
-+            .validate(&module)
-+            .unwrap();
-+            assert!(crate::back::spv::write_vec(
-+                &module,
-+                &info,
-+                &crate::back::spv::Options::default(),
-+                None,
-+            )
-+            .is_err());
++            .validate(&module);
++            assert!(validation.is_err());
 +        }
 +
 +        #[cfg(feature = "spv-out")]
