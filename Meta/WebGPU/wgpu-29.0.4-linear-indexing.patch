@@ -2903,10 +2903,10 @@ index f83d8920e2..f45f0a65f8 100644
                  }
                  Statement::RayPipelineFunction(_) => unreachable!(),
 diff --git a/naga/src/back/spv/index.rs b/naga/src/back/spv/index.rs
-index 81f50b44d2..5bdbf169b8 100644
+index 81f50b44d2..bb3a12654f 100644
 --- a/naga/src/back/spv/index.rs
 +++ b/naga/src/back/spv/index.rs
-@@ -91,6 +91,37 @@ impl BlockContext<'_> {
+@@ -91,6 +91,106 @@ impl BlockContext<'_> {
          array: Handle<crate::Expression>,
          block: &mut Block,
      ) -> Result<Word, Error> {
@@ -2914,18 +2914,87 @@ index 81f50b44d2..5bdbf169b8 100644
 +        // buffer, but unlike a storage runtime array its length comes from
 +        // the explicit byte-size argument. Do not emit `OpArrayLength` for
 +        // this expression: it is not a SPIR-V runtime-array global.
-+        if let crate::Expression::BufferArrayView { size, base, .. } =
-+            self.ir_function.expressions[array]
-+        {
++        let mut current = array;
++        let mut array_offset = 0u32;
++        let mut view_size = None;
++        loop {
++            match self.ir_function.expressions[current] {
++                crate::Expression::BufferArrayView { size, .. } => {
++                    view_size = Some(size);
++                    break;
++                }
++                crate::Expression::AccessIndex { base, index } => {
++                    let base_type = self.fun_info[base].ty.inner_with(&self.ir_module.types);
++                    let base_type = match *base_type {
++                        crate::TypeInner::Pointer { base, .. } => {
++                            &self.ir_module.types[base].inner
++                        }
++                        ref inner => inner,
++                    };
++                    let crate::TypeInner::Struct { ref members, .. } = *base_type else {
++                        break;
++                    };
++                    let member = members.get(index as usize).ok_or(Error::Validation(
++                        "arrayLength member index is outside its struct",
++                    ))?;
++                    array_offset = array_offset
++                        .checked_add(member.offset)
++                        .ok_or(Error::Validation("arrayLength member offset overflow"))?;
++                    current = base;
++                }
++                crate::Expression::Access { base, .. }
++                | crate::Expression::Load { pointer: base } => current = base,
++                _ => break,
++            }
++        }
++
++        if let Some(size) = view_size {
++            let crate::TypeInner::Pointer { base, .. } =
++                self.fun_info[array].ty.inner_with(&self.ir_module.types)
++            else {
++                return Err(Error::Validation(
++                    "bufferArrayView arrayLength argument is not a pointer",
++                ));
++            };
 +            let crate::TypeInner::Array {
 +                size: crate::ArraySize::Dynamic,
 +                stride,
 +                ..
-+            } = self.ir_module.types[base].inner
++            } = self.ir_module.types[*base].inner
 +            else {
 +                return Err(Error::Validation(
 +                    "bufferArrayView length requires a dynamic array",
 +                ));
++            };
++            let mut size_id = self.cached[size];
++            if matches!(
++                self.fun_info[size].ty.inner_with(&self.ir_module.types),
++                crate::TypeInner::Scalar(crate::Scalar { kind: crate::ScalarKind::Sint, width: 4 })
++            ) {
++                let cast = self.gen_id();
++                block.body.push(Instruction::unary(
++                    spirv::Op::Bitcast,
++                    self.writer.get_u32_type_id(),
++                    cast,
++                    size_id,
++                ));
++                size_id = cast;
++            }
++            let available_size = if array_offset == 0 {
++                size_id
++            } else {
++                let offset_id = self
++                    .writer
++                    .get_constant_scalar(crate::Literal::U32(array_offset));
++                let result = self.gen_id();
++                block.body.push(Instruction::binary(
++                    spirv::Op::ISub,
++                    self.writer.get_u32_type_id(),
++                    result,
++                    size_id,
++                    offset_id,
++                ));
++                result
 +            };
 +            let length = self.gen_id();
 +            let stride_id = self
@@ -2935,7 +3004,7 @@ index 81f50b44d2..5bdbf169b8 100644
 +                spirv::Op::UDiv,
 +                self.writer.get_u32_type_id(),
 +                length,
-+                self.cached[size],
++                available_size,
 +                stride_id,
 +            ));
 +            return Ok(length);
@@ -2944,7 +3013,7 @@ index 81f50b44d2..5bdbf169b8 100644
          // The index into the binding array, if any.
          let binding_array_index_id: Option<Word>;
  
-@@ -598,3 +629,4 @@ impl BlockContext<'_> {
+@@ -598,3 +698,4 @@ impl BlockContext<'_> {
          Ok(result_id)
      }
  }
@@ -5827,7 +5896,7 @@ index ea3e43e3dd..381c0cf1d8 100644
              Ok(num) => Ok(Number::F32(num)),
              // can only be ParseHexfErrorKind::Inexact but we can't check since it's private
 diff --git a/naga/src/front/wgsl/tests.rs b/naga/src/front/wgsl/tests.rs
-index c94ea1d0ae..2af1118f3c 100644
+index c94ea1d0ae..e561c30eb7 100644
 --- a/naga/src/front/wgsl/tests.rs
 +++ b/naga/src/front/wgsl/tests.rs
 @@ -28,6 +28,82 @@ fn parse_types() {
@@ -5929,7 +5998,7 @@ index c94ea1d0ae..2af1118f3c 100644
      parse_str(
          "
          @group(0) @binding(0)
-@@ -801,52 +877,1397 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
+@@ -801,52 +877,1440 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
          );
      }
  
@@ -6042,8 +6111,9 @@ index c94ea1d0ae..2af1118f3c 100644
 +            )
 +            .validate(&module)
 +            .unwrap();
-+        }
-+
+         }
+-    }
+ 
 +        #[test]
 +        fn buffer_view_builtins_lower_to_typed_pointer_ir() {
 +            let module = crate::front::wgsl::parse_str(
@@ -6338,9 +6408,8 @@ index c94ea1d0ae..2af1118f3c 100644
 +            )
 +            .validate(&round_tripped)
 +            .unwrap();
-         }
--    }
- 
++        }
++
 +        #[cfg(feature = "spv-out")]
 +        #[test]
 +        fn dynamic_vec4u_buffer_view_loads_four_words() {
@@ -6914,6 +6983,49 @@ index c94ea1d0ae..2af1118f3c 100644
 +                 @compute @workgroup_size(1) fn main() {
 +                     let view = bufferArrayView<array<Triple>>(&data, 0u, 36u);
 +                     output = vec2u(arrayLength(view), (*view)[2u].c);
++                 }",
++            )
++            .unwrap();
++            let info = crate::valid::Validator::new(
++                crate::valid::ValidationFlags::all(),
++                crate::valid::Capabilities::all(),
++            )
++            .validate(&module)
++            .unwrap();
++            let words = crate::back::spv::write_vec(
++                &module,
++                &info,
++                &crate::back::spv::Options::default(),
++                None,
++            )
++            .unwrap();
++            let round_tripped = crate::front::spv::Frontend::new(
++                words.iter().copied(),
++                &crate::front::spv::Options::default(),
++            )
++            .parse()
++            .unwrap();
++            crate::valid::Validator::new(
++                crate::valid::ValidationFlags::all(),
++                crate::valid::Capabilities::all(),
++            )
++            .validate(&round_tripped)
++            .unwrap();
++        }
++
++        #[cfg(feature = "spv-out")]
++        #[test]
++        fn buffer_array_view_array_length_accounts_for_struct_array_offset() {
++            let module = crate::front::wgsl::parse_str(
++                "requires buffer_view;
++                 struct S { a : vec4u, b : u32, }
++                 struct T { a : u32, b : array<u32, 5>, }
++                 struct T_arr { a : S, b : array<T>, }
++                 @group(0) @binding(0) var<storage, read> data : buffer<128>;
++                 @group(0) @binding(1) var<storage, read_write> output : u32;
++                 @compute @workgroup_size(1) fn main() {
++                     let view = bufferArrayView<T_arr>(&data, 0u, 64u);
++                     output = arrayLength(&(*view).b);
 +                 }",
 +            )
 +            .unwrap();
