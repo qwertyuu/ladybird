@@ -12850,7 +12850,7 @@ index 30ab11aef9..b441cc716b 100644
          uniformity: Uniformity::new(),
          may_kill: false,
 diff --git a/naga/src/valid/expression.rs b/naga/src/valid/expression.rs
-index 3972ca1fb0..cf167f579e 100644
+index 3972ca1fb0..c231c053d4 100644
 --- a/naga/src/valid/expression.rs
 +++ b/naga/src/valid/expression.rs
 @@ -1,4 +1,4 @@
@@ -13030,25 +13030,29 @@ index 3972ca1fb0..cf167f579e 100644
                                  }
                              },
                          }
-@@ -748,7 +771,7 @@ impl super::Validator {
+@@ -748,7 +771,9 @@ impl super::Validator {
                                      },
                              } if size as u32 == num_components => {}
                              _ => {
 -                                return Err(ExpressionError::InvalidSampleLevelGradientType(dim, x))
-+                                return Err(ExpressionError::InvalidSampleLevelGradientType(dim, x));
++                                return Err(ExpressionError::InvalidSampleLevelGradientType(
++                                    dim, x,
++                                ));
                              }
                          }
                          match resolver[y] {
-@@ -763,7 +786,7 @@ impl super::Validator {
+@@ -763,7 +788,9 @@ impl super::Validator {
                                      },
                              } if size as u32 == num_components => {}
                              _ => {
 -                                return Err(ExpressionError::InvalidSampleLevelGradientType(dim, y))
-+                                return Err(ExpressionError::InvalidSampleLevelGradientType(dim, y));
++                                return Err(ExpressionError::InvalidSampleLevelGradientType(
++                                    dim, y,
++                                ));
                              }
                          }
                          ShaderStages::all()
-@@ -846,7 +869,7 @@ impl super::Validator {
+@@ -846,7 +873,7 @@ impl super::Validator {
                                      _ => {
                                          return Err(ExpressionError::InvalidImageOtherIndexType(
                                              level,
@@ -13057,7 +13061,7 @@ index 3972ca1fb0..cf167f579e 100644
                                      }
                                  }
                                  class.is_mipmapped()
-@@ -992,11 +1015,7 @@ impl super::Validator {
+@@ -992,11 +1019,7 @@ impl super::Validator {
                          }
                      }
                      Bo::LogicalAnd | Bo::LogicalOr => match *left_inner {
@@ -13070,7 +13074,7 @@ index 3972ca1fb0..cf167f579e 100644
                          ref other => {
                              log::debug!("Op {op:?} left type {other:?}");
                              false
-@@ -1297,6 +1316,108 @@ impl super::Validator {
+@@ -1297,6 +1320,108 @@ impl super::Validator {
                      return Err(ExpressionError::InvalidArrayType(expr));
                  }
              },
@@ -13180,13 +13184,46 @@ index 3972ca1fb0..cf167f579e 100644
              E::RayQueryGetIntersection {
                  query,
 diff --git a/naga/src/valid/function.rs b/naga/src/valid/function.rs
-index a03564c00d..ad33585fe8 100644
+index a03564c00d..42e53907a7 100644
 --- a/naga/src/valid/function.rs
 +++ b/naga/src/valid/function.rs
-@@ -198,6 +198,14 @@ pub enum FunctionError {
+@@ -1,8 +1,8 @@
+ use alloc::{format, string::String};
+ 
+ use super::{
+-    analyzer::{UniformityDisruptor, UniformityRequirements},
+     ExpressionError, FunctionInfo, ModuleInfo,
++    analyzer::{UniformityDisruptor, UniformityRequirements},
+ };
+ use crate::arena::{Arena, UniqueArena};
+ use crate::arena::{Handle, HandleSet};
+@@ -107,7 +107,9 @@ pub enum FunctionError {
+     InvalidArgumentType { index: usize, name: String },
+     #[error("The function's given return type cannot be returned from functions")]
+     NonConstructibleReturnType,
+-    #[error("Argument '{name}' at index {index} is a pointer of space {space:?}, which can't be passed into functions.")]
++    #[error(
++        "Argument '{name}' at index {index} is a pointer of space {space:?}, which can't be passed into functions."
++    )]
+     InvalidArgumentPointerSpace {
+         index: usize,
+         name: String,
+@@ -119,7 +121,9 @@ pub enum FunctionError {
+     ContinueOutsideOfLoop,
+     #[error("The `return` is called within a `continuing` block")]
+     InvalidReturnSpot,
+-    #[error("The `return` expression {expression:?} does not match the declared return type {expected_ty:?}")]
++    #[error(
++        "The `return` expression {expression:?} does not match the declared return type {expected_ty:?}"
++    )]
+     InvalidReturnType {
+         expression: Option<Handle<crate::Expression>>,
+         expected_ty: Option<Handle<crate::Type>>,
+@@ -198,9 +202,21 @@ pub enum FunctionError {
          Handle<crate::Expression>,
          UniformityDisruptor,
      ),
+-    #[error("Functions that are not entry points cannot have `@location` or `@builtin` attributes on their arguments: \"{name}\" has attributes")]
 +    #[error(
 +        "Required uniformity of control flow for a function call is not fulfilled because of {0:?}"
 +    )]
@@ -13195,10 +13232,51 @@ index a03564c00d..ad33585fe8 100644
 +    NonUniformControlBarrier(crate::Barrier, UniformityDisruptor),
 +    #[error("Required subgroup uniformity is not fulfilled because of {0:?}")]
 +    NonUniformSubgroupOperation(UniformityDisruptor),
-     #[error("Functions that are not entry points cannot have `@location` or `@builtin` attributes on their arguments: \"{name}\" has attributes")]
++    #[error(
++        "Functions that are not entry points cannot have `@location` or `@builtin` attributes on their arguments: \"{name}\" has attributes"
++    )]
      PipelineInputRegularFunction { name: String },
-     #[error("Functions that are not entry points cannot have `@location` or `@builtin` attributes on their return value types")]
-@@ -335,6 +343,62 @@ impl<'a> BlockContext<'a> {
+-    #[error("Functions that are not entry points cannot have `@location` or `@builtin` attributes on their return value types")]
++    #[error(
++        "Functions that are not entry points cannot have `@location` or `@builtin` attributes on their return value types"
++    )]
+     PipelineOutputRegularFunction,
+     #[error("Required uniformity for WorkGroupUniformLoad is not fulfilled because of {0:?}")]
+     // The actual load statement will be "pointed to" by the span
+@@ -208,7 +224,9 @@ pub enum FunctionError {
+     // This is only possible with a misbehaving frontend
+     #[error("The expression {0:?} for a WorkGroupUniformLoad isn't a WorkgroupUniformLoadResult")]
+     WorkgroupUniformLoadExpressionMismatch(Handle<crate::Expression>),
+-    #[error("The expression {0:?} is not valid as a WorkGroupUniformLoad argument. It should be a Pointer in Workgroup address space")]
++    #[error(
++        "The expression {0:?} is not valid as a WorkGroupUniformLoad argument. It should be a Pointer in Workgroup address space"
++    )]
+     WorkgroupUniformLoadInvalidPointer(Handle<crate::Expression>),
+     #[error("Subgroup operation is invalid")]
+     InvalidSubgroup(#[from] SubgroupError),
+@@ -220,7 +238,9 @@ pub enum FunctionError {
+     EmitResult(Handle<crate::Expression>),
+     #[error("Expression not visited by the appropriate statement")]
+     UnvisitedExpression(Handle<crate::Expression>),
+-    #[error("Expression {0:?} in mesh shader intrinsic call should be `u32` (is the expression a signed integer?)")]
++    #[error(
++        "Expression {0:?} in mesh shader intrinsic call should be `u32` (is the expression a signed integer?)"
++    )]
+     InvalidMeshFunctionCall(Handle<crate::Expression>),
+     #[error("Mesh output types differ from {0:?} to {1:?}")]
+     ConflictingMeshOutputTypes(Handle<crate::Expression>, Handle<crate::Expression>),
+@@ -230,7 +250,9 @@ pub enum FunctionError {
+     InvalidMeshShaderOutputType(Handle<crate::Expression>),
+     #[error("The payload type passed to `traceRay` must be a pointer")]
+     InvalidPayloadType,
+-    #[error("The payload type passed to `traceRay` must be a pointer with an address space of `ray_payload` or `incoming_ray_payload`, instead got {0:?}")]
++    #[error(
++        "The payload type passed to `traceRay` must be a pointer with an address space of `ray_payload` or `incoming_ray_payload`, instead got {0:?}"
++    )]
+     InvalidPayloadAddressSpace(crate::AddressSpace),
+     #[error("The payload type ({0:?}) passed to `traceRay` does not match the previous one {1:?}")]
+     MismatchedPayloadType(Handle<crate::Type>, Handle<crate::Type>),
+@@ -335,6 +357,62 @@ impl<'a> BlockContext<'a> {
      fn compare_types(&self, lhs: &TypeResolution, rhs: &TypeResolution) -> bool {
          crate::proc::compare_types(lhs, rhs, self.types)
      }
@@ -13261,7 +13339,7 @@ index a03564c00d..ad33585fe8 100644
  }
  
  impl super::Validator {
-@@ -360,7 +424,7 @@ impl super::Validator {
+@@ -360,7 +438,7 @@ impl super::Validator {
                      CallError::Argument { index, source }
                          .with_span_handle(expr, context.expressions)
                  })?;
@@ -13270,7 +13348,34 @@ index a03564c00d..ad33585fe8 100644
                  return Err(CallError::ArgumentType {
                      index,
                      required: arg.ty,
-@@ -812,6 +876,9 @@ impl super::Validator {
+@@ -388,7 +466,7 @@ impl super::Validator {
+                 }
+                 _ => {
+                     return Err(CallError::ExpressionMismatch(result)
+-                        .with_span_handle(expr, context.expressions))
++                        .with_span_handle(expr, context.expressions));
+                 }
+             }
+         } else if fun.result.is_some() {
+@@ -706,7 +784,7 @@ impl super::Validator {
+             _ => {
+                 return Err(SubgroupError::ResultTypeMismatch(result)
+                     .with_span_handle(result, context.expressions)
+-                    .into_other())
++                    .into_other());
+             }
+         }
+         Ok(())
+@@ -769,7 +847,7 @@ impl super::Validator {
+             _ => {
+                 return Err(SubgroupError::ResultTypeMismatch(result)
+                     .with_span_handle(result, context.expressions)
+-                    .into_other())
++                    .into_other());
+             }
+         }
+         Ok(())
+@@ -812,6 +890,9 @@ impl super::Validator {
                              | Ex::Math { .. }
                              | Ex::As { .. }
                              | Ex::ArrayLength(_)
@@ -13280,7 +13385,7 @@ index a03564c00d..ad33585fe8 100644
                              | Ex::RayQueryGetIntersection { .. }
                              | Ex::RayQueryVertexPositions { .. }
                              | Ex::CooperativeLoad { .. }
-@@ -834,6 +901,10 @@ impl super::Validator {
+@@ -834,6 +915,10 @@ impl super::Validator {
                      let info = self.validate_block(block, context)?;
                      stages &= info.stages;
                  }
@@ -13291,7 +13396,34 @@ index a03564c00d..ad33585fe8 100644
                  S::If {
                      condition,
                      ref accept,
-@@ -1057,7 +1128,9 @@ impl super::Validator {
+@@ -846,7 +931,7 @@ impl super::Validator {
+                         }) => {}
+                         _ => {
+                             return Err(FunctionError::InvalidIfType(condition)
+-                                .with_span_handle(condition, context.expressions))
++                                .with_span_handle(condition, context.expressions));
+                         }
+                     }
+                     stages &= self.validate_block(accept, context)?.stages;
+@@ -864,7 +949,7 @@ impl super::Validator {
+                         Some(crate::ScalarKind::Sint) => false,
+                         _ => {
+                             return Err(FunctionError::InvalidSwitchType(selector)
+-                                .with_span_handle(selector, context.expressions))
++                                .with_span_handle(selector, context.expressions));
+                         }
+                     };
+                     self.switch_values.clear();
+@@ -961,7 +1046,7 @@ impl super::Validator {
+                             }) => {}
+                             _ => {
+                                 return Err(FunctionError::InvalidIfType(condition)
+-                                    .with_span_handle(condition, context.expressions))
++                                    .with_span_handle(condition, context.expressions));
+                             }
+                         }
+                     }
+@@ -1057,10 +1142,12 @@ impl super::Validator {
                              | crate::Expression::AccessIndex { base, .. } => current = base,
                              crate::Expression::LocalVariable(_)
                              | crate::Expression::GlobalVariable(_)
@@ -13301,8 +13433,110 @@ index a03564c00d..ad33585fe8 100644
 +                            | crate::Expression::BufferArrayView { .. } => break,
                              _ => {
                                  return Err(FunctionError::InvalidStorePointer(current)
-                                     .with_span_handle(pointer, context.expressions))
-@@ -1812,8 +1885,17 @@ impl super::Validator {
+-                                    .with_span_handle(pointer, context.expressions))
++                                    .with_span_handle(pointer, context.expressions));
+                             }
+                         }
+                     }
+@@ -1158,7 +1245,7 @@ impl super::Validator {
+                             return Err(FunctionError::InvalidImageStore(
+                                 ExpressionError::ExpectedGlobalVariable,
+                             )
+-                            .with_span_handle(image, context.expressions))
++                            .with_span_handle(image, context.expressions));
+                         }
+                     };
+ 
+@@ -1257,7 +1344,7 @@ impl super::Validator {
+                         return Err(error.and_then(|error| {
+                             FunctionError::InvalidCall { function, error }
+                                 .with_span_static(span, "invalid function call")
+-                        }))
++                        }));
+                     }
+                 },
+                 S::Atomic {
+@@ -1290,7 +1377,7 @@ impl super::Validator {
+                                     return Err(FunctionError::InvalidImageAtomic(
+                                         ExpressionError::ExpectedGlobalVariable,
+                                     )
+-                                    .with_span_handle(image, context.expressions))
++                                    .with_span_handle(image, context.expressions));
+                                 }
+                             }
+                         }
+@@ -1298,7 +1385,7 @@ impl super::Validator {
+                             return Err(FunctionError::InvalidImageAtomic(
+                                 ExpressionError::ExpectedGlobalVariable,
+                             )
+-                            .with_span_handle(image, context.expressions))
++                            .with_span_handle(image, context.expressions));
+                         }
+                     };
+ 
+@@ -1444,7 +1531,7 @@ impl super::Validator {
+                             )
+                             .with_span()
+                             .with_handle(var.ty, context.types)
+-                            .with_handle(image, context.expressions))
++                            .with_handle(image, context.expressions));
+                         }
+                     };
+ 
+@@ -1468,7 +1555,7 @@ impl super::Validator {
+                         } => {}
+                         _ => {
+                             return Err(FunctionError::WorkgroupUniformLoadInvalidPointer(pointer)
+-                                .with_span_static(span, "WorkGroupUniformLoad"))
++                                .with_span_static(span, "WorkGroupUniformLoad"));
+                         }
+                     }
+                     self.emit_expression(result, context)?;
+@@ -1541,7 +1628,7 @@ impl super::Validator {
+                                     return Err(FunctionError::InvalidAccelerationStructure(
+                                         acceleration_structure,
+                                     )
+-                                    .with_span_static(span, "invalid acceleration structure"))
++                                    .with_span_static(span, "invalid acceleration structure"));
+                                 }
+                             }
+                             let desc_ty_given = context
+@@ -1566,7 +1653,7 @@ impl super::Validator {
+                                 }) => {}
+                                 _ => {
+                                     return Err(FunctionError::InvalidHitDistanceType(hit_t)
+-                                        .with_span_static(span, "invalid hit_t"))
++                                        .with_span_static(span, "invalid hit_t"));
+                                 }
+                             }
+                         }
+@@ -1709,7 +1796,7 @@ impl super::Validator {
+                                 return Err(FunctionError::InvalidAccelerationStructure(
+                                     acceleration_structure,
+                                 )
+-                                .with_span_handle(acceleration_structure, context.expressions))
++                                .with_span_handle(acceleration_structure, context.expressions));
+                             }
+                         }
+ 
+@@ -1724,14 +1811,14 @@ impl super::Validator {
+                                         return Err(FunctionError::InvalidPayloadAddressSpace(
+                                             space,
+                                         )
+-                                        .with_span_handle(payload, context.expressions))
++                                        .with_span_handle(payload, context.expressions));
+                                     }
+                                 }
+                                 base
+                             }
+                             _ => {
+                                 return Err(FunctionError::InvalidPayloadType
+-                                    .with_span_handle(payload, context.expressions))
++                                    .with_span_handle(payload, context.expressions));
+                             }
+                         };
+ 
+@@ -1812,8 +1899,17 @@ impl super::Validator {
          module: &crate::Module,
          mod_info: &ModuleInfo,
          entry_point: bool,
@@ -13322,7 +13556,7 @@ index a03564c00d..ad33585fe8 100644
  
          let local_expr_kind = crate::proc::ExpressionKindTracker::from_arena(&fun.expressions);
  
-@@ -1831,17 +1913,6 @@ impl super::Validator {
+@@ -1831,17 +1927,6 @@ impl super::Validator {
          }
  
          for (index, argument) in fun.arguments.iter().enumerate() {
@@ -13340,7 +13574,16 @@ index a03564c00d..ad33585fe8 100644
              // Check for the least informative error last.
              if !self.types[argument.ty.index()]
                  .flags
-@@ -1927,6 +1998,22 @@ impl super::Validator {
+@@ -1905,7 +1990,7 @@ impl super::Validator {
+                     Ok(stages) => info.available_stages &= stages,
+                     Err(source) => {
+                         return Err(FunctionError::Expression { handle, source }
+-                            .with_span_handle(handle, &fun.expressions))
++                            .with_span_handle(handle, &fun.expressions));
+                     }
+                 }
+             }
+@@ -1927,6 +2012,22 @@ impl super::Validator {
                  }
              }
          }
@@ -13365,9 +13608,24 @@ index a03564c00d..ad33585fe8 100644
      }
  }
 diff --git a/naga/src/valid/handles.rs b/naga/src/valid/handles.rs
-index 93af8a69df..d7e4f40e47 100644
+index 93af8a69df..17d06cecd9 100644
 --- a/naga/src/valid/handles.rs
 +++ b/naga/src/valid/handles.rs
+@@ -4,12 +4,12 @@ use core::{convert::TryInto, hash::Hash};
+ 
+ use super::{TypeError, ValidationError};
+ use crate::non_max_u32::NonMaxU32;
++use crate::{Arena, UniqueArena};
+ use crate::{
++    EntryPoint, Handle,
+     arena::{BadHandle, BadRangeError},
+     diagnostic_filter::DiagnosticFilterNode,
+-    EntryPoint, Handle,
+ };
+-use crate::{Arena, UniqueArena};
+ 
+ use alloc::string::ToString;
+ 
 @@ -218,7 +218,7 @@ impl super::Validator {
                  )?;
              }
@@ -13450,20 +13708,64 @@ index 93af8a69df..d7e4f40e47 100644
              crate::Statement::If {
                  condition,
                  ref accept,
+@@ -1033,12 +1075,14 @@ fn constant_deps() {
+         const_exprs.append(Expression::Constant(self_referential_const), nowhere);
+ 
+     for handle_and_expr in const_exprs.iter() {
+-        assert!(super::Validator::validate_const_expression_handles(
+-            handle_and_expr,
+-            &constants,
+-            &overrides,
+-        )
+-        .is_err());
++        assert!(
++            super::Validator::validate_const_expression_handles(
++                handle_and_expr,
++                &constants,
++                &overrides,
++            )
++            .is_err()
++        );
+     }
+ }
+ 
 diff --git a/naga/src/valid/interface.rs b/naga/src/valid/interface.rs
-index 98924cbc5c..404a4212ce 100644
+index 98924cbc5c..e25ee5244d 100644
 --- a/naga/src/valid/interface.rs
 +++ b/naga/src/valid/interface.rs
-@@ -16,6 +16,8 @@ const MAX_WORKGROUP_SIZE: u32 = 0x4000;
+@@ -3,8 +3,8 @@ use alloc::vec::Vec;
+ use bit_set::BitSet;
+ 
+ use super::{
+-    analyzer::{FunctionInfo, GlobalUse},
+     Capabilities, Disalignment, FunctionError, ImmediateError, ModuleInfo,
++    analyzer::{FunctionInfo, GlobalUse},
+ };
+ use crate::arena::{Handle, UniqueArena};
+ use crate::span::{AddSpan as _, MapErrWithSpan as _, SpanProvider as _, WithSpan};
+@@ -16,6 +16,10 @@ const MAX_WORKGROUP_SIZE: u32 = 0x4000;
  pub enum GlobalVariableError {
      #[error("Usage isn't compatible with address space {0:?}")]
      InvalidUsage(crate::AddressSpace),
-+    #[error("Atomic types may only be instantiated in `workgroup` or read-write `storage` address space, not `{0:?}`")]
++    #[error(
++        "Atomic types may only be instantiated in `workgroup` or read-write `storage` address space, not `{0:?}`"
++    )]
 +    InvalidAtomicAddressSpace(crate::AddressSpace),
      #[error("Type isn't compatible with address space {0:?}")]
      InvalidType(crate::AddressSpace),
      #[error("Type {0:?} isn't compatible with binding arrays")]
-@@ -55,6 +57,19 @@ pub enum GlobalVariableError {
+@@ -47,7 +51,9 @@ pub enum GlobalVariableError {
+     InvalidImmediateType(#[source] ImmediateError),
+     #[error("Task payload must not be zero-sized")]
+     ZeroSizedTaskPayload,
+-    #[error("Memory decorations (`@coherent`, `@volatile`) are only valid for variables in the `storage` address space")]
++    #[error(
++        "Memory decorations (`@coherent`, `@volatile`) are only valid for variables in the `storage` address space"
++    )]
+     InvalidMemoryDecorationsAddressSpace,
+     #[error("`@coherent` requires the MEMORY_DECORATION_COHERENT capability")]
+     CoherentNotSupported,
+@@ -55,6 +61,19 @@ pub enum GlobalVariableError {
      VolatileNotSupported,
  }
  
@@ -13483,7 +13785,90 @@ index 98924cbc5c..404a4212ce 100644
  #[derive(Clone, Debug, thiserror::Error)]
  #[cfg_attr(test, derive(PartialEq))]
  pub enum VaryingError {
-@@ -389,6 +404,10 @@ impl VaryingContext<'_> {
+@@ -96,7 +115,9 @@ pub enum VaryingError {
+     InvalidInputAttributeInStage(&'static str, crate::ShaderStage),
+     #[error("The attribute {0:?} is not valid for stage {1:?}")]
+     InvalidAttributeInStage(&'static str, crate::ShaderStage),
+-    #[error("`@blend_src` can only be used at location 0, indices 0 and 1. Found `@location({location}) @blend_src({blend_src})`.")]
++    #[error(
++        "`@blend_src` can only be used at location 0, indices 0 and 1. Found `@location({location}) @blend_src({blend_src})`."
++    )]
+     InvalidBlendSrcIndex { location: u32, blend_src: u32 },
+     #[error(
+         "`@blend_src` structure must specify two sources. \
+@@ -104,20 +125,30 @@ pub enum VaryingError {
+         absent_blend_src = if *present_blend_src == 0 { 1 } else { 0 },
+     )]
+     IncompleteBlendSrcUsage { present_blend_src: u32 },
+-    #[error("Structure using `@blend_src` may not specify `@location` on any other members. Found a binding at `@location({location})`.")]
++    #[error(
++        "Structure using `@blend_src` may not specify `@location` on any other members. Found a binding at `@location({location})`."
++    )]
+     InvalidBlendSrcWithOtherBindings { location: u32 },
+-    #[error("Both `@blend_src` structure members must have the same type. `blend_src(0)` has type {blend_src_0_type:?} and `blend_src(1)` has type {blend_src_1_type:?}.")]
++    #[error(
++        "Both `@blend_src` structure members must have the same type. `blend_src(0)` has type {blend_src_0_type:?} and `blend_src(1)` has type {blend_src_1_type:?}."
++    )]
+     BlendSrcOutputTypeMismatch {
+         blend_src_0_type: Handle<crate::Type>,
+         blend_src_1_type: Handle<crate::Type>,
+     },
+     #[error("`@blend_src` can only be used on struct members, not directly on entry point I/O")]
+     BlendSrcNotOnStructMember,
+-    #[error("Workgroup size is multi dimensional, `@builtin(subgroup_id)` and `@builtin(subgroup_invocation_id)` are not supported.")]
++    #[error(
++        "Workgroup size is multi dimensional, `@builtin(subgroup_id)` and `@builtin(subgroup_invocation_id)` are not supported."
++    )]
+     InvalidMultiDimensionalSubgroupBuiltIn,
+-    #[error("The `@per_primitive` attribute can only be used in fragment shader inputs or mesh shader primitive outputs")]
++    #[error(
++        "The `@per_primitive` attribute can only be used in fragment shader inputs or mesh shader primitive outputs"
++    )]
+     InvalidPerPrimitive,
+-    #[error("Non-builtin members of a mesh primitive output struct must be decorated with `@per_primitive`")]
++    #[error(
++        "Non-builtin members of a mesh primitive output struct must be decorated with `@per_primitive`"
++    )]
+     MissingPerPrimitive,
+     #[error("Per vertex fragment inputs must be an array of length 3.")]
+     PerVertexNotArrayOfThree,
+@@ -173,7 +204,9 @@ pub enum EntryPointError {
+         "Mesh shader output variable must be a struct with fields that are all allowed builtins"
+     )]
+     BadMeshOutputVariableType,
+-    #[error("Mesh shader output variable fields must have types that are in accordance with the mesh shader spec")]
++    #[error(
++        "Mesh shader output variable fields must have types that are in accordance with the mesh shader spec"
++    )]
+     BadMeshOutputVariableField,
+     #[error("Mesh shader entry point cannot have a return type")]
+     UnexpectedMeshShaderEntryResult,
+@@ -181,15 +214,21 @@ pub enum EntryPointError {
+         "Mesh output type must be a user-defined struct with fields in alignment with the mesh shader spec"
+     )]
+     InvalidMeshOutputType,
+-    #[error("Mesh primitive outputs must have exactly one of `@builtin(triangle_indices)`, `@builtin(line_indices)`, or `@builtin(point_index)`")]
++    #[error(
++        "Mesh primitive outputs must have exactly one of `@builtin(triangle_indices)`, `@builtin(line_indices)`, or `@builtin(point_index)`"
++    )]
+     InvalidMeshPrimitiveOutputType,
+     #[error("Mesh output global variable must live in the workgroup address space")]
+     WrongMeshOutputAddressSpace,
+     #[error("Task payload must be at least 4 bytes, but is {0} bytes")]
+     TaskPayloadTooSmall(u32),
+-    #[error("Only the `ray_generation`, `closest_hit`, and `any_hit` shader stages can access a global variable in the `ray_payload` address space")]
++    #[error(
++        "Only the `ray_generation`, `closest_hit`, and `any_hit` shader stages can access a global variable in the `ray_payload` address space"
++    )]
+     RayPayloadInInvalidStage(crate::ShaderStage),
+-    #[error("Only the `closest_hit`, `any_hit`, and `miss` shader stages can access a global variable in the `incoming_ray_payload` address space")]
++    #[error(
++        "Only the `closest_hit`, `any_hit`, and `miss` shader stages can access a global variable in the `incoming_ray_payload` address space"
++    )]
+     IncomingRayPayloadInInvalidStage(crate::ShaderStage),
+ }
+ 
+@@ -389,6 +428,10 @@ impl VaryingContext<'_> {
                          self.stage.compute_like() && !self.output,
                          *ty_inner == Ti::Scalar(crate::Scalar::U32),
                      ),
@@ -13494,7 +13879,7 @@ index 98924cbc5c..404a4212ce 100644
                      Bi::GlobalInvocationId
                      | Bi::LocalInvocationId
                      | Bi::WorkGroupId
-@@ -987,7 +1006,20 @@ impl super::Validator {
+@@ -987,11 +1030,24 @@ impl super::Validator {
              },
              _ => var.ty,
          };
@@ -13515,7 +13900,12 @@ index 98924cbc5c..404a4212ce 100644
  
          let (required_type_flags, is_resource) = match var.space {
              crate::AddressSpace::Function => {
-@@ -1007,7 +1039,11 @@ impl super::Validator {
+-                return Err(GlobalVariableError::InvalidUsage(var.space))
++                return Err(GlobalVariableError::InvalidUsage(var.space));
+             }
+             crate::AddressSpace::Storage { access } => {
+                 if let Err((ty_handle, disalignment)) = type_info.storage_layout {
+@@ -1007,7 +1063,11 @@ impl super::Validator {
                      return Err(GlobalVariableError::StorageAddressSpaceWriteOnlyNotSupported);
                  }
                  (
@@ -13528,7 +13918,7 @@ index 98924cbc5c..404a4212ce 100644
                      true,
                  )
              }
-@@ -1022,11 +1058,15 @@ impl super::Validator {
+@@ -1022,11 +1082,15 @@ impl super::Validator {
                      }
                  }
                  (
@@ -13549,7 +13939,7 @@ index 98924cbc5c..404a4212ce 100644
                      true,
                  )
              }
-@@ -1068,7 +1108,14 @@ impl super::Validator {
+@@ -1068,7 +1132,14 @@ impl super::Validator {
                  TypeFlags::CONSTRUCTIBLE | TypeFlags::CREATION_RESOLVED,
                  false,
              ),
@@ -13565,7 +13955,7 @@ index 98924cbc5c..404a4212ce 100644
              crate::AddressSpace::TaskPayload => {
                  if !self.capabilities.contains(Capabilities::MESH_SHADER) {
                      return Err(GlobalVariableError::UnsupportedCapability(
-@@ -1294,8 +1341,8 @@ impl super::Validator {
+@@ -1294,8 +1365,8 @@ impl super::Validator {
              (_, _) => {}
          }
  
@@ -13577,9 +13967,30 @@ index 98924cbc5c..404a4212ce 100644
  
          // Validate the task shader payload.
 diff --git a/naga/src/valid/mod.rs b/naga/src/valid/mod.rs
-index d772bf04f9..c5f811f51a 100644
+index d772bf04f9..361988d1c8 100644
 --- a/naga/src/valid/mod.rs
 +++ b/naga/src/valid/mod.rs
+@@ -16,9 +16,9 @@ use core::ops;
+ use bit_set::BitSet;
+ 
+ use crate::{
++    FastHashSet,
+     arena::{Handle, HandleSet},
+     proc::{ExpressionKindTracker, LayoutError, Layouter, TypeResolution},
+-    FastHashSet,
+ };
+ 
+ //TODO: analyze the model at the same time as we validate it,
+@@ -27,8 +27,8 @@ use crate::{
+ use crate::span::{AddSpan as _, WithSpan};
+ pub use analyzer::{ExpressionInfo, FunctionInfo, GlobalUse, Uniformity, UniformityRequirements};
+ pub use compose::ComposeError;
+-pub use expression::{check_literal_value, LiteralError};
+ pub use expression::{ConstExpressionError, ExpressionError};
++pub use expression::{LiteralError, check_literal_value};
+ pub use function::{CallError, FunctionError, LocalVariableError, SubgroupError};
+ pub use interface::{EntryPointError, GlobalVariableError, VaryingError};
+ pub use r#type::{Disalignment, ImmediateError, TypeError, TypeFlags, WidthError};
 @@ -214,6 +214,10 @@ bitflags::bitflags! {
          const MEMORY_DECORATION_COHERENT = 1 << 41;
          /// Support for the `@volatile` memory decoration on storage buffers.
@@ -13622,21 +14033,180 @@ index d772bf04f9..c5f811f51a 100644
              entry_points: Vec::with_capacity(module.entry_points.len()),
              const_expression_types: vec![placeholder; module.global_expressions.len()]
                  .into_boxed_slice(),
-@@ -848,8 +862,11 @@ impl Validator {
+@@ -847,9 +861,36 @@ impl Validator {
+                 })?;
          }
  
++        let mut buffer_view_argument_requirements = Vec::with_capacity(module.functions.len());
          for (handle, fun) in module.functions.iter() {
 -            match self.validate_function(fun, module, &mod_info, false) {
 -                Ok(info) => mod_info.functions.push(info),
 +            match self.validate_function(fun, module, &mod_info, false, None) {
 +                Ok((info, subgroup_info)) => {
++                    match collect_buffer_view_argument_requirements(
++                        fun,
++                        module,
++                        &info,
++                        &buffer_view_argument_requirements,
++                    ) {
++                        Ok(requirements) => buffer_view_argument_requirements.push(requirements),
++                        Err(expression) => {
++                            let source = FunctionError::Expression {
++                                handle: expression,
++                                source: ExpressionError::BufferViewOutOfBounds(expression),
++                            }
++                            .with_span_handle(expression, &fun.expressions);
++                            return Err(source.and_then(|source| {
++                                ValidationError::Function {
++                                    handle,
++                                    name: fun.name.clone().unwrap_or_default(),
++                                    source,
++                                }
++                                .with_span_handle(handle, &module.functions)
++                            }));
++                        }
++                    }
 +                    mod_info.functions.push(info);
 +                    mod_info.subgroup_functions.push(subgroup_info);
 +                }
                  Err(error) => {
                      return Err(error.and_then(|source| {
                          ValidationError::Function {
-@@ -904,3 +921,57 @@ fn validate_atomic_compare_exchange_struct(
+@@ -858,7 +899,7 @@ impl Validator {
+                             source,
+                         }
+                         .with_span_handle(handle, &module.functions)
+-                    }))
++                    }));
+                 }
+             }
+         }
+@@ -893,6 +934,124 @@ impl Validator {
+     }
+ }
+ 
++fn collect_buffer_view_argument_requirements(
++    function: &crate::Function,
++    module: &crate::Module,
++    info: &FunctionInfo,
++    callee_requirements: &[Vec<u32>],
++) -> Result<Vec<u32>, Handle<crate::Expression>> {
++    let mut requirements = vec![0; function.arguments.len()];
++    let expression_kinds = ExpressionKindTracker::from_arena(&function.expressions);
++
++    for (_, expression) in function.expressions.iter() {
++        let crate::Expression::BufferView {
++            pointer,
++            offset,
++            base,
++        } = *expression
++        else {
++            continue;
++        };
++        let crate::Expression::FunctionArgument(argument_index) = function.expressions[pointer]
++        else {
++            continue;
++        };
++        if !expression_kinds.is_const(offset) {
++            continue;
++        }
++        let Ok(offset) = module
++            .to_ctx()
++            .get_const_val_from::<u32, _>(offset, &function.expressions)
++        else {
++            continue;
++        };
++        let min_type_size = module.types[base]
++            .inner
++            .try_size(module.to_ctx())
++            .unwrap_or(0);
++        let required_size = offset.checked_add(min_type_size).unwrap_or(u32::MAX);
++        if let Some(requirement) = requirements.get_mut(argument_index as usize) {
++            *requirement = (*requirement).max(required_size);
++        }
++    }
++
++    fn visit_calls(
++        block: &crate::Block,
++        visitor: &mut impl FnMut(
++            Handle<crate::Function>,
++            &[Handle<crate::Expression>],
++        ) -> Result<(), Handle<crate::Expression>>,
++    ) -> Result<(), Handle<crate::Expression>> {
++        for statement in block {
++            match statement {
++                crate::Statement::Call {
++                    function,
++                    arguments,
++                    ..
++                } => visitor(*function, arguments)?,
++                crate::Statement::Block(block) => visit_calls(block, visitor)?,
++                crate::Statement::If { accept, reject, .. } => {
++                    visit_calls(accept, visitor)?;
++                    visit_calls(reject, visitor)?;
++                }
++                crate::Statement::Switch { cases, .. } => {
++                    for case in cases {
++                        visit_calls(&case.body, visitor)?;
++                    }
++                }
++                crate::Statement::Loop {
++                    body, continuing, ..
++                } => {
++                    visit_calls(body, visitor)?;
++                    visit_calls(continuing, visitor)?;
++                }
++                _ => {}
++            }
++        }
++        Ok(())
++    }
++
++    visit_calls(&function.body, &mut |callee, arguments| {
++        let Some(callee_requirements) = callee_requirements.get(callee.index()) else {
++            return Ok(());
++        };
++        for (argument_index, &required_size) in callee_requirements.iter().enumerate() {
++            if required_size == 0 {
++                continue;
++            }
++            let Some(&argument) = arguments.get(argument_index) else {
++                continue;
++            };
++            if let crate::Expression::FunctionArgument(caller_argument) =
++                function.expressions[argument]
++            {
++                if let Some(requirement) = requirements.get_mut(caller_argument as usize) {
++                    *requirement = (*requirement).max(required_size);
++                }
++                continue;
++            }
++
++            let inner = info[argument].ty.inner_with(&module.types);
++            let crate::TypeInner::Pointer { base, .. } = *inner else {
++                continue;
++            };
++            let crate::TypeInner::Buffer { size, .. } = module.types[base].inner else {
++                continue;
++            };
++            if matches!(
++                size.resolve(module.to_ctx()),
++                Ok(crate::proc::IndexableLength::Known(buffer_size))
++                    if buffer_size < required_size
++            ) {
++                return Err(argument);
++            }
++        }
++        Ok(())
++    })?;
++
++    Ok(requirements)
++}
++
+ fn validate_atomic_compare_exchange_struct(
+     types: &crate::UniqueArena<crate::Type>,
+     members: &[crate::StructMember],
+@@ -904,3 +1063,57 @@ fn validate_atomic_compare_exchange_struct(
          && members[1].name.as_deref() == Some("exchanged")
          && types[members[1].ty].inner == crate::TypeInner::Scalar(crate::Scalar::BOOL)
  }
@@ -13695,19 +14265,32 @@ index d772bf04f9..c5f811f51a 100644
 +    }
 +}
 diff --git a/naga/src/valid/type.rs b/naga/src/valid/type.rs
-index b78a18c51b..6fd956b0c1 100644
+index b78a18c51b..9cd72a9382 100644
 --- a/naga/src/valid/type.rs
 +++ b/naga/src/valid/type.rs
-@@ -118,6 +118,8 @@ pub enum TypeError {
+@@ -86,7 +86,9 @@ pub enum Disalignment {
+     ArrayStride { stride: u32, alignment: Alignment },
+     #[error("The struct span {span}, is not a multiple of the required alignment {alignment}")]
+     StructSpan { span: u32, alignment: Alignment },
+-    #[error("The struct member[{index}] offset {offset} is not a multiple of the required alignment {alignment}")]
++    #[error(
++        "The struct member[{index}] offset {offset} is not a multiple of the required alignment {alignment}"
++    )]
+     MemberOffset {
+         index: u32,
+         offset: u32,
+@@ -118,6 +120,10 @@ pub enum TypeError {
          base: Handle<crate::Type>,
          space: crate::AddressSpace,
      },
-+    #[error("Atomic types may only be pointed to in the `workgroup` or read-write `storage` address space, not `{0:?}`")]
++    #[error(
++        "Atomic types may only be pointed to in the `workgroup` or read-write `storage` address space, not `{0:?}`"
++    )]
 +    InvalidAtomicPointerAddressSpace(crate::AddressSpace),
      #[error("Expected data type, found {0:?}")]
      InvalidData(Handle<crate::Type>),
      #[error("Base type {0:?} for the array is invalid")]
-@@ -223,19 +225,12 @@ fn check_member_layout(
+@@ -223,19 +229,12 @@ fn check_member_layout(
  /// user-defined function, return `TypeFlags::ARGUMENT`. Otherwise, return
  /// `TypeFlags::empty()`.
  ///
@@ -13732,7 +14315,7 @@ index b78a18c51b..6fd956b0c1 100644
  }
  
  #[derive(Clone, Debug)]
-@@ -288,7 +283,7 @@ impl super::Validator {
+@@ -288,7 +287,7 @@ impl super::Validator {
          &self,
          scalar: crate::Scalar,
      ) -> Result<ImmediateCompatibility, WidthError> {
@@ -13741,7 +14324,7 @@ index b78a18c51b..6fd956b0c1 100644
          let good = match scalar.kind {
              crate::ScalarKind::Bool => scalar.width == crate::BOOL_WIDTH,
              crate::ScalarKind::Float => match scalar.width {
-@@ -309,8 +304,6 @@ impl super::Validator {
+@@ -309,8 +308,6 @@ impl super::Validator {
                          });
                      }
  
@@ -13750,7 +14333,7 @@ index b78a18c51b..6fd956b0c1 100644
                      true
                  }
                  _ => scalar.width == 4,
-@@ -491,8 +484,21 @@ impl super::Validator {
+@@ -491,8 +488,21 @@ impl super::Validator {
              Ti::Pointer { base, space } => {
                  use crate::AddressSpace as As;
  
@@ -13773,7 +14356,7 @@ index b78a18c51b..6fd956b0c1 100644
                      return Err(TypeError::InvalidPointerBase(base));
                  }
  
-@@ -507,7 +513,7 @@ impl super::Validator {
+@@ -507,7 +517,7 @@ impl super::Validator {
                  //
                  // which would otherwise be permitted, but uncallable. (They
                  // may also present difficulties in code generation).
@@ -13782,7 +14365,7 @@ index b78a18c51b..6fd956b0c1 100644
                      match space {
                          As::Storage { .. } => {}
                          _ => {
-@@ -584,9 +590,16 @@ impl super::Validator {
+@@ -584,9 +594,16 @@ impl super::Validator {
                  let general_alignment = base_layout.alignment;
                  let uniform_layout = match base_info.uniform_layout {
                      Ok(base_alignment) => {
@@ -13802,7 +14385,7 @@ index b78a18c51b..6fd956b0c1 100644
                          if alignment.is_aligned(stride) {
                              Ok(alignment)
                          } else {
-@@ -660,7 +673,14 @@ impl super::Validator {
+@@ -660,7 +677,14 @@ impl super::Validator {
                          | TypeFlags::CREATION_RESOLVED,
                      Alignment::ONE,
                  );
@@ -13818,7 +14401,7 @@ index b78a18c51b..6fd956b0c1 100644
  
                  let mut min_offset = 0;
                  let mut prev_struct_data: Option<(u32, u32)> = None;
-@@ -771,20 +791,22 @@ impl super::Validator {
+@@ -771,20 +795,22 @@ impl super::Validator {
                      // Validate rule: If a structure member itself has a structure type S,
                      // then the number of bytes between the start of that member and
                      // the start of any following member must be at least roundUp(16, SizeOf(S)).
@@ -13854,7 +14437,7 @@ index b78a18c51b..6fd956b0c1 100644
  
                      prev_struct_data = match gctx.types[member.ty].inner {
                          crate::TypeInner::Struct { span, .. } => Some((span, member.offset)),
-@@ -965,6 +987,26 @@ impl super::Validator {
+@@ -965,6 +991,26 @@ impl super::Validator {
  
                  TypeInfo::new(base_info.flags & type_info_mask, Alignment::ONE)
              }
