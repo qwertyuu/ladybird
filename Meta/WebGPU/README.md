@@ -142,7 +142,12 @@ workgroup-buffer identifier.
 
 `naga-29.0.4-unrestricted-pointer-parameters.patch` makes this WGSL feature
 reproducible against Naga 29.0.4. Apply it from the Naga crate root used by the
-matching wgpu checkout. It implements the extension directive and removes the
-Function/Private-only restriction on function pointer parameters while keeping
-the existing pointer type validation. Naga's WGSL-enabled library tests pass
-106/106 with the patch.
+matching wgpu checkout with:
+
+```sh
+git apply --unidiff-zero naga-29.0.4-unrestricted-pointer-parameters.patch
+```
+
+It implements the extension directive and removes the Function/Private-only
+restriction on function pointer parameters while keeping the existing pointer
+type validation. Naga's WGSL-enabled library tests pass 106/106 with the patch.
