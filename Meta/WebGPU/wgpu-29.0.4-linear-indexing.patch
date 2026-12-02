@@ -1224,7 +1224,7 @@ index 6e86ee360e..fda1dcdf03 100644
                  condition,
                  mut accept,
 diff --git a/naga/src/back/spv/block.rs b/naga/src/back/spv/block.rs
-index f83d8920e2..1d6fa5d7ee 100644
+index f83d8920e2..9df304f3ee 100644
 --- a/naga/src/back/spv/block.rs
 +++ b/naga/src/back/spv/block.rs
 @@ -104,6 +104,324 @@ enum ExpressionPointer {
@@ -1814,7 +1814,7 @@ index f83d8920e2..1d6fa5d7ee 100644
 +        }
 +    }
 +
-+    fn write_buffer_length_for_pointer(
++    pub(super) fn write_buffer_length_for_pointer(
 +        &mut self,
 +        pointer: Handle<crate::Expression>,
 +        block: &mut Block,
@@ -4336,10 +4336,10 @@ index f83d8920e2..1d6fa5d7ee 100644
                  }
                  Statement::RayPipelineFunction(_) => unreachable!(),
 diff --git a/naga/src/back/spv/index.rs b/naga/src/back/spv/index.rs
-index 81f50b44d2..bb3a12654f 100644
+index 81f50b44d2..0b7f0ee407 100644
 --- a/naga/src/back/spv/index.rs
 +++ b/naga/src/back/spv/index.rs
-@@ -91,6 +91,106 @@ impl BlockContext<'_> {
+@@ -91,6 +91,222 @@ impl BlockContext<'_> {
          array: Handle<crate::Expression>,
          block: &mut Block,
      ) -> Result<Word, Error> {
@@ -4350,10 +4350,19 @@ index 81f50b44d2..bb3a12654f 100644
 +        let mut current = array;
 +        let mut array_offset = 0u32;
 +        let mut view_size = None;
++        let mut buffer_view = None;
 +        loop {
 +            match self.ir_function.expressions[current] {
 +                crate::Expression::BufferArrayView { size, .. } => {
 +                    view_size = Some(size);
++                    break;
++                }
++                crate::Expression::BufferView {
++                    pointer,
++                    offset,
++                    base,
++                } => {
++                    buffer_view = Some((pointer, offset, base));
 +                    break;
 +                }
 +                crate::Expression::AccessIndex { base, index } => {
@@ -4443,10 +4452,117 @@ index 81f50b44d2..bb3a12654f 100644
 +            return Ok(length);
 +        }
 +
++        if let Some((pointer, offset, view_base)) = buffer_view {
++            let crate::TypeInner::Pointer { base, .. } =
++                self.fun_info[array].ty.inner_with(&self.ir_module.types)
++            else {
++                return Err(Error::Validation(
++                    "bufferView arrayLength argument is not a pointer",
++                ));
++            };
++            let crate::TypeInner::Array {
++                size: crate::ArraySize::Dynamic,
++                stride,
++                ..
++            } = self.ir_module.types[*base].inner
++            else {
++                return Err(Error::Validation(
++                    "bufferView arrayLength requires a dynamic array",
++                ));
++            };
++
++            let mut layouter = crate::proc::Layouter::default();
++            layouter
++                .update(self.ir_module.to_ctx())
++                .map_err(|_| Error::Validation("failed to compute bufferView alignment"))?;
++            let layout_alignment = layouter[view_base].alignment;
++            let view_alignment = if layout_alignment == crate::proc::Alignment::SIXTEEN {
++                16
++            } else if layout_alignment == crate::proc::Alignment::EIGHT {
++                8
++            } else if layout_alignment == crate::proc::Alignment::FOUR {
++                4
++            } else if layout_alignment == crate::proc::Alignment::TWO {
++                2
++            } else {
++                1
++            };
++
++            let offset_ty = self.fun_info[offset].ty.inner_with(&self.ir_module.types);
++            let offset_scalar = match *offset_ty {
++                crate::TypeInner::Scalar(scalar)
++                    if scalar.width == 4
++                        && matches!(
++                            scalar.kind,
++                            crate::ScalarKind::Uint | crate::ScalarKind::Sint
++                        ) => scalar,
++                _ => {
++                    return Err(Error::Validation(
++                        "bufferView byte offset must be a 32-bit integer",
++                    ));
++                }
++            };
++            let mut offset_id = self.cached[offset];
++            if offset_scalar.kind == crate::ScalarKind::Sint {
++                let converted = self.gen_id();
++                block.body.push(Instruction::unary(
++                    spirv::Op::Bitcast,
++                    self.writer.get_u32_type_id(),
++                    converted,
++                    offset_id,
++                ));
++                offset_id = converted;
++            }
++            let aligned_offset = self.gen_id();
++            let offset_mask = self
++                .writer
++                .get_constant_scalar(crate::Literal::U32(!(view_alignment - 1)));
++            block.body.push(Instruction::binary(
++                spirv::Op::BitwiseAnd,
++                self.writer.get_u32_type_id(),
++                aligned_offset,
++                offset_id,
++                offset_mask,
++            ));
++
++            let buffer_size = self.write_buffer_length_for_pointer(pointer, block)?;
++            let fixed_offset = self
++                .writer
++                .get_constant_scalar(crate::Literal::U32(array_offset));
++            let remaining = self.gen_id();
++            block.body.push(Instruction::binary(
++                spirv::Op::ISub,
++                self.writer.get_u32_type_id(),
++                remaining,
++                buffer_size,
++                aligned_offset,
++            ));
++            let available = self.gen_id();
++            block.body.push(Instruction::binary(
++                spirv::Op::ISub,
++                self.writer.get_u32_type_id(),
++                available,
++                remaining,
++                fixed_offset,
++            ));
++            let length = self.gen_id();
++            let stride_id = self
++                .writer
++                .get_constant_scalar(crate::Literal::U32(stride));
++            block.body.push(Instruction::binary(
++                spirv::Op::UDiv,
++                self.writer.get_u32_type_id(),
++                length,
++                available,
++                stride_id,
++            ));
++            return Ok(length);
++        }
++
          // The index into the binding array, if any.
          let binding_array_index_id: Option<Word>;
  
-@@ -598,3 +698,4 @@ impl BlockContext<'_> {
+@@ -598,3 +814,4 @@ impl BlockContext<'_> {
          Ok(result_id)
      }
  }
