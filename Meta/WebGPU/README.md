@@ -243,11 +243,12 @@ coverage are complete; this prevents the partial `buffer`/`bufferLength`
 support from claiming the full extension.
 
 The first SPIR-V buffer-view access path now handles a direct global fixed-size
-buffer, a `u32` view, and literal or dynamic `i32`/`u32` byte offsets. Dynamic
-offsets are aligned down and guarded against fixed-buffer bounds. The Naga
-validator now accepts read/write access through a view and counts all view
-operands during uniformity analysis. Tests write SPIR-V, read it back, and
-validate the resulting modules; five focused `buffer_view` tests pass,
-including dynamic read/write and offset-overflow cases. Other view types,
-function parameters, nested pointer provenance, `bufferArrayView`, and full
-WebGPU CTS coverage remain outstanding.
+buffer, a `u32` view, and indexed fixed arrays of `u32`, with literal or dynamic
+`i32`/`u32` byte offsets. Dynamic offsets are aligned down and guarded against
+fixed-buffer bounds; array element indices are combined with the view offset.
+The Naga validator accepts read/write access through a view and counts all view
+operands during uniformity analysis. Six focused tests write SPIR-V, read it
+back, and validate the resulting modules, including dynamic nested array
+read/write and offset-overflow cases. Other view element types, function
+parameters, deeper pointer provenance, `bufferArrayView`, and full WebGPU CTS
+coverage remain outstanding.

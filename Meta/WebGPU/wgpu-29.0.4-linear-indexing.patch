@@ -1224,7 +1224,7 @@ index 6e86ee360e..fda1dcdf03 100644
                  condition,
                  mut accept,
 diff --git a/naga/src/back/spv/block.rs b/naga/src/back/spv/block.rs
-index f83d8920e2..956f9348f9 100644
+index f83d8920e2..0e1ab7ba4e 100644
 --- a/naga/src/back/spv/block.rs
 +++ b/naga/src/back/spv/block.rs
 @@ -278,6 +278,56 @@ impl Writer {
@@ -1317,7 +1317,7 @@ index f83d8920e2..956f9348f9 100644
              crate::Expression::RayQueryGetIntersection { query, committed } => {
                  let query_id = self.cached[query];
                  let init_tracker_id = *self
-@@ -2618,6 +2685,155 @@ impl BlockContext<'_> {
+@@ -2618,6 +2685,206 @@ impl BlockContext<'_> {
                  crate::Expression::FunctionArgument(index) => {
                      break self.function.parameter_id(index);
                  }
@@ -1333,6 +1333,48 @@ index f83d8920e2..956f9348f9 100644
 +                            width: 4,
 +                        })
 +                    );
++                    let u32_array = match self.ir_module.types[base].inner {
++                        crate::TypeInner::Array {
++                            base: element,
++                            size: crate::ArraySize::Constant(count),
++                            stride,
++                        } if stride == 4
++                            && matches!(
++                                self.ir_module.types[element].inner,
++                                crate::TypeInner::Scalar(crate::Scalar {
++                                    kind: crate::ScalarKind::Uint,
++                                    width: 4,
++                                })
++                            ) => Some(count.get()),
++                        _ => None,
++                    };
++                    let view_byte_size = if is_u32 {
++                        4
++                    } else if let Some(count) = u32_array {
++                        count.checked_mul(4).ok_or(Error::Validation(
++                            "bufferView array size overflows the byte address space",
++                        ))?
++                    } else {
++                        return Err(Error::FeatureNotImplemented(
++                            "bufferView currently supports u32 and fixed arrays of u32",
++                        ));
++                    };
++
++                    let array_element_index = if u32_array.is_some() {
++                        if self.temp_list.len() != 1 {
++                            return Err(Error::FeatureNotImplemented(
++                                "bufferView array must be indexed once before loading",
++                            ));
++                        }
++                        Some(self.temp_list.pop().unwrap())
++                    } else {
++                        if !self.temp_list.is_empty() {
++                            return Err(Error::FeatureNotImplemented(
++                                "nested access through a scalar bufferView",
++                            ));
++                        }
++                        None
++                    };
 +                    let crate::Expression::GlobalVariable(variable) =
 +                        self.ir_function.expressions[pointer]
 +                    else {
@@ -1349,17 +1391,16 @@ index f83d8920e2..956f9348f9 100644
 +                            "bufferView of an unsized or override-sized buffer",
 +                        ));
 +                    };
-+                    if !is_u32 {
++                    if view_byte_size > buffer_bytes.get() {
 +                        return Err(Error::FeatureNotImplemented(
-+                            "bufferView currently supports u32 views",
++                            "bufferView is larger than its fixed-size buffer",
 +                        ));
 +                    }
-+
 +                    // `GlobalVariable::access_id` already points through the
 +                    // wrapper block's member zero, so only index the word array.
-+                    match self.ir_function.expressions[offset] {
++                    let view_word_index = match self.ir_function.expressions[offset] {
 +                        crate::Expression::Literal(crate::Literal::U32(byte_offset)) => {
-+                            let end_offset = byte_offset.checked_add(4);
++                            let end_offset = byte_offset.checked_add(view_byte_size);
 +                            if byte_offset % 4 != 0
 +                                || end_offset.is_none_or(|end| end > buffer_bytes.get())
 +                            {
@@ -1367,8 +1408,7 @@ index f83d8920e2..956f9348f9 100644
 +                                    "bufferView requires an in-bounds, aligned u32 view",
 +                                ));
 +                            }
-+                            self.temp_list
-+                                .push(self.writer.get_index_constant(byte_offset / 4));
++                            self.writer.get_index_constant(byte_offset / 4)
 +                        }
 +                        crate::Expression::Literal(crate::Literal::I32(signed_offset)) => {
 +                            let Ok(byte_offset) = u32::try_from(signed_offset) else {
@@ -1376,7 +1416,7 @@ index f83d8920e2..956f9348f9 100644
 +                                    "bufferView constant byte offset must be non-negative",
 +                                ));
 +                            };
-+                            let end_offset = byte_offset.checked_add(4);
++                            let end_offset = byte_offset.checked_add(view_byte_size);
 +                            if byte_offset % 4 != 0
 +                                || end_offset.is_none_or(|end| end > buffer_bytes.get())
 +                            {
@@ -1384,8 +1424,7 @@ index f83d8920e2..956f9348f9 100644
 +                                    "bufferView requires an in-bounds, aligned u32 view",
 +                                ));
 +                            }
-+                            self.temp_list
-+                                .push(self.writer.get_index_constant(byte_offset / 4));
++                            self.writer.get_index_constant(byte_offset / 4)
 +                        }
 +                        _ => {
 +                            let crate::TypeInner::Scalar(offset_scalar) = *self.fun_info[offset]
@@ -1446,12 +1485,10 @@ index f83d8920e2..956f9348f9 100644
 +                                aligned_offset,
 +                                shift,
 +                            ));
-+                            self.temp_list.push(word_index);
-+
 +                            // Guard the access so an invalid view never forms
 +                            // an out-of-range storage pointer.
 +                            let max_offset = self.writer.get_constant_scalar(
-+                                crate::Literal::U32(buffer_bytes.get() - 4),
++                                crate::Literal::U32(buffer_bytes.get() - view_byte_size),
 +                            );
 +                            let in_bounds = self.gen_id();
 +                            block.body.push(Instruction::binary(
@@ -1466,14 +1503,28 @@ index f83d8920e2..956f9348f9 100644
 +                                in_bounds,
 +                                block,
 +                            );
++                            word_index
 +                        }
++                    };
++                    if let Some(element_index) = array_element_index {
++                        let combined_index = self.gen_id();
++                        block.body.push(Instruction::binary(
++                            spirv::Op::IAdd,
++                            self.writer.get_u32_type_id(),
++                            combined_index,
++                            view_word_index,
++                            element_index,
++                        ));
++                        self.temp_list.push(combined_index);
++                    } else {
++                        self.temp_list.push(view_word_index);
 +                    }
 +                    pointer
 +                }
                  ref other => unimplemented!("Unexpected pointer expression {:?}", other),
              }
          };
-@@ -3446,6 +3662,7 @@ impl BlockContext<'_> {
+@@ -3446,6 +3713,7 @@ impl BlockContext<'_> {
                  matches!(
                      statement,
                      &(Statement::Block(..)
@@ -1481,7 +1532,7 @@ index f83d8920e2..956f9348f9 100644
                          | Statement::Break
                          | Statement::Continue
                          | Statement::Kill
-@@ -3469,7 +3686,11 @@ impl BlockContext<'_> {
+@@ -3469,7 +3737,11 @@ impl BlockContext<'_> {
                          }
                      }
                  }
@@ -1494,7 +1545,7 @@ index f83d8920e2..956f9348f9 100644
                      let scope_id = self.gen_id();
                      self.function.consume(block, Instruction::branch(scope_id));
 
-@@ -3835,8 +4056,65 @@ impl BlockContext<'_> {
+@@ -3835,8 +4107,65 @@ impl BlockContext<'_> {
                  } => {
                      let id = self.gen_id();
                      self.temp_list.clear();
@@ -4440,7 +4491,7 @@ index ea3e43e3dd..381c0cf1d8 100644
              Ok(num) => Ok(Number::F32(num)),
              // can only be ParseHexfErrorKind::Inexact but we can't check since it's private
 diff --git a/naga/src/front/wgsl/tests.rs b/naga/src/front/wgsl/tests.rs
-index c94ea1d0ae..086b932183 100644
+index c94ea1d0ae..ac9b29a443 100644
 --- a/naga/src/front/wgsl/tests.rs
 +++ b/naga/src/front/wgsl/tests.rs
 @@ -28,6 +28,82 @@ fn parse_types() {
@@ -4542,7 +4593,7 @@ index c94ea1d0ae..086b932183 100644
      parse_str(
          "
          @group(0) @binding(0)
-@@ -801,52 +877,560 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
+@@ -801,52 +877,612 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
          );
      }
 
@@ -4694,7 +4745,7 @@ index c94ea1d0ae..086b932183 100644
 +        fn fixed_global_u32_buffer_view_emits_spirv_access_chain() {
 +            let module = crate::front::wgsl::parse_str(
 +                "requires buffer_view;
-+                 @group(0) @binding(0) var<storage, read> data : buffer<64>;
++                 @group(0) @binding(0) var<storage, read_write> data : buffer<64>;
 +                 @group(0) @binding(1) var<storage, read_write> output : u32;
 +                 @compute @workgroup_size(1) fn main() {
 +                     output = *bufferView<u32>(&data, 4u);
@@ -4756,9 +4807,8 @@ index c94ea1d0ae..086b932183 100644
 +                None,
 +            )
 +            .is_err());
-         }
--    }
-
++        }
++
 +        #[cfg(feature = "spv-out")]
 +        #[test]
 +        fn dynamic_i32_global_u32_buffer_view_emits_aligned_guarded_access() {
@@ -4799,6 +4849,59 @@ index c94ea1d0ae..086b932183 100644
 +            assert!(words
 +                .iter()
 +                .any(|word| (word & 0xffff) == spirv::Op::ShiftRightLogical as u32));
++            assert!(words
++                .iter()
++                .any(|word| (word & 0xffff) == spirv::Op::BranchConditional as u32));
++            let round_tripped = crate::front::spv::Frontend::new(
++                words.iter().copied(),
++                &crate::front::spv::Options::default(),
++            )
++            .parse()
++            .unwrap();
++            crate::valid::Validator::new(
++                crate::valid::ValidationFlags::all(),
++                crate::valid::Capabilities::all(),
++            )
++            .validate(&round_tripped)
++            .unwrap();
+         }
+-    }
+
++        #[cfg(feature = "spv-out")]
++        #[test]
++        fn dynamic_u32_array_buffer_view_combines_view_and_element_offsets() {
++            let module = crate::front::wgsl::parse_str(
++                "requires buffer_view;
++                 @group(0) @binding(0) var<storage, read_write> data : buffer<64>;
++                 @group(0) @binding(1) var<storage, read> offsets : array<u32, 1>;
++                 @group(0) @binding(2) var<storage, read> indices : array<u32, 1>;
++                 @group(0) @binding(3) var<storage, read_write> output : u32;
++                 @compute @workgroup_size(1) fn main() {
++                     let view = bufferView<array<u32, 4>>(&data, offsets[0]);
++                     output = (*view)[indices[0]];
++                     (*view)[indices[0]] = output;
++                 }",
++            )
++            .unwrap();
++            let info = crate::valid::Validator::new(
++                crate::valid::ValidationFlags::all(),
++                crate::valid::Capabilities::all(),
++            )
++            .validate(&module)
++            .unwrap();
++            let words = crate::back::spv::write_vec(
++                &module,
++                &info,
++                &crate::back::spv::Options::default(),
++                None,
++            )
++            .unwrap();
++            assert!(words
++                .iter()
++                .any(|word| (word & 0xffff) == spirv::Op::IAdd as u32));
++            assert!(words
++                .iter()
++                .any(|word| (word & 0xffff) == spirv::Op::ULessThanEqual as u32));
 +            assert!(words
 +                .iter()
 +                .any(|word| (word & 0xffff) == spirv::Op::BranchConditional as u32));
