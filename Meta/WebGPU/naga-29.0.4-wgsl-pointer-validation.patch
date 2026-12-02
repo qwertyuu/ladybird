@@ -630,6 +630,19 @@ index ec7de54..b099aa3 100644
              Error::UnknownIdent(ident_span, ident) => ParseError {
                  message: format!("no definition in scope for identifier: `{ident}`"),
                  labels: vec![(ident_span, "unknown identifier".into())],
+diff --git a/src/front/wgsl/lower/conversion.rs b/src/front/wgsl/lower/conversion.rs
+index f840869..e832c73 100644
+--- a/src/front/wgsl/lower/conversion.rs
++++ b/src/front/wgsl/lower/conversion.rs
+@@ -265,7 +265,7 @@ impl<'source> super::ExpressionContext<'source, '_, '_> {
+                 // already concrete
+                 Sk::Sint | Sk::Uint | Sk::Float | Sk::Bool => return Ok(expr),
+                 Sk::AbstractInt => {
+-                    [crate::Scalar::I32, crate::Scalar::U32, crate::Scalar::F32].as_slice()
++                    [crate::Scalar::I32].as_slice()
+                 }
+                 Sk::AbstractFloat => [crate::Scalar::F32].as_slice(),
+             };
 diff --git a/src/front/wgsl/lower/mod.rs b/src/front/wgsl/lower/mod.rs
 index e7fb73e..2b9dfb5 100644
 --- a/src/front/wgsl/lower/mod.rs
@@ -1149,7 +1162,7 @@ index e11d181..35542f5 100644
  
  #[test]
 diff --git a/src/front/wgsl/parse/mod.rs b/src/front/wgsl/parse/mod.rs
-index 7da8f4d..13f9d37 100644
+index 7da8f4d..8d44da0 100644
 --- a/src/front/wgsl/parse/mod.rs
 +++ b/src/front/wgsl/parse/mod.rs
 @@ -1036,6 +1036,7 @@ impl Parser {
@@ -1451,7 +1464,17 @@ index 7da8f4d..13f9d37 100644
      }
  
      fn varying_binding<'a>(
-@@ -2141,6 +2250,14 @@ impl Parser {
+@@ -2120,6 +2229,9 @@ impl Parser {
+             }
+             (Token::Word("var"), _) => {
+                 ensure_no_diag_attrs("`var`s".into(), diagnostic_filters)?;
++                if must_use.value.is_some() {
++                    return Err(Box::new(Error::UnknownAttribute(attrib_span)));
++                }
+ 
+                 let mut var = self.variable_decl(lexer, &mut ctx)?;
+                 var.binding = binding.take();
+@@ -2141,6 +2253,14 @@ impl Parser {
                      out,
                      &mut dependencies,
                  )?;
