@@ -1224,7 +1224,7 @@ index 6e86ee360e..fda1dcdf03 100644
                  condition,
                  mut accept,
 diff --git a/naga/src/back/spv/block.rs b/naga/src/back/spv/block.rs
-index f83d8920e2..2ce12f366c 100644
+index f83d8920e2..956f9348f9 100644
 --- a/naga/src/back/spv/block.rs
 +++ b/naga/src/back/spv/block.rs
 @@ -278,6 +278,56 @@ impl Writer {
@@ -1299,27 +1299,16 @@ index f83d8920e2..2ce12f366c 100644
              crate::Expression::CallResult(_)
              | crate::Expression::AtomicResult { .. }
              | crate::Expression::WorkGroupUniformLoadResult { .. }
-@@ -2097,6 +2153,28 @@ impl BlockContext<'_> {
+@@ -2097,6 +2153,17 @@ impl BlockContext<'_> {
                  id
              }
              crate::Expression::ArrayLength(expr) => self.write_runtime_array_length(expr, block)?,
 +            crate::Expression::BufferLength(pointer) => {
 +                self.write_buffer_length_for_pointer(pointer, block)?
 +            }
-+            crate::Expression::BufferView { .. } => {
-+                match self.write_access_chain(
-+                    expr_handle,
-+                    block,
-+                    AccessTypeAdjustment::None,
-+                )? {
-+                    ExpressionPointer::Ready { pointer_id } => pointer_id,
-+                    ExpressionPointer::Conditional { .. } => {
-+                        return Err(Error::FeatureNotImplemented(
-+                            "conditionally valid bufferView pointer",
-+                        ));
-+                    }
-+                }
-+            }
++            // Buffer view pointers are materialized at their load/store site,
++            // where conditional bounds checks can guard the actual access.
++            crate::Expression::BufferView { .. } => self.gen_id(),
 +            crate::Expression::BufferArrayView { .. } => {
 +                return Err(Error::FeatureNotImplemented(
 +                    "bufferArrayView access lowering before SPIR-V emission",
@@ -1328,7 +1317,7 @@ index f83d8920e2..2ce12f366c 100644
              crate::Expression::RayQueryGetIntersection { query, committed } => {
                  let query_id = self.cached[query];
                  let init_tracker_id = *self
-@@ -2618,6 +2696,57 @@ impl BlockContext<'_> {
+@@ -2618,6 +2685,155 @@ impl BlockContext<'_> {
                  crate::Expression::FunctionArgument(index) => {
                      break self.function.parameter_id(index);
                  }
@@ -1360,33 +1349,131 @@ index f83d8920e2..2ce12f366c 100644
 +                            "bufferView of an unsized or override-sized buffer",
 +                        ));
 +                    };
-+                    let crate::Expression::Literal(crate::Literal::U32(byte_offset)) =
-+                        self.ir_function.expressions[offset]
-+                    else {
++                    if !is_u32 {
 +                        return Err(Error::FeatureNotImplemented(
-+                            "bufferView with a non-literal byte offset",
-+                        ));
-+                    };
-+                    let end_offset = byte_offset.checked_add(4);
-+                    if !is_u32
-+                        || byte_offset % 4 != 0
-+                        || end_offset.is_none_or(|end| end > buffer_bytes.get())
-+                    {
-+                        return Err(Error::FeatureNotImplemented(
-+                            "bufferView requires an in-bounds, aligned u32 view",
++                            "bufferView currently supports u32 views",
 +                        ));
 +                    }
 +
 +                    // `GlobalVariable::access_id` already points through the
 +                    // wrapper block's member zero, so only index the word array.
-+                    self.temp_list
-+                        .push(self.writer.get_index_constant(byte_offset / 4));
++                    match self.ir_function.expressions[offset] {
++                        crate::Expression::Literal(crate::Literal::U32(byte_offset)) => {
++                            let end_offset = byte_offset.checked_add(4);
++                            if byte_offset % 4 != 0
++                                || end_offset.is_none_or(|end| end > buffer_bytes.get())
++                            {
++                                return Err(Error::FeatureNotImplemented(
++                                    "bufferView requires an in-bounds, aligned u32 view",
++                                ));
++                            }
++                            self.temp_list
++                                .push(self.writer.get_index_constant(byte_offset / 4));
++                        }
++                        crate::Expression::Literal(crate::Literal::I32(signed_offset)) => {
++                            let Ok(byte_offset) = u32::try_from(signed_offset) else {
++                                return Err(Error::Validation(
++                                    "bufferView constant byte offset must be non-negative",
++                                ));
++                            };
++                            let end_offset = byte_offset.checked_add(4);
++                            if byte_offset % 4 != 0
++                                || end_offset.is_none_or(|end| end > buffer_bytes.get())
++                            {
++                                return Err(Error::FeatureNotImplemented(
++                                    "bufferView requires an in-bounds, aligned u32 view",
++                                ));
++                            }
++                            self.temp_list
++                                .push(self.writer.get_index_constant(byte_offset / 4));
++                        }
++                        _ => {
++                            let crate::TypeInner::Scalar(offset_scalar) = *self.fun_info[offset]
++                                .ty
++                                .inner_with(&self.ir_module.types)
++                            else {
++                                return Err(Error::Validation(
++                                    "bufferView byte offset must be a 32-bit integer",
++                                ));
++                            };
++                            if offset_scalar.width != 4 {
++                                return Err(Error::Validation(
++                                    "bufferView byte offset must be a 32-bit integer",
++                                ));
++                            }
++                            let offset_id = self.cached[offset];
++                            let offset_id = match offset_scalar.kind {
++                                crate::ScalarKind::Uint => offset_id,
++                                crate::ScalarKind::Sint => {
++                                    let converted = self.gen_id();
++                                    block.body.push(Instruction::unary(
++                                        spirv::Op::Bitcast,
++                                        self.writer.get_u32_type_id(),
++                                        converted,
++                                        offset_id,
++                                    ));
++                                    converted
++                                }
++                                _ => {
++                                    return Err(Error::Validation(
++                                        "bufferView byte offset must be a 32-bit integer",
++                                    ));
++                                }
++                            };
++
++                            // Dynamic offsets are rounded down to the alignment
++                            // of u32, as required by WGSL bufferView semantics.
++                            let aligned_offset = self.gen_id();
++                            let mask = self.writer.get_constant_scalar(
++                                crate::Literal::U32(!3),
++                            );
++                            block.body.push(Instruction::binary(
++                                spirv::Op::BitwiseAnd,
++                                self.writer.get_u32_type_id(),
++                                aligned_offset,
++                                offset_id,
++                                mask,
++                            ));
++
++                            let word_index = self.gen_id();
++                            let shift = self.writer.get_constant_scalar(
++                                crate::Literal::U32(2),
++                            );
++                            block.body.push(Instruction::binary(
++                                spirv::Op::ShiftRightLogical,
++                                self.writer.get_u32_type_id(),
++                                word_index,
++                                aligned_offset,
++                                shift,
++                            ));
++                            self.temp_list.push(word_index);
++
++                            // Guard the access so an invalid view never forms
++                            // an out-of-range storage pointer.
++                            let max_offset = self.writer.get_constant_scalar(
++                                crate::Literal::U32(buffer_bytes.get() - 4),
++                            );
++                            let in_bounds = self.gen_id();
++                            block.body.push(Instruction::binary(
++                                spirv::Op::ULessThanEqual,
++                                self.writer.get_bool_type_id(),
++                                in_bounds,
++                                aligned_offset,
++                                max_offset,
++                            ));
++                            self.extend_bounds_check_condition_chain(
++                                &mut accumulated_checks,
++                                in_bounds,
++                                block,
++                            );
++                        }
++                    }
 +                    pointer
 +                }
                  ref other => unimplemented!("Unexpected pointer expression {:?}", other),
              }
          };
-@@ -3446,6 +3575,7 @@ impl BlockContext<'_> {
+@@ -3446,6 +3662,7 @@ impl BlockContext<'_> {
                  matches!(
                      statement,
                      &(Statement::Block(..)
@@ -1394,7 +1481,7 @@ index f83d8920e2..2ce12f366c 100644
                          | Statement::Break
                          | Statement::Continue
                          | Statement::Kill
-@@ -3469,7 +3599,11 @@ impl BlockContext<'_> {
+@@ -3469,7 +3686,11 @@ impl BlockContext<'_> {
                          }
                      }
                  }
@@ -1407,7 +1494,7 @@ index f83d8920e2..2ce12f366c 100644
                      let scope_id = self.gen_id();
                      self.function.consume(block, Instruction::branch(scope_id));
 
-@@ -3835,8 +3969,65 @@ impl BlockContext<'_> {
+@@ -3835,8 +4056,65 @@ impl BlockContext<'_> {
                  } => {
                      let id = self.gen_id();
                      self.temp_list.clear();
@@ -1476,7 +1563,7 @@ index f83d8920e2..2ce12f366c 100644
 
                      let type_id = match result {
 diff --git a/naga/src/back/spv/mod.rs b/naga/src/back/spv/mod.rs
-index df115a83fd..6f598e98ad 100644
+index df115a83fd..4319f301dd 100644
 --- a/naga/src/back/spv/mod.rs
 +++ b/naga/src/back/spv/mod.rs
 @@ -250,6 +250,10 @@ struct EntryPointContext {
@@ -1522,7 +1609,15 @@ index df115a83fd..6f598e98ad 100644
  }
 
  /// Characteristics of a SPIR-V `OpTypeImage` type.
-@@ -938,6 +957,7 @@ pub struct Writer {
+@@ -636,6 +655,7 @@ impl CachedExpressions {
+         self.ids.clear();
+         self.ids.resize(length, 0);
+     }
++
+ }
+ impl ops::Index<Handle<crate::Expression>> for CachedExpressions {
+     type Output = Word;
+@@ -938,6 +958,7 @@ pub struct Writer {
      //TODO: convert most of these into vectors, addressable by handle indices
      lookup_type: crate::FastHashMap<LookupType, Word>,
      lookup_function: crate::FastHashMap<Handle<crate::Function>, Word>,
@@ -4345,7 +4440,7 @@ index ea3e43e3dd..381c0cf1d8 100644
              Ok(num) => Ok(Number::F32(num)),
              // can only be ParseHexfErrorKind::Inexact but we can't check since it's private
 diff --git a/naga/src/front/wgsl/tests.rs b/naga/src/front/wgsl/tests.rs
-index c94ea1d0ae..5149752656 100644
+index c94ea1d0ae..086b932183 100644
 --- a/naga/src/front/wgsl/tests.rs
 +++ b/naga/src/front/wgsl/tests.rs
 @@ -28,6 +28,82 @@ fn parse_types() {
@@ -4447,7 +4542,7 @@ index c94ea1d0ae..5149752656 100644
      parse_str(
          "
          @group(0) @binding(0)
-@@ -801,52 +877,503 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
+@@ -801,52 +877,560 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
          );
      }
 
@@ -4526,9 +4621,8 @@ index c94ea1d0ae..5149752656 100644
 +        fn buffer_view_language_extension_is_recognized() {
 +            crate::front::wgsl::parse_str("requires buffer_view; fn myfunc() { }").unwrap();
 +            crate::front::wgsl::parse_str("var<storage> b : buffer;").unwrap();
-         }
--    }
-
++        }
++
 +        #[test]
 +        fn buffer_types_lower_to_opaque_buffer_ir() {
 +            let module = crate::front::wgsl::parse_str(
@@ -4662,6 +4756,64 @@ index c94ea1d0ae..5149752656 100644
 +                None,
 +            )
 +            .is_err());
+         }
+-    }
+
++        #[cfg(feature = "spv-out")]
++        #[test]
++        fn dynamic_i32_global_u32_buffer_view_emits_aligned_guarded_access() {
++            let module = crate::front::wgsl::parse_str(
++                "requires buffer_view;
++                 @group(0) @binding(0) var<storage, read_write> data : buffer<64>;
++                 @group(0) @binding(1) var<storage, read> offsets : array<i32, 1>;
++                 @group(0) @binding(2) var<storage, read_write> output : u32;
++                 @compute @workgroup_size(1) fn main() {
++                     let view = bufferView<u32>(&data, offsets[0]);
++                     output = *view;
++                     *view = output;
++                 }",
++            )
++            .unwrap();
++            let info = crate::valid::Validator::new(
++                crate::valid::ValidationFlags::all(),
++                crate::valid::Capabilities::all(),
++            )
++            .validate(&module)
++            .unwrap();
++            let words = crate::back::spv::write_vec(
++                &module,
++                &info,
++                &crate::back::spv::Options::default(),
++                None,
++            )
++            .unwrap();
++            assert!(words
++                .iter()
++                .any(|word| (word & 0xffff) == spirv::Op::BitwiseAnd as u32));
++            assert!(words
++                .iter()
++                .any(|word| (word & 0xffff) == spirv::Op::ULessThanEqual as u32));
++            assert!(words
++                .iter()
++                .any(|word| (word & 0xffff) == spirv::Op::Bitcast as u32));
++            assert!(words
++                .iter()
++                .any(|word| (word & 0xffff) == spirv::Op::ShiftRightLogical as u32));
++            assert!(words
++                .iter()
++                .any(|word| (word & 0xffff) == spirv::Op::BranchConditional as u32));
++            let round_tripped = crate::front::spv::Frontend::new(
++                words.iter().copied(),
++                &crate::front::spv::Options::default(),
++            )
++            .parse()
++            .unwrap();
++            crate::valid::Validator::new(
++                crate::valid::ValidationFlags::all(),
++                crate::valid::Capabilities::all(),
++            )
++            .validate(&round_tripped)
++            .unwrap();
 +        }
 +
 +        #[test]
@@ -5419,7 +5571,7 @@ index 1d46980774..b78bdb1f37 100644
                  TypeResolution::Value(Ti::Scalar(crate::Scalar::BOOL))
              }
 diff --git a/naga/src/valid/analyzer.rs b/naga/src/valid/analyzer.rs
-index 30ab11aef9..e46e6cd512 100644
+index 30ab11aef9..0d379e88c0 100644
 --- a/naga/src/valid/analyzer.rs
 +++ b/naga/src/valid/analyzer.rs
 @@ -9,7 +9,7 @@ use alloc::{boxed::Box, vec};
@@ -5547,7 +5699,7 @@ index 30ab11aef9..e46e6cd512 100644
              },
              E::Relational { argument, .. } => Uniformity {
                  non_uniform_result: self.add_ref(argument),
-@@ -821,6 +882,21 @@ impl FunctionInfo {
+@@ -821,6 +882,27 @@ impl FunctionInfo {
                  non_uniform_result: self.add_ref_impl(expr, GlobalUse::QUERY),
                  requirements: UniformityRequirements::empty(),
              },
@@ -5555,21 +5707,27 @@ index 30ab11aef9..e46e6cd512 100644
 +                non_uniform_result: self.add_ref_impl(expr, GlobalUse::QUERY),
 +                requirements: UniformityRequirements::empty(),
 +            },
-+            E::BufferView { pointer, offset, .. } => Uniformity {
-+                non_uniform_result: self.add_ref_impl(pointer, GlobalUse::QUERY)
-+                    .or_else(|| self.add_ref_impl(offset, GlobalUse::QUERY)),
-+                requirements: UniformityRequirements::empty(),
-+            },
-+            E::BufferArrayView { pointer, offset, size, .. } => Uniformity {
-+                non_uniform_result: self.add_ref_impl(pointer, GlobalUse::QUERY)
-+                    .or_else(|| self.add_ref_impl(offset, GlobalUse::QUERY))
-+                    .or_else(|| self.add_ref_impl(size, GlobalUse::QUERY)),
-+                requirements: UniformityRequirements::empty(),
-+            },
++            E::BufferView { pointer, offset, .. } => {
++                let pointer_nur = self.add_ref_impl(pointer, GlobalUse::QUERY);
++                let offset_nur = self.add_ref_impl(offset, GlobalUse::QUERY);
++                Uniformity {
++                    non_uniform_result: pointer_nur.or(offset_nur),
++                    requirements: UniformityRequirements::empty(),
++                }
++            }
++            E::BufferArrayView { pointer, offset, size, .. } => {
++                let pointer_nur = self.add_ref_impl(pointer, GlobalUse::QUERY);
++                let offset_nur = self.add_ref_impl(offset, GlobalUse::QUERY);
++                let size_nur = self.add_ref_impl(size, GlobalUse::QUERY);
++                Uniformity {
++                    non_uniform_result: pointer_nur.or(offset_nur).or(size_nur),
++                    requirements: UniformityRequirements::empty(),
++                }
++            }
              E::RayQueryGetIntersection {
                  query,
                  committed: _,
-@@ -829,13 +905,24 @@ impl FunctionInfo {
+@@ -829,13 +911,24 @@ impl FunctionInfo {
                  requirements: UniformityRequirements::empty(),
              },
              E::SubgroupBallotResult => Uniformity {
@@ -5599,7 +5757,7 @@ index 30ab11aef9..e46e6cd512 100644
              E::RayQueryVertexPositions {
                  query,
                  committed: _,
-@@ -884,7 +971,7 @@ impl FunctionInfo {
+@@ -884,7 +977,7 @@ impl FunctionInfo {
          use crate::Statement as S;
 
          let mut combined_uniformity = FunctionUniformity::new();
@@ -5608,7 +5766,7 @@ index 30ab11aef9..e46e6cd512 100644
              let uniformity = match *statement {
                  S::Emit(ref range) => {
                      let mut requirements = UniformityRequirements::empty();
-@@ -896,21 +983,10 @@ impl FunctionInfo {
+@@ -896,21 +989,10 @@ impl FunctionInfo {
                              && !req.is_empty()
                          {
                              if let Some(cause) = disruptor {
@@ -5633,7 +5791,7 @@ index 30ab11aef9..e46e6cd512 100644
                              }
                          }
                          requirements |= req;
-@@ -932,10 +1008,38 @@ impl FunctionInfo {
+@@ -932,10 +1014,38 @@ impl FunctionInfo {
                          ExitFlags::empty()
                      },
                  },
@@ -5674,7 +5832,7 @@ index 30ab11aef9..e46e6cd512 100644
                      },
                      exit: ExitFlags::empty(),
                  },
-@@ -963,7 +1067,11 @@ impl FunctionInfo {
+@@ -963,7 +1073,11 @@ impl FunctionInfo {
                      FunctionUniformity {
                          result: Uniformity {
                              non_uniform_result: None,
@@ -5687,7 +5845,7 @@ index 30ab11aef9..e46e6cd512 100644
                          },
                          exit: ExitFlags::empty(),
                      }
-@@ -975,6 +1083,22 @@ impl FunctionInfo {
+@@ -975,6 +1089,22 @@ impl FunctionInfo {
                      expression_arena,
                      diagnostic_filter_arena,
                  )?,
@@ -5710,7 +5868,7 @@ index 30ab11aef9..e46e6cd512 100644
                  S::If {
                      condition,
                      ref accept,
-@@ -1092,6 +1216,25 @@ impl FunctionInfo {
+@@ -1092,6 +1222,25 @@ impl FunctionInfo {
                          let _ = self.add_ref(argument);
                      }
                      let info = &other_functions[function.index()];
@@ -5736,7 +5894,7 @@ index 30ab11aef9..e46e6cd512 100644
                      //Note: the result is validated by the Validator, not here
                      self.process_call(info, arguments, expression_arena)?
                  }
-@@ -1149,7 +1292,17 @@ impl FunctionInfo {
+@@ -1149,7 +1298,17 @@ impl FunctionInfo {
                      if let Some(predicate) = predicate {
                          let _ = self.add_ref(predicate);
                      }
@@ -5755,7 +5913,7 @@ index 30ab11aef9..e46e6cd512 100644
                  }
                  S::SubgroupCollectiveOperation {
                      op: _,
-@@ -1158,7 +1311,17 @@ impl FunctionInfo {
+@@ -1158,7 +1317,17 @@ impl FunctionInfo {
                      result: _,
                  } => {
                      let _ = self.add_ref(argument);
@@ -5774,7 +5932,7 @@ index 30ab11aef9..e46e6cd512 100644
                  }
                  S::SubgroupGather {
                      mode,
-@@ -1166,19 +1329,59 @@ impl FunctionInfo {
+@@ -1166,19 +1335,59 @@ impl FunctionInfo {
                      result: _,
                  } => {
                      let _ = self.add_ref(argument);
@@ -5838,7 +5996,7 @@ index 30ab11aef9..e46e6cd512 100644
                  }
                  S::CooperativeStore { target, ref data } => FunctionUniformity {
                      result: Uniformity {
-@@ -1206,6 +1409,33 @@ impl FunctionInfo {
+@@ -1206,6 +1415,33 @@ impl FunctionInfo {
                  }
              };
 
@@ -5872,7 +6030,7 @@ index 30ab11aef9..e46e6cd512 100644
              disruptor = disruptor.or(uniformity.exit_disruptor());
              combined_uniformity = combined_uniformity | uniformity;
          }
-@@ -1213,6 +1443,61 @@ impl FunctionInfo {
+@@ -1213,6 +1449,61 @@ impl FunctionInfo {
      }
  }
 
@@ -5934,7 +6092,7 @@ index 30ab11aef9..e46e6cd512 100644
  impl ModuleInfo {
      /// Populates `self.const_expression_types`
      pub(super) fn process_const_expression(
-@@ -1234,9 +1519,15 @@ impl ModuleInfo {
+@@ -1234,9 +1525,15 @@ impl ModuleInfo {
          module: &crate::Module,
          flags: ValidationFlags,
          capabilities: super::Capabilities,
@@ -5950,7 +6108,7 @@ index 30ab11aef9..e46e6cd512 100644
              available_stages: ShaderStages::all(),
              uniformity: Uniformity::new(),
              may_kill: false,
-@@ -1247,6 +1538,7 @@ impl ModuleInfo {
+@@ -1247,6 +1544,7 @@ impl ModuleInfo {
              dual_source_blending: false,
              diagnostic_filter_leaf: fun.diagnostic_filter_leaf,
          };
@@ -5958,7 +6116,7 @@ index 30ab11aef9..e46e6cd512 100644
          let resolve_context =
              ResolveContext::with_locals(module, &fun.local_variables, &fun.arguments);
 
-@@ -1254,7 +1546,7 @@ impl ModuleInfo {
+@@ -1254,7 +1552,7 @@ impl ModuleInfo {
              if let Err(source) = info.process_expression(
                  handle,
                  &fun.expressions,
@@ -5967,7 +6125,7 @@ index 30ab11aef9..e46e6cd512 100644
                  &resolve_context,
                  capabilities,
              ) {
-@@ -1271,7 +1563,7 @@ impl ModuleInfo {
+@@ -1271,7 +1569,7 @@ impl ModuleInfo {
 
          let uniformity = info.process_block(
              &fun.body,
@@ -5976,7 +6134,7 @@ index 30ab11aef9..e46e6cd512 100644
              None,
              &fun.expressions,
              &module.diagnostic_filters,
-@@ -1372,6 +1664,9 @@ fn uniform_control_flow() {
+@@ -1372,6 +1670,9 @@ fn uniform_control_flow() {
 
      let mut info = FunctionInfo {
          flags: ValidationFlags::all(),
@@ -6138,7 +6296,7 @@ index 3972ca1fb0..62bc1f37b8 100644
              E::RayQueryGetIntersection {
                  query,
 diff --git a/naga/src/valid/function.rs b/naga/src/valid/function.rs
-index a03564c00d..c4e9362f8d 100644
+index a03564c00d..ad33585fe8 100644
 --- a/naga/src/valid/function.rs
 +++ b/naga/src/valid/function.rs
 @@ -198,6 +198,14 @@ pub enum FunctionError {
@@ -6249,7 +6407,18 @@ index a03564c00d..c4e9362f8d 100644
                  S::If {
                      condition,
                      ref accept,
-@@ -1812,8 +1883,17 @@ impl super::Validator {
+@@ -1057,7 +1128,9 @@ impl super::Validator {
+                             | crate::Expression::AccessIndex { base, .. } => current = base,
+                             crate::Expression::LocalVariable(_)
+                             | crate::Expression::GlobalVariable(_)
+-                            | crate::Expression::FunctionArgument(_) => break,
++                            | crate::Expression::FunctionArgument(_)
++                            | crate::Expression::BufferView { .. }
++                            | crate::Expression::BufferArrayView { .. } => break,
+                             _ => {
+                                 return Err(FunctionError::InvalidStorePointer(current)
+                                     .with_span_handle(pointer, context.expressions))
+@@ -1812,8 +1885,17 @@ impl super::Validator {
          module: &crate::Module,
          mod_info: &ModuleInfo,
          entry_point: bool,
@@ -6269,7 +6438,7 @@ index a03564c00d..c4e9362f8d 100644
 
          let local_expr_kind = crate::proc::ExpressionKindTracker::from_arena(&fun.expressions);
 
-@@ -1831,17 +1911,6 @@ impl super::Validator {
+@@ -1831,17 +1913,6 @@ impl super::Validator {
          }
 
          for (index, argument) in fun.arguments.iter().enumerate() {
@@ -6287,7 +6456,7 @@ index a03564c00d..c4e9362f8d 100644
              // Check for the least informative error last.
              if !self.types[argument.ty.index()]
                  .flags
-@@ -1927,6 +1996,22 @@ impl super::Validator {
+@@ -1927,6 +1998,22 @@ impl super::Validator {
                  }
              }
          }
