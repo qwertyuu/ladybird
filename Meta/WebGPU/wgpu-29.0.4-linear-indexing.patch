@@ -1224,7 +1224,7 @@ index 6e86ee360e..fda1dcdf03 100644
                  condition,
                  mut accept,
 diff --git a/naga/src/back/spv/block.rs b/naga/src/back/spv/block.rs
-index f83d8920e2..2dbf6c7037 100644
+index f83d8920e2..b9f2b5f3c4 100644
 --- a/naga/src/back/spv/block.rs
 +++ b/naga/src/back/spv/block.rs
 @@ -104,6 +104,209 @@ enum ExpressionPointer {
@@ -1754,7 +1754,7 @@ index f83d8920e2..2dbf6c7037 100644
                              let index = match base_ty_handle.and_then(|handle| {
                                  self.writer.std140_compat_uniform_types.get(&handle)
                              }) {
-@@ -2618,58 +3055,1185 @@ impl BlockContext<'_> {
+@@ -2618,58 +3055,1298 @@ impl BlockContext<'_> {
                  crate::Expression::FunctionArgument(index) => {
                      break self.function.parameter_id(index);
                  }
@@ -2443,13 +2443,37 @@ index f83d8920e2..2dbf6c7037 100644
 +                    } else {
 +                        None
 +                    };
++                    let matrix_half_struct_member = if struct_member.is_none() {
++                        buffer_array_view_terminal_member_type.and_then(|member_type| {
++                            let crate::TypeInner::Matrix {
++                                rows,
++                                scalar,
++                                ..
++                            } = self.ir_module.types[member_type].inner
++                            else {
++                                return None;
++                            };
++                            if scalar.width != 2 {
++                                return None;
++                            }
++                            let row_count = rows as u32;
++                            let column_alignment = if row_count == 2 { 4 } else { 8 };
++                            let column_stride = (row_count * 2 + column_alignment - 1)
++                                & !(column_alignment - 1);
++                            Some((buffer_array_view_struct_offset, column_stride))
++                        })
++                    } else {
++                        None
++                    };
 +                    let struct_member_scalar_width = buffer_array_view_terminal_member_type
 +                        .and_then(|member_type| match self.ir_module.types[member_type].inner {
 +                            crate::TypeInner::Scalar(scalar)
 +                            | crate::TypeInner::Vector { scalar, .. } => Some(scalar.width),
 +                            _ => None,
 +                        });
-+                    let has_struct_field = struct_member.is_some() || matrix_struct_member.is_some();
++                    let has_struct_field = struct_member.is_some()
++                        || matrix_struct_member.is_some()
++                        || matrix_half_struct_member.is_some();
 +                    let struct_member_index_count = if has_struct_field {
 +                        buffer_array_view_struct_member_count.max(1)
 +                    } else {
@@ -2460,7 +2484,8 @@ index f83d8920e2..2dbf6c7037 100644
 +                    } else {
 +                        0
 +                    };
-+                    let matrix_component_access = matrix_struct_member.is_some()
++                    let matrix_component_access =
++                        (matrix_struct_member.is_some() || matrix_half_struct_member.is_some())
 +                        && self.temp_list.len()
 +                            == struct_member_index_count + nested_array_index_count + 3;
 +                    let vector_component_access =
@@ -2484,6 +2509,7 @@ index f83d8920e2..2dbf6c7037 100644
 +                    }
 +                    if (struct_member.is_none()
 +                        && matrix_struct_member.is_none()
++                        && matrix_half_struct_member.is_none()
 +                        && !vector_component_access
 +                        && self.temp_list.len() != 1)
 +                        || (struct_member.is_some()
@@ -2495,6 +2521,10 @@ index f83d8920e2..2dbf6c7037 100644
 +                                        1
 +                                    })
 +                        || (matrix_struct_member.is_some()
++                            && !matrix_component_access
++                            && self.temp_list.len()
++                                != struct_member_index_count + nested_array_index_count + 1)
++                        || (matrix_half_struct_member.is_some()
 +                            && !matrix_component_access
 +                            && self.temp_list.len()
 +                                != struct_member_index_count + nested_array_index_count + 1)
@@ -2821,6 +2851,89 @@ index f83d8920e2..2dbf6c7037 100644
 +                            halfword_mask,
 +                        ));
 +                        buffer_array_view_half_access = Some((final_word_index, half_index));
++                    } else if let Some((member_offset, column_stride_bytes)) =
++                        matrix_half_struct_member
++                    {
++                        for _ in 0..struct_member_index_count {
++                            let _member_index = self.temp_list.pop().unwrap();
++                        }
++                        let column_index = self.temp_list.pop().unwrap();
++                        let row_index = self.temp_list.pop().unwrap();
++                        let column_stride = self
++                            .writer
++                            .get_constant_scalar(crate::Literal::U32(column_stride_bytes));
++                        let column_offset = self.gen_id();
++                        block.body.push(Instruction::binary(
++                            spirv::Op::IMul,
++                            self.writer.get_u32_type_id(),
++                            column_offset,
++                            column_index,
++                            column_stride,
++                        ));
++                        let two = self.writer.get_constant_scalar(crate::Literal::U32(2));
++                        let row_offset = self.gen_id();
++                        block.body.push(Instruction::binary(
++                            spirv::Op::IMul,
++                            self.writer.get_u32_type_id(),
++                            row_offset,
++                            row_index,
++                            two,
++                        ));
++                        let matrix_offset = self.gen_id();
++                        block.body.push(Instruction::binary(
++                            spirv::Op::IAdd,
++                            self.writer.get_u32_type_id(),
++                            matrix_offset,
++                            column_offset,
++                            row_offset,
++                        ));
++                        let field_offset = self
++                            .writer
++                            .get_constant_scalar(crate::Literal::U32(member_offset));
++                        let byte_offset = self.gen_id();
++                        block.body.push(Instruction::binary(
++                            spirv::Op::IAdd,
++                            self.writer.get_u32_type_id(),
++                            byte_offset,
++                            field_offset,
++                            matrix_offset,
++                        ));
++                        let two_shift = self.writer.get_constant_scalar(crate::Literal::U32(2));
++                        let relative_word = self.gen_id();
++                        block.body.push(Instruction::binary(
++                            spirv::Op::ShiftRightLogical,
++                            self.writer.get_u32_type_id(),
++                            relative_word,
++                            byte_offset,
++                            two_shift,
++                        ));
++                        let final_word_index = self.gen_id();
++                        block.body.push(Instruction::binary(
++                            spirv::Op::IAdd,
++                            self.writer.get_u32_type_id(),
++                            final_word_index,
++                            word_index,
++                            relative_word,
++                        ));
++                        let one_shift = self.writer.get_constant_scalar(crate::Literal::U32(1));
++                        let halfword = self.gen_id();
++                        block.body.push(Instruction::binary(
++                            spirv::Op::ShiftRightLogical,
++                            self.writer.get_u32_type_id(),
++                            halfword,
++                            byte_offset,
++                            one_shift,
++                        ));
++                        let one_mask = self.writer.get_constant_scalar(crate::Literal::U32(1));
++                        let half_index = self.gen_id();
++                        block.body.push(Instruction::binary(
++                            spirv::Op::BitwiseAnd,
++                            self.writer.get_u32_type_id(),
++                            half_index,
++                            halfword,
++                            one_mask,
++                        ));
++                        buffer_array_view_half_access = Some((final_word_index, half_index));
 +                    } else if let Some((member_offset, _, column_stride_words)) = matrix_struct_member {
 +                        for _ in 0..struct_member_index_count {
 +                            let _member_index = self.temp_list.pop().unwrap();
@@ -2989,7 +3102,7 @@ index f83d8920e2..2dbf6c7037 100644
          // see VUID-RuntimeSpirv-NonUniform-06274
          let gvar = &self.ir_module.global_variables[var_handle];
          let crate::TypeInner::BindingArray { .. } = self.ir_module.types[gvar.ty].inner else {
-@@ -2765,7 +4329,85 @@ impl BlockContext<'_> {
+@@ -2765,7 +4442,85 @@ impl BlockContext<'_> {
          access_type_adjustment: AccessTypeAdjustment,
          result_type_id: Word,
      ) -> Result<Word, Error> {
@@ -3076,7 +3189,7 @@ index f83d8920e2..2dbf6c7037 100644
              Ok(result_id)
          } else if let Some(result_id) =
              self.maybe_write_load_uniform_matcx2_struct_member(pointer, block)?
-@@ -2799,13 +4441,16 @@ impl BlockContext<'_> {
+@@ -2799,13 +4554,16 @@ impl BlockContext<'_> {
                  };
              };
  
@@ -3100,7 +3213,7 @@ index f83d8920e2..2dbf6c7037 100644
  
              let load_id = match self.write_access_chain(pointer, block, access_type_adjustment)? {
                  ExpressionPointer::Ready { pointer_id } => {
-@@ -2858,6 +4503,95 @@ impl BlockContext<'_> {
+@@ -2858,6 +4616,95 @@ impl BlockContext<'_> {
                          },
                      )
                  }
@@ -3196,7 +3309,7 @@ index f83d8920e2..2dbf6c7037 100644
              };
  
              match wrapped_load {
-@@ -2882,6 +4616,81 @@ impl BlockContext<'_> {
+@@ -2882,6 +4729,81 @@ impl BlockContext<'_> {
          }
      }
  
@@ -3278,7 +3391,7 @@ index f83d8920e2..2dbf6c7037 100644
      fn spill_to_internal_variable(&mut self, base: Handle<crate::Expression>, block: &mut Block) {
          use indexmap::map::Entry;
  
-@@ -3446,6 +5255,7 @@ impl BlockContext<'_> {
+@@ -3446,6 +5368,7 @@ impl BlockContext<'_> {
                  matches!(
                      statement,
                      &(Statement::Block(..)
@@ -3286,7 +3399,7 @@ index f83d8920e2..2dbf6c7037 100644
                          | Statement::Break
                          | Statement::Continue
                          | Statement::Kill
-@@ -3469,7 +5279,11 @@ impl BlockContext<'_> {
+@@ -3469,7 +5392,11 @@ impl BlockContext<'_> {
                          }
                      }
                  }
@@ -3299,7 +3412,7 @@ index f83d8920e2..2dbf6c7037 100644
                      let scope_id = self.gen_id();
                      self.function.consume(block, Instruction::branch(scope_id));
  
-@@ -3770,57 +5584,155 @@ impl BlockContext<'_> {
+@@ -3770,57 +5697,155 @@ impl BlockContext<'_> {
                      self.writer.write_memory_barrier(flags, &mut block);
                  }
                  Statement::Store { pointer, value } => {
@@ -3504,7 +3617,7 @@ index f83d8920e2..2dbf6c7037 100644
                  }
                  Statement::ImageStore {
                      image,
-@@ -3835,8 +5747,65 @@ impl BlockContext<'_> {
+@@ -3835,8 +5860,65 @@ impl BlockContext<'_> {
                  } => {
                      let id = self.gen_id();
                      self.temp_list.clear();
@@ -3572,7 +3685,7 @@ index f83d8920e2..2dbf6c7037 100644
                      }
  
                      let type_id = match result {
-@@ -3882,6 +5851,16 @@ impl BlockContext<'_> {
+@@ -3882,6 +5964,16 @@ impl BlockContext<'_> {
                                  "Atomics out-of-bounds handling",
                              ));
                          }
@@ -3589,7 +3702,7 @@ index f83d8920e2..2dbf6c7037 100644
                      };
  
                      let space = self.fun_info[pointer]
-@@ -4175,6 +6154,16 @@ impl BlockContext<'_> {
+@@ -4175,6 +6267,16 @@ impl BlockContext<'_> {
                              // is the block we'll leave current on return.
                              selection.finish(self, ());
                          }
