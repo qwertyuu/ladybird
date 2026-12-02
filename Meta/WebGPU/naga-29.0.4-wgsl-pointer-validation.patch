@@ -349,7 +349,7 @@ index ec7de54..b099aa3 100644
 +                notes: vec![],
 +            },
 diff --git a/src/front/wgsl/lower/mod.rs b/src/front/wgsl/lower/mod.rs
-index e7fb73e..8822146 100644
+index e7fb73e..a8c6a63 100644
 --- a/src/front/wgsl/lower/mod.rs
 +++ b/src/front/wgsl/lower/mod.rs
 @@ -5,0 +6 @@ use alloc::{
@@ -365,7 +365,81 @@ index e7fb73e..8822146 100644
 +                        )));
 +                    }
 +                }
-@@ -2561,0 +2573,22 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1830 +1841 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+-                    if ctx.module.types[ty]
++                    if ectx.module.types[ty]
+@@ -1832 +1843 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+-                        .is_dynamically_sized(&ctx.module.types)
++                        .is_dynamically_sized(&ectx.module.types)
+@@ -1842,13 +1853,54 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+-                    // The WGSL spec says that any expression that refers to a
+-                    // `let`-bound variable is not a const expression. This
+-                    // affects when errors must be reported, so we can't even
+-                    // treat suitable `let` bindings as constant as an
+-                    // optimization.
+-                    ctx.local_expression_kind_tracker
+-                        .force_non_const(initializer);
+-
+-                    block.extend(emitter.finish(&ctx.function.expressions));
+-                    ctx.local_table
+-                        .insert(l.handle, Declared::Runtime(Typed::Plain(initializer)));
+-                    ctx.named_expressions
+-                        .insert(initializer, (l.name.name.to_string(), l.name.span));
++                    // WGSL expressions that refer to `let` declarations are not
++                    // const-expressions, even when the initializer is a literal.
++                    // Naga's IR validator otherwise folds integer `let` indices
++                    // and rejects dynamic accesses as statically out of bounds.
++                    // Keep integer scalar lets as runtime locals for that check;
++                    // other values (notably pointers and opaque handles) must stay
++                    // inline because Naga IR locals cannot represent them.
++                    let is_integer_scalar = matches!(
++                        ectx.module.types[ty].inner,
++                        ir::TypeInner::Scalar(ir::Scalar {
++                            kind: ir::ScalarKind::Sint | ir::ScalarKind::Uint,
++                            ..
++                        })
++                    );
++                    if is_integer_scalar {
++                        let var = ectx.runtime_expression_ctx(l.name.span)?.function.local_variables.append(
++                            ir::LocalVariable {
++                                name: Some(l.name.name.to_string()),
++                                ty,
++                                init: None,
++                            },
++                            stmt.span,
++                        );
++                        let pointer = ectx.interrupt_emitter(
++                            ir::Expression::LocalVariable(var),
++                            l.name.span,
++                        )?;
++                        ectx.runtime_expression_ctx(l.name.span)?.block.push(
++                            ir::Statement::Store {
++                                pointer,
++                                value: initializer,
++                            },
++                            stmt.span,
++                        );
++                        let value = ectx.apply_load_rule(Typed::Reference(pointer))?;
++                        {
++                            let runtime = ectx.runtime_expression_ctx(l.name.span)?;
++                            runtime
++                                .block
++                                .extend(runtime.emitter.finish(&runtime.function.expressions));
++                        }
++                        ctx.local_table
++                            .insert(l.handle, Declared::Runtime(Typed::Plain(value)));
++                        ctx.named_expressions
++                            .insert(value, (l.name.name.to_string(), l.name.span));
++                    } else {
++                        ctx.local_expression_kind_tracker
++                            .force_non_const(initializer);
++                        block.extend(emitter.finish(&ctx.function.expressions));
++                        ctx.local_table
++                            .insert(l.handle, Declared::Runtime(Typed::Plain(initializer)));
++                        ctx.named_expressions
++                            .insert(initializer, (l.name.name.to_string(), l.name.span));
++                    }
+@@ -2561,0 +2614,22 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
 +            let left_val: Option<bool> = ctx.get_const_val(left).ok();
 +            if left_val.is_some_and(|left_val| {
 +                op == crate::BinaryOperator::LogicalAnd && !left_val
@@ -388,7 +462,7 @@ index e7fb73e..8822146 100644
 +                return Ok(Typed::Plain(ctx.get(left).clone()));
 +            }
 +
-@@ -2652,7 +2685,17 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2652,7 +2726,17 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
 -                // Short-circuit behavior: don't evaluate the RHS.
 -
 -                // TODO(https://github.com/gfx-rs/wgpu/issues/8440): We shouldn't ignore the
@@ -413,7 +487,7 @@ index e7fb73e..8822146 100644
 +                        return Ok(Typed::Plain(crate::Expression::Binary { op, left, right }));
 +                    }
 +                }
-@@ -2674,0 +2718,36 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2674,0 +2759,36 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
 +    fn validate_short_circuited_type_arguments(
 +        &mut self,
 +        root: Handle<ast::Expression<'source>>,
@@ -506,22 +580,75 @@ index f14d702..4183ae0 100644
 +                    }
 +                }
 diff --git a/src/valid/expression.rs b/src/valid/expression.rs
-index 3972ca1..3c11aa6 100644
+index 3972ca1..8dad869 100644
 --- a/src/valid/expression.rs
 +++ b/src/valid/expression.rs
-@@ -489,2 +489,2 @@ impl super::Validator {
+@@ -368,16 +368,21 @@ impl super::Validator {
+-                // If index is const we can do check for non-negative index
+-                match module
+-                    .to_ctx()
+-                    .get_const_val_from(index, &function.expressions)
+-                {
+-                    Ok(value) => {
+-                        let length = if self.overrides_resolved {
+-                            base_type.indexable_length_resolved(module)
+-                        } else {
+-                            base_type.indexable_length_pending(module)
+-                        }?;
+-                        // If we know both the length and the index, we can do the
+-                        // bounds check now.
+-                        if let crate::proc::IndexableLength::Known(known_length) = length {
+-                            if value >= known_length {
+-                                return Err(ExpressionError::IndexOutOfBounds(base, value));
++                // WGSL only applies static bounds checks to const-expressions.
++                // A `let` reference remains a runtime expression even when its
++                // initializer is a literal; the WGSL frontend records that in
++                // `expr_kind`, which must take precedence over IR-level folding.
++                if expr_kind.is_const(index) {
++                    match module
++                        .to_ctx()
++                        .get_const_val_from(index, &function.expressions)
++                    {
++                        Ok(value) => {
++                            let length = if self.overrides_resolved {
++                                base_type.indexable_length_resolved(module)
++                            } else {
++                                base_type.indexable_length_pending(module)
++                            }?;
++                            // If we know both the length and the index, we can do the
++                            // bounds check now.
++                            if let crate::proc::IndexableLength::Known(known_length) = length {
++                                if value >= known_length {
++                                    return Err(ExpressionError::IndexOutOfBounds(base, value));
++                                }
+@@ -386,7 +391,7 @@ impl super::Validator {
+-                    }
+-                    Err(crate::proc::ConstValueError::Negative) => {
+-                        return Err(ExpressionError::NegativeIndex(base))
+-                    }
+-                    Err(crate::proc::ConstValueError::NonConst) => {}
+-                    Err(crate::proc::ConstValueError::InvalidType) => {
+-                        return Err(ExpressionError::InvalidIndexType(index))
++                        Err(crate::proc::ConstValueError::Negative) => {
++                            return Err(ExpressionError::NegativeIndex(base))
++                        }
++                        Err(crate::proc::ConstValueError::NonConst) => {}
++                        Err(crate::proc::ConstValueError::InvalidType) => {
++                            return Err(ExpressionError::InvalidIndexType(index))
++                        }
+@@ -489,2 +494,2 @@ impl super::Validator {
 -                    Ti::Pointer { base, .. }
 -                        if self.types[base.index()]
 +                    Ti::Pointer { base, .. } => {
 +                        if !self.types[base.index()]
-@@ -492 +492,5 @@ impl super::Validator {
+@@ -492 +497,5 @@ impl super::Validator {
 -                            .contains(TypeFlags::SIZED | TypeFlags::DATA) => {}
 +                            .contains(TypeFlags::SIZED | TypeFlags::DATA)
 +                        {
 +                            return Err(ExpressionError::InvalidPointerType(pointer));
 +                        }
 +                    }
-@@ -995,5 +999 @@ impl super::Validator {
+@@ -995,5 +1004 @@ impl super::Validator {
 -                        Ti::Scalar(Sc { kind: Sk::Bool, .. })
 -                        | Ti::Vector {
 -                            scalar: Sc { kind: Sk::Bool, .. },

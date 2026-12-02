@@ -71,6 +71,7 @@ Additional WGSL CTS status (Ladybird, Windows, wgpu-native 29.0.4):
 - `const_assert`: 18 pass, no failures.
 - `statement`: 1,081 pass, 62 feature-dependent skips, 16 failures.
 - `functions`: 363 pass, 629 feature-dependent skips, 10 failures.
+- `expression`: 23,622 pass, 10,549 feature-dependent skips, 1,084 failures.
 
 The statement failures identify missing WGSL §9.7 behavior analysis in Naga,
 including function/loop behavior propagation and `continue` declarations used
@@ -84,3 +85,9 @@ parameter matching cases. Invalid `@id` and non-compute `@workgroup_size`
 placements are now rejected by the WGSL parser (the function-attribute subset
 passes 48/48). CTS feature skips are reported separately and are not counted as
 failures.
+
+The integer-`let` index validation fix makes `access,vector:concrete` pass 60/60
+and reduces the broad expression-family failure count by 44, with no newly
+failing case identifiers in the rerun. The Naga lowering keeps integer `let`
+indices as runtime locals so IR constant folding cannot turn dynamic indexing
+into static out-of-bounds validation.
