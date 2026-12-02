@@ -1,3 +1,341 @@
+diff --git a/src/back/pipeline_constants.rs b/src/back/pipeline_constants.rs
+index 6e86ee3..9d2606a 100644
+--- a/src/back/pipeline_constants.rs
++++ b/src/back/pipeline_constants.rs
+@@ -8 +8 @@ use core::mem;
+-use hashbrown::HashSet;
++use hashbrown::{HashMap, HashSet};
+@@ -144,0 +145,2 @@ pub fn process_overrides<'a>(
++    let skipped_global_expressions =
++        find_short_circuited_global_expressions(&module, pipeline_constants);
+@@ -180,0 +183,14 @@ pub fn process_overrides<'a>(
++        if skipped_global_expressions.contains(&old_h) {
++            let mut evaluator = ConstantEvaluator::for_wgsl_module(
++                &mut module,
++                &mut global_expression_kind_tracker,
++                &mut layouter,
++                false,
++            );
++            let placeholder = evaluator.try_eval_and_append(
++                Expression::Literal(Literal::Bool(false)),
++                span,
++            )?;
++            adjusted_global_expressions.insert(old_h, placeholder);
++            continue;
++        }
+@@ -287,0 +304,124 @@ pub fn process_overrides<'a>(
++fn find_short_circuited_global_expressions(
++    module: &Module,
++    pipeline_constants: &PipelineConstants,
++) -> HashSet<Handle<Expression>> {
++    let mut override_values = HashMap::new();
++    for (handle, override_) in module.overrides.iter() {
++        let key = if let Some(id) = override_.id {
++            id.to_string()
++        } else if let Some(name) = &override_.name {
++            name.clone()
++        } else {
++            continue;
++        };
++        let value = if let Some(value) = pipeline_constants.get::<str>(&key) {
++            match module.types[override_.ty].inner {
++                TypeInner::Scalar(Scalar::BOOL) => Some(*value != 0.0 && !value.is_nan()),
++                _ => None,
++            }
++        } else {
++            override_
++                .init
++                .and_then(|init| global_bool_value(module, init))
++        };
++        if let Some(value) = value {
++            override_values.insert(handle, value);
++        }
++    }
++
++    let mut skipped = HashSet::new();
++    for (_, expression) in module.global_expressions.iter() {
++        if let Expression::Binary { op, left, right } = *expression {
++            let short_circuits = match op {
++                crate::BinaryOperator::LogicalAnd => {
++                    global_bool_value_with_overrides(module, &override_values, left) == Some(false)
++                }
++                crate::BinaryOperator::LogicalOr => {
++                    global_bool_value_with_overrides(module, &override_values, left) == Some(true)
++                }
++                _ => false,
++            };
++            if short_circuits {
++                collect_global_expression_dependencies(
++                    &module.global_expressions,
++                    right,
++                    &mut skipped,
++                );
++            }
++        }
++    }
++    skipped
++}
++
++fn global_bool_value_with_overrides(
++    module: &Module,
++    overrides: &HashMap<Handle<Override>, bool>,
++    expression: Handle<Expression>,
++) -> Option<bool> {
++    match module.global_expressions[expression] {
++        Expression::Literal(Literal::Bool(value)) => Some(value),
++        Expression::Constant(constant) => global_bool_value_with_overrides(
++            module,
++            overrides,
++            module.constants[constant].init,
++        ),
++        Expression::Override(override_) => overrides.get(&override_).copied(),
++        Expression::Unary {
++            op: crate::UnaryOperator::LogicalNot,
++            expr,
++        } => global_bool_value_with_overrides(module, overrides, expr).map(|v| !v),
++        Expression::Binary { op, left, right } => {
++            let left = global_bool_value_with_overrides(module, overrides, left)?;
++            match op {
++                crate::BinaryOperator::LogicalAnd if !left => Some(false),
++                crate::BinaryOperator::LogicalOr if left => Some(true),
++                crate::BinaryOperator::LogicalAnd | crate::BinaryOperator::LogicalOr => {
++                    global_bool_value_with_overrides(module, overrides, right)
++                }
++                _ => None,
++            }
++        }
++        _ => None,
++    }
++}
++
++fn collect_global_expression_dependencies(
++    expressions: &Arena<Expression>,
++    expression: Handle<Expression>,
++    output: &mut HashSet<Handle<Expression>>,
++) {
++    if !output.insert(expression) {
++        return;
++    }
++    match &expressions[expression] {
++        Expression::Access { base, index } | Expression::Binary { left: base, right: index, .. } => {
++            collect_global_expression_dependencies(expressions, *base, output);
++            collect_global_expression_dependencies(expressions, *index, output);
++        }
++        Expression::AccessIndex { base, .. }
++        | Expression::Splat { value: base, .. }
++        | Expression::Swizzle { vector: base, .. }
++        | Expression::Unary { expr: base, .. }
++        | Expression::As { expr: base, .. }
++        | Expression::ArrayLength(base) => {
++            collect_global_expression_dependencies(expressions, *base, output);
++        }
++        Expression::Compose { components, .. } => {
++            for &component in components {
++                collect_global_expression_dependencies(expressions, component, output);
++            }
++        }
++        Expression::Math { arg, arg1, arg2, arg3, .. } => {
++            for argument in [Some(*arg), *arg1, *arg2, *arg3].into_iter().flatten() {
++                collect_global_expression_dependencies(expressions, argument, output);
++            }
++        }
++        Expression::Select { condition, accept, reject } => {
++            for argument in [*condition, *accept, *reject] {
++                collect_global_expression_dependencies(expressions, argument, output);
++            }
++        }
++        _ => {}
++    }
++}
++
+@@ -420,0 +561,17 @@ fn process_function(
++    // Override values can make short-circuit branches statically unreachable.
++    // Remove those branches before evaluating their expressions: a division by
++    // zero in an unevaluated RHS must not fail pipeline creation.
++    let mut skipped_expressions = HashSet::new();
++    let mut local_values = HashMap::new();
++    prune_constant_branches(
++        module,
++        &function.expressions,
++        override_map,
++        &mut function.body,
++        &mut local_values,
++        &mut skipped_expressions,
++    );
++    let mut live_expressions = HashSet::new();
++    collect_emitted_expressions(&function.body, &mut live_expressions);
++    skipped_expressions.retain(|handle| !live_expressions.contains(handle));
++
+@@ -449,0 +607,11 @@ fn process_function(
++        if skipped_expressions.contains(&old_h) {
++            // Keep the old-to-new handle table aligned. The branch using this
++            // expression has already been removed, so a harmless placeholder is
++            // sufficient for references that are no longer reachable.
++            let placeholder = evaluator.try_eval_and_append(
++                Expression::Literal(Literal::Bool(false)),
++                span,
++            )?;
++            adjusted_local_expressions.insert(old_h, placeholder);
++            continue;
++        }
+@@ -473,3 +641,3 @@ fn process_function(
+-        function
+-            .named_expressions
+-            .insert(adjusted_local_expressions[expr_h], name);
++        if let Some(&adjusted) = adjusted_local_expressions.get(expr_h) {
++            function.named_expressions.insert(adjusted, name);
++        }
+@@ -480,0 +649,150 @@ fn process_function(
++fn global_bool_value(module: &Module, expression: Handle<Expression>) -> Option<bool> {
++    match module.global_expressions[expression] {
++        Expression::Literal(Literal::Bool(value)) => Some(value),
++        Expression::Constant(constant) => {
++            global_bool_value(module, module.constants[constant].init)
++        }
++        _ => None,
++    }
++}
++
++fn expression_bool_value(
++    module: &Module,
++    expressions: &Arena<Expression>,
++    overrides: &HandleVec<Override, Handle<Constant>>,
++    locals: &HashMap<Handle<crate::LocalVariable>, bool>,
++    expression: Handle<Expression>,
++) -> Option<bool> {
++    match expressions[expression] {
++        Expression::Literal(Literal::Bool(value)) => Some(value),
++        Expression::Constant(constant) => {
++            global_bool_value(module, module.constants[constant].init)
++        }
++        Expression::Override(override_) => {
++            let constant = *overrides.get(override_)?;
++            global_bool_value(module, module.constants[constant].init)
++        }
++        Expression::LocalVariable(local) => locals.get(&local).copied(),
++        Expression::Load { pointer } => match expressions[pointer] {
++            Expression::LocalVariable(local) => locals.get(&local).copied(),
++            _ => None,
++        },
++        Expression::Unary {
++            op: crate::UnaryOperator::LogicalNot,
++            expr,
++        } => expression_bool_value(module, expressions, overrides, locals, expr).map(|v| !v),
++        _ => None,
++    }
++}
++
++fn collect_emitted_expressions(block: &Block, output: &mut HashSet<Handle<Expression>>) {
++    for statement in block {
++        match statement {
++            Statement::Emit(range) => output.extend(range.clone()),
++            Statement::Block(inner) => collect_emitted_expressions(inner, output),
++            Statement::If { accept, reject, .. } => {
++                collect_emitted_expressions(accept, output);
++                collect_emitted_expressions(reject, output);
++            }
++            Statement::Switch { cases, .. } => {
++                for case in cases {
++                    collect_emitted_expressions(&case.body, output);
++                }
++            }
++            Statement::Loop { body, continuing, .. } => {
++                collect_emitted_expressions(body, output);
++                collect_emitted_expressions(continuing, output);
++            }
++            _ => {}
++        }
++    }
++}
++
++fn prune_constant_branches(
++    module: &Module,
++    expressions: &Arena<Expression>,
++    overrides: &HandleVec<Override, Handle<Constant>>,
++    block: &mut Block,
++    locals: &mut HashMap<Handle<crate::LocalVariable>, bool>,
++    skipped: &mut HashSet<Handle<Expression>>,
++) {
++    let original = mem::replace(block, Block::new());
++    for (statement, span) in original.span_into_iter() {
++        match statement {
++            Statement::If {
++                condition,
++                mut accept,
++                mut reject,
++            } => {
++                let condition_value =
++                    expression_bool_value(module, expressions, overrides, locals, condition);
++                if let Some(value) = condition_value {
++                    if value {
++                        collect_emitted_expressions(&reject, skipped);
++                        prune_constant_branches(
++                            module, expressions, overrides, &mut accept, locals, skipped,
++                        );
++                        block.extend_block(accept);
++                    } else {
++                        collect_emitted_expressions(&accept, skipped);
++                        prune_constant_branches(
++                            module, expressions, overrides, &mut reject, locals, skipped,
++                        );
++                        block.extend_block(reject);
++                    }
++                } else {
++                    let mut accept_locals = locals.clone();
++                    let mut reject_locals = locals.clone();
++                    prune_constant_branches(
++                        module,
++                        expressions,
++                        overrides,
++                        &mut accept,
++                        &mut accept_locals,
++                        skipped,
++                    );
++                    prune_constant_branches(
++                        module,
++                        expressions,
++                        overrides,
++                        &mut reject,
++                        &mut reject_locals,
++                        skipped,
++                    );
++                    locals.retain(|local, value| {
++                        accept_locals.get(local) == Some(value)
++                            && reject_locals.get(local) == Some(value)
++                    });
++                    block.push(
++                        Statement::If {
++                            condition,
++                            accept,
++                            reject,
++                        },
++                        span,
++                    );
++                }
++            }
++            Statement::Block(mut inner) => {
++                prune_constant_branches(
++                    module, expressions, overrides, &mut inner, locals, skipped,
++                );
++                block.push(Statement::Block(inner), span);
++            }
++            Statement::Store { pointer, value } => {
++                if let Expression::LocalVariable(local) = expressions[pointer] {
++                    if let Some(value) = expression_bool_value(
++                        module, expressions, overrides, locals, value,
++                    ) {
++                        locals.insert(local, value);
++                    } else {
++                        locals.remove(&local);
++                    }
++                }
++                block.push(Statement::Store { pointer, value }, span);
++            }
++            other => block.push(other, span),
++        }
++    }
++}
++
 diff --git a/src/front/wgsl/error.rs b/src/front/wgsl/error.rs
 index ec7de54..b099aa3 100644
 --- a/src/front/wgsl/error.rs
@@ -11,10 +349,12 @@ index ec7de54..b099aa3 100644
 +                notes: vec![],
 +            },
 diff --git a/src/front/wgsl/lower/mod.rs b/src/front/wgsl/lower/mod.rs
-index e7fb73e..b582518 100644
+index e7fb73e..8822146 100644
 --- a/src/front/wgsl/lower/mod.rs
 +++ b/src/front/wgsl/lower/mod.rs
-@@ -903,0 +904,10 @@ impl<'source, 'temp, 'out> ExpressionContext<'source, 'temp, 'out> {
+@@ -5,0 +6 @@ use alloc::{
++    vec,
+@@ -903,0 +905,10 @@ impl<'source, 'temp, 'out> ExpressionContext<'source, 'temp, 'out> {
 +                if let Some(base) = resolve_inner!(self, pointer).pointer_base_type() {
 +                    if matches!(
 +                        *base.inner_with(&self.module.types),
@@ -25,12 +365,13 @@ index e7fb73e..b582518 100644
 +                        )));
 +                    }
 +                }
-@@ -2561,0 +2572,21 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2561,0 +2573,22 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
 +            let left_val: Option<bool> = ctx.get_const_val(left).ok();
 +            if left_val.is_some_and(|left_val| {
 +                op == crate::BinaryOperator::LogicalAnd && !left_val
 +                    || op == crate::BinaryOperator::LogicalOr && left_val
 +            }) {
++                self.validate_short_circuited_type_arguments(right, ctx)?;
 +                if matches!(
 +                    ctx.ast_expressions[right],
 +                    ast::Expression::Ident(_) | ast::Expression::Literal(_)
@@ -47,7 +388,7 @@ index e7fb73e..b582518 100644
 +                return Ok(Typed::Plain(ctx.get(left).clone()));
 +            }
 +
-@@ -2652,7 +2683,16 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2652,7 +2685,17 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
 -                // Short-circuit behavior: don't evaluate the RHS.
 -
 -                // TODO(https://github.com/gfx-rs/wgpu/issues/8440): We shouldn't ignore the
@@ -55,6 +396,7 @@ index e7fb73e..b582518 100644
 -                // checking is a bit tricky, because we're trying to produce an expression
 -                // for a const context, but the RHS is allowed to have things that aren't
 -                // const.
++                self.validate_short_circuited_type_arguments(right, ctx)?;
 +                // A simple RHS can be checked for a type mismatch without evaluating
 +                // its value. More complex expressions remain unevaluated here to
 +                // preserve short-circuit behavior in constant expressions.
@@ -71,6 +413,43 @@ index e7fb73e..b582518 100644
 +                        return Ok(Typed::Plain(crate::Expression::Binary { op, left, right }));
 +                    }
 +                }
+@@ -2674,0 +2718,36 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
++    fn validate_short_circuited_type_arguments(
++        &mut self,
++        root: Handle<ast::Expression<'source>>,
++        ctx: &mut ExpressionContext<'source, '_, '_>,
++    ) -> Result<'source, ()> {
++        let mut pending = Vec::new();
++        pending.push(root);
++        while let Some(handle) = pending.pop() {
++            let (type_ident, children) = match &ctx.ast_expressions[handle] {
++                ast::Expression::Literal(_) => (None, Vec::new()),
++                ast::Expression::Ident(ident) => (None, ident.template_list.clone()),
++                ast::Expression::Unary { expr, .. }
++                | ast::Expression::AddrOf(expr)
++                | ast::Expression::Deref(expr) => (None, vec![*expr]),
++                ast::Expression::Binary { left, right, .. } => (None, vec![*left, *right]),
++                ast::Expression::Call(call) => {
++                    let type_ident = if call.function.template_list.is_empty() {
++                        None
++                    } else {
++                        Some(call.function.clone())
++                    };
++                    let mut children = call.function.template_list.clone();
++                    children.extend(call.arguments.iter().copied());
++                    (type_ident, children)
++                }
++                ast::Expression::Index { base, index } => (None, vec![*base, *index]),
++                ast::Expression::Member { base, .. } => (None, vec![*base]),
++            };
++            if let Some(type_ident) = type_ident {
++                self.type_specifier(&type_ident, ctx, None)?;
++            }
++            pending.extend(children);
++        }
++        Ok(())
++    }
++
 diff --git a/src/front/wgsl/lower/template_list.rs b/src/front/wgsl/lower/template_list.rs
 index 3ad1eea..d4d9e09 100644
 --- a/src/front/wgsl/lower/template_list.rs
@@ -79,6 +458,16 @@ index 3ad1eea..d4d9e09 100644
 +                if access_mode == ir::StorageAccess::STORE {
 +                    return Err(Box::new(Error::InvalidStorageAccessMode(span)));
 +                }
+diff --git a/src/front/wgsl/parse/ast.rs b/src/front/wgsl/parse/ast.rs
+index 4023024..3b24eb2 100644
+--- a/src/front/wgsl/parse/ast.rs
++++ b/src/front/wgsl/parse/ast.rs
+@@ -55 +55 @@ pub struct Ident<'a> {
+-#[derive(Debug)]
++#[derive(Debug, Clone)]
+@@ -121 +121 @@ pub enum IdentExpr<'a> {
+-#[derive(Debug)]
++#[derive(Debug, Clone)]
 diff --git a/src/proc/constant_evaluator.rs b/src/proc/constant_evaluator.rs
 index f14d702..4183ae0 100644
 --- a/src/proc/constant_evaluator.rs

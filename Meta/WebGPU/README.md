@@ -52,8 +52,7 @@ The WebGPU CTS results for the backported Naga checks are:
 
 - Pointer types: 198 pass, 22 feature-dependent skips.
 - Atomics: 44 pass.
-- Binary short-circuit group: 866 pass, 30 failures. Remaining failures are
-  pipeline evaluation of override-dependent right-hand-side expressions.
+- Binary short-circuit group: 896 pass, no failures.
 
 `wgpu-naga-bridge-29.0.4-storage-texture-types.patch` allows WGSL module
 validation to accept storage texture format types independently of device
