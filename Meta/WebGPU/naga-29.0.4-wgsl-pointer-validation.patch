@@ -10,6 +10,67 @@ index ec7de54..b099aa3 100644
 +                labels: vec![(span, "`write` is not a valid storage access mode".into())],
 +                notes: vec![],
 +            },
+diff --git a/src/front/wgsl/lower/mod.rs b/src/front/wgsl/lower/mod.rs
+index e7fb73e..b582518 100644
+--- a/src/front/wgsl/lower/mod.rs
++++ b/src/front/wgsl/lower/mod.rs
+@@ -903,0 +904,10 @@ impl<'source, 'temp, 'out> ExpressionContext<'source, 'temp, 'out> {
++                if let Some(base) = resolve_inner!(self, pointer).pointer_base_type() {
++                    if matches!(
++                        *base.inner_with(&self.module.types),
++                        ir::TypeInner::Atomic(_)
++                    ) {
++                        return Err(Box::new(Error::InvalidAtomicPointer(
++                            self.get_expression_span(pointer),
++                        )));
++                    }
++                }
+@@ -2561,0 +2572,21 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
++            let left_val: Option<bool> = ctx.get_const_val(left).ok();
++            if left_val.is_some_and(|left_val| {
++                op == crate::BinaryOperator::LogicalAnd && !left_val
++                    || op == crate::BinaryOperator::LogicalOr && left_val
++            }) {
++                if matches!(
++                    ctx.ast_expressions[right],
++                    ast::Expression::Ident(_) | ast::Expression::Literal(_)
++                ) {
++                    let right = self.expression_for_abstract(right, ctx)?;
++                    ctx.grow_types(right)?;
++                    if !matches!(
++                        resolve_inner!(ctx, right),
++                        &crate::TypeInner::Scalar(crate::Scalar::BOOL)
++                    ) {
++                        return Ok(Typed::Plain(crate::Expression::Binary { op, left, right }));
++                    }
++                }
++                return Ok(Typed::Plain(ctx.get(left).clone()));
++            }
++
+@@ -2652,7 +2683,16 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+-                // Short-circuit behavior: don't evaluate the RHS.
+-
+-                // TODO(https://github.com/gfx-rs/wgpu/issues/8440): We shouldn't ignore the
+-                // RHS completely, it should still be type-checked. Preserving it for type
+-                // checking is a bit tricky, because we're trying to produce an expression
+-                // for a const context, but the RHS is allowed to have things that aren't
+-                // const.
++                // A simple RHS can be checked for a type mismatch without evaluating
++                // its value. More complex expressions remain unevaluated here to
++                // preserve short-circuit behavior in constant expressions.
++                if matches!(
++                    ctx.ast_expressions[right],
++                    ast::Expression::Ident(_) | ast::Expression::Literal(_)
++                ) {
++                    let right = self.expression_for_abstract(right, ctx)?;
++                    ctx.grow_types(right)?;
++                    if !matches!(
++                        resolve_inner!(ctx, right),
++                        &crate::TypeInner::Scalar(crate::Scalar::BOOL)
++                    ) {
++                        return Ok(Typed::Plain(crate::Expression::Binary { op, left, right }));
++                    }
++                }
 diff --git a/src/front/wgsl/lower/template_list.rs b/src/front/wgsl/lower/template_list.rs
 index 3ad1eea..d4d9e09 100644
 --- a/src/front/wgsl/lower/template_list.rs
@@ -18,28 +79,52 @@ index 3ad1eea..d4d9e09 100644
 +                if access_mode == ir::StorageAccess::STORE {
 +                    return Err(Box::new(Error::InvalidStorageAccessMode(span)));
 +                }
+diff --git a/src/proc/constant_evaluator.rs b/src/proc/constant_evaluator.rs
+index f14d702..4183ae0 100644
+--- a/src/proc/constant_evaluator.rs
++++ b/src/proc/constant_evaluator.rs
+@@ -1249,0 +1250,18 @@ impl<'a> ConstantEvaluator<'a> {
++                if let Expression::Literal(Literal::Bool(value)) = &self.expressions[left] {
++                    if (op == BinaryOperator::LogicalAnd && !value)
++                        || (op == BinaryOperator::LogicalOr && *value)
++                    {
++                        let right_has_invalid_type = self
++                            .resolve_type(right)
++                            .ok()
++                            .is_some_and(|ty| {
++                                !matches!(
++                                    ty.inner_with(self.types),
++                                    TypeInner::Scalar(crate::Scalar::BOOL)
++                                )
++                            });
++                        if !right_has_invalid_type {
++                            return Ok(left);
++                        }
++                    }
++                }
 diff --git a/src/valid/expression.rs b/src/valid/expression.rs
-index 3972ca1..b0f42e6 100644
+index 3972ca1..3c11aa6 100644
 --- a/src/valid/expression.rs
 +++ b/src/valid/expression.rs
-@@ -25,0 +26,2 @@ pub enum ExpressionError {
-+    #[error("Atomic values cannot be loaded or used as regular expression values")]
-+    AtomicValueLoad,
-@@ -489,2 +491,5 @@ impl super::Validator {
+@@ -489,2 +489,2 @@ impl super::Validator {
 -                    Ti::Pointer { base, .. }
 -                        if self.types[base.index()]
 +                    Ti::Pointer { base, .. } => {
-+                        if matches!(module.types[base].inner, Ti::Atomic(_)) {
-+                            return Err(ExpressionError::AtomicValueLoad);
-+                        }
 +                        if !self.types[base.index()]
-@@ -492 +497,5 @@ impl super::Validator {
+@@ -492 +492,5 @@ impl super::Validator {
 -                            .contains(TypeFlags::SIZED | TypeFlags::DATA) => {}
 +                            .contains(TypeFlags::SIZED | TypeFlags::DATA)
 +                        {
 +                            return Err(ExpressionError::InvalidPointerType(pointer));
 +                        }
 +                    }
+@@ -995,5 +999 @@ impl super::Validator {
+-                        Ti::Scalar(Sc { kind: Sk::Bool, .. })
+-                        | Ti::Vector {
+-                            scalar: Sc { kind: Sk::Bool, .. },
+-                            ..
+-                        } => left_inner == right_inner,
++                        Ti::Scalar(Sc { kind: Sk::Bool, .. }) => left_inner == right_inner,
 diff --git a/src/valid/interface.rs b/src/valid/interface.rs
 index 98924cb..4817565 100644
 --- a/src/valid/interface.rs

@@ -42,7 +42,7 @@ this patch.
 `naga-29.0.4-wgsl-pointer-validation.patch` backports WGSL atomic and pointer
 validation checks missing from Naga 29.0.4: storage access cannot be `write`
 only; atomics may only be instantiated in `workgroup` or read-write `storage`;
-atomic types cannot be loaded as ordinary values; and atomic pointers must use
+atomic types cannot be loaded by ordinary WGSL dereferences (the `atomicLoad` builtin remains valid); logical operators require scalar booleans; and atomic pointers must use
 an allowed address space. Apply it from the `naga/` directory of the matching
 wgpu 29.0.4 source checkout before building wgpu-native. CTS passes for pointer
 validation (198 pass, 22 feature-dependent skips) and atomics (44 pass).
@@ -58,3 +58,14 @@ actual storage usage remains checked when pipelines bind concrete formats. Apply
 from the wgpu-naga-bridge/ directory of the matching wgpu 29.0.4 checkout.
 
 The CTS shader texture type family passes (834 pass, 24 feature-dependent skips).
+
+
+The same Naga backport also preserves WGSL short-circuit behavior for constant
+
+expressions and rejects non-boolean logical operands. CTS currently reports 866 pass
+
+and 30 failures in the targeted short_circuiting_and_or group; remaining failures
+
+are in pipeline evaluation of override-dependent RHS expressions. Pointer and atomic
+
+validation remain at 198 pass / 22 skips and 44 pass, respectively.
