@@ -109,15 +109,16 @@ blocks, and applies them to uniformity diagnostics. Fragment-stage derivative
 uniformity checks are enabled. Filter inheritance through function calls uses
 the callee's diagnostic scope. On Windows, focused CTS runs pass
 `valid_locations` (68/68) and `diagnostic_scoping` (18/18). The broad parse
-family reports 3,317 pass, 14 failures, and 3 feature skips, down from 3,141
+family reports 3,318 pass, 13 failures, and 3 feature skips, down from 3,141
 pass and 190 failures in the earlier run documented above. Exact hexadecimal
 `f16` literals are now parsed and checked for exact representability. NUL
 characters in comments and unterminated block comments are rejected (CTS: 6/6
 NUL cases, 2/2 block-comment cases). Abstract integer defaulting and
 `@must_use` declaration checks also pass their focused CTS groups (24/24 and
 10/10). `requires` now recognizes `texture_formats_tier1`,
-`immediate_address_space`, `fragment_depth`, and `subgroup_id`; the API reports
-support for those features.
+`immediate_address_space`, `fragment_depth`, `subgroup_id`, and
+`texture_and_sampler_let`; the API reports support for those features. Naga's
+unit tests parse and validate a shader that copies a texture into a local `let`.
 CTS `wgsl_matches_api` and `requires` pass 15/15 each. Remaining parser
 failures are in WGSL features and parsing/typing gaps;
 full WebGPU/WGSL conformance remains in progress.

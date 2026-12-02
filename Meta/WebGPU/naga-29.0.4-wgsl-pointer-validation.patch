@@ -631,18 +631,20 @@ index ec7de54..b099aa3 100644
                  message: format!("no definition in scope for identifier: `{ident}`"),
                  labels: vec![(ident_span, "unknown identifier".into())],
 diff --git a/src/front/wgsl/lower/conversion.rs b/src/front/wgsl/lower/conversion.rs
-index f840869..e832c73 100644
+index f840869..d58ef64 100644
 --- a/src/front/wgsl/lower/conversion.rs
 +++ b/src/front/wgsl/lower/conversion.rs
-@@ -265,7 +265,7 @@ impl<'source> super::ExpressionContext<'source, '_, '_> {
+@@ -264,9 +264,7 @@ impl<'source> super::ExpressionContext<'source, '_, '_> {
+             let concretization_preferences = match scalar.kind {
                  // already concrete
                  Sk::Sint | Sk::Uint | Sk::Float | Sk::Bool => return Ok(expr),
-                 Sk::AbstractInt => {
+-                Sk::AbstractInt => {
 -                    [crate::Scalar::I32, crate::Scalar::U32, crate::Scalar::F32].as_slice()
-+                    [crate::Scalar::I32].as_slice()
-                 }
+-                }
++                Sk::AbstractInt => [crate::Scalar::I32].as_slice(),
                  Sk::AbstractFloat => [crate::Scalar::F32].as_slice(),
              };
+             let expr_span = self.get_expression_span(expr);
 diff --git a/src/front/wgsl/lower/mod.rs b/src/front/wgsl/lower/mod.rs
 index e7fb73e..2b9dfb5 100644
 --- a/src/front/wgsl/lower/mod.rs
@@ -1093,10 +1095,10 @@ index 4023024..1b2347d 100644
      Loop {
          body: Block<'a>,
 diff --git a/src/front/wgsl/parse/directive/language_extension.rs b/src/front/wgsl/parse/directive/language_extension.rs
-index c4b003a..f2c2f9a 100644
+index c4b003a..516d345 100644
 --- a/src/front/wgsl/parse/directive/language_extension.rs
 +++ b/src/front/wgsl/parse/directive/language_extension.rs
-@@ -17,6 +17,10 @@ impl LanguageExtension {
+@@ -17,6 +17,11 @@ impl LanguageExtension {
      const PACKED4X8_INTEGER_DOT_PRODUCT: &'static str = "packed_4x8_integer_dot_product";
      const UNRESTRICTED_POINTER_PARAMETERS: &'static str = "unrestricted_pointer_parameters";
      const POINTER_COMPOSITE_ACCESS: &'static str = "pointer_composite_access";
@@ -1104,10 +1106,11 @@ index c4b003a..f2c2f9a 100644
 +    const IMMEDIATE_ADDRESS_SPACE: &'static str = "immediate_address_space";
 +    const FRAGMENT_DEPTH: &'static str = "fragment_depth";
 +    const SUBGROUP_ID: &'static str = "subgroup_id";
++    const TEXTURE_AND_SAMPLER_LET: &'static str = "texture_and_sampler_let";
  
      /// Convert from a sentinel word in WGSL into its associated [`LanguageExtension`], if possible.
      pub fn from_ident(s: &str) -> Option<Self> {
-@@ -33,6 +37,18 @@ impl LanguageExtension {
+@@ -33,6 +38,17 @@ impl LanguageExtension {
              Self::POINTER_COMPOSITE_ACCESS => {
                  Self::Implemented(ImplementedLanguageExtension::PointerCompositeAccess)
              }
@@ -1117,16 +1120,15 @@ index c4b003a..f2c2f9a 100644
 +            Self::IMMEDIATE_ADDRESS_SPACE => {
 +                Self::Implemented(ImplementedLanguageExtension::ImmediateAddressSpace)
 +            }
-+            Self::FRAGMENT_DEPTH => {
-+                Self::Implemented(ImplementedLanguageExtension::FragmentDepth)
-+            }
-+            Self::SUBGROUP_ID => {
-+                Self::Implemented(ImplementedLanguageExtension::SubgroupId)
++            Self::FRAGMENT_DEPTH => Self::Implemented(ImplementedLanguageExtension::FragmentDepth),
++            Self::SUBGROUP_ID => Self::Implemented(ImplementedLanguageExtension::SubgroupId),
++            Self::TEXTURE_AND_SAMPLER_LET => {
++                Self::Implemented(ImplementedLanguageExtension::TextureAndSamplerLet)
 +            }
              _ => return None,
          })
      }
-@@ -57,6 +73,10 @@ pub enum ImplementedLanguageExtension {
+@@ -57,6 +73,11 @@ pub enum ImplementedLanguageExtension {
      ReadOnlyAndReadWriteStorageTextures,
      Packed4x8IntegerDotProduct,
      PointerCompositeAccess,
@@ -1134,10 +1136,11 @@ index c4b003a..f2c2f9a 100644
 +    ImmediateAddressSpace,
 +    FragmentDepth,
 +    SubgroupId,
++    TextureAndSamplerLet,
  }
  
  impl ImplementedLanguageExtension {
-@@ -65,6 +85,10 @@ impl ImplementedLanguageExtension {
+@@ -65,6 +86,11 @@ impl ImplementedLanguageExtension {
          Self::ReadOnlyAndReadWriteStorageTextures,
          Self::Packed4x8IntegerDotProduct,
          Self::PointerCompositeAccess,
@@ -1145,10 +1148,11 @@ index c4b003a..f2c2f9a 100644
 +        Self::ImmediateAddressSpace,
 +        Self::FragmentDepth,
 +        Self::SubgroupId,
++        Self::TextureAndSamplerLet,
      ];
  
      /// Returns slice of all variants of [`ImplementedLanguageExtension`].
-@@ -84,6 +108,14 @@ impl ImplementedLanguageExtension {
+@@ -84,6 +110,17 @@ impl ImplementedLanguageExtension {
              ImplementedLanguageExtension::PointerCompositeAccess => {
                  LanguageExtension::POINTER_COMPOSITE_ACCESS
              }
@@ -1160,6 +1164,9 @@ index c4b003a..f2c2f9a 100644
 +            }
 +            ImplementedLanguageExtension::FragmentDepth => LanguageExtension::FRAGMENT_DEPTH,
 +            ImplementedLanguageExtension::SubgroupId => LanguageExtension::SUBGROUP_ID,
++            ImplementedLanguageExtension::TextureAndSamplerLet => {
++                LanguageExtension::TEXTURE_AND_SAMPLER_LET
++            }
          }
      }
  }
@@ -1583,10 +1590,36 @@ index ea3e43e..381c0cf 100644
              Ok(num) => Ok(Number::F32(num)),
              // can only be ParseHexfErrorKind::Inexact but we can't check since it's private
 diff --git a/src/front/wgsl/tests.rs b/src/front/wgsl/tests.rs
-index c94ea1d..4948bad 100644
+index c94ea1d..0f63659 100644
 --- a/src/front/wgsl/tests.rs
 +++ b/src/front/wgsl/tests.rs
-@@ -801,52 +801,60 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
+@@ -28,6 +28,25 @@ fn parse_types() {
+     parse_str("var t: texture_storage_3d<r32float,read>;").unwrap();
+ }
+ 
++#[test]
++fn texture_and_sampler_let() {
++    let module = parse_str(
++        "requires texture_and_sampler_let;
++         @group(0) @binding(0) var texture: texture_2d<f32>;
++         fn dimensions() -> vec2<u32> {
++             let local_texture = texture;
++             return textureDimensions(local_texture);
++         }",
++    )
++    .unwrap();
++    crate::valid::Validator::new(
++        crate::valid::ValidationFlags::all(),
++        crate::valid::Capabilities::all(),
++    )
++    .validate(&module)
++    .unwrap();
++}
++
+ #[test]
+ fn parse_type_inference() {
+     parse_str(
+@@ -801,52 +820,60 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
          );
      }
  
@@ -1912,19 +1945,21 @@ index 3972ca1..8dad869 100644
                              log::debug!("Op {op:?} left type {other:?}");
                              false
 diff --git a/src/valid/function.rs b/src/valid/function.rs
-index a03564c..2703887 100644
+index a03564c..20145b0 100644
 --- a/src/valid/function.rs
 +++ b/src/valid/function.rs
-@@ -198,6 +198,8 @@ pub enum FunctionError {
+@@ -198,6 +198,10 @@ pub enum FunctionError {
          Handle<crate::Expression>,
          UniformityDisruptor,
      ),
-+    #[error("Required uniformity of control flow for a function call is not fulfilled because of {0:?}")]
++    #[error(
++        "Required uniformity of control flow for a function call is not fulfilled because of {0:?}"
++    )]
 +    NonUniformCall(UniformityRequirements, UniformityDisruptor),
      #[error("Functions that are not entry points cannot have `@location` or `@builtin` attributes on their arguments: \"{name}\" has attributes")]
      PipelineInputRegularFunction { name: String },
      #[error("Functions that are not entry points cannot have `@location` or `@builtin` attributes on their return value types")]
-@@ -834,6 +836,10 @@ impl super::Validator {
+@@ -834,6 +838,10 @@ impl super::Validator {
                      let info = self.validate_block(block, context)?;
                      stages &= info.stages;
                  }
