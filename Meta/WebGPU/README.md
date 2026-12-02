@@ -200,3 +200,20 @@ git apply --unidiff-zero naga-29.0.4-unrestricted-pointer-parameters.patch
 It implements the extension directive and removes the Function/Private-only
 restriction on function pointer parameters while keeping the existing pointer
 type validation. Naga's WGSL-enabled library tests pass 106/106 with the patch.
+
+Latest local `buffer_view` progress (December 2, 2026): the companion wgpu
+29.0.4 worktree now parses and validates opaque `buffer<N>` types and
+`bufferLength`, and lowers size metadata through nested function parameters.
+The CTS-sized/unsized parameter matrix is covered for `uniform`, read-only
+storage, read-write storage, and `workgroup`. The Naga WGSL/SPIR-V library suite
+passes 143/143, and `cargo check -p wgpu --features wgsl` succeeds. A release
+`wgpu-native` DLL was built against that worktree. Separately, a headless wgpu
+Vulkan execution on an NVIDIA RTX 3090 produced the expected sizes
+`[128, 128, 128, 128, 64, 64, 64, 64]` for those eight parameter cases. This
+executes the patched wgpu crate directly; the existing Ladybird binary has not
+yet been rebuilt with the new DLL, and the browser CTS group has not yet been
+run against it. `spirv-val` is not installed, and Naga's own SPIR-V reader
+cannot round-trip the matrix's unused `Uniform` runtime-array pointer type.
+The refreshed `wgpu-29.0.4-linear-indexing.patch` applies cleanly to a clean
+worktree at the matching base commit. `buffer_view` remains incomplete and is
+not yet advertised by the current Ladybird build.
