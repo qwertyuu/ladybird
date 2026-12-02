@@ -315,8 +315,8 @@ path.
 CTS follow-up (December 2, 2026): Naga now parses pointer-returning generic
 calls followed directly by member/index selectors on assignment targets. The
 `bufferView:lhs_call` validation group passes 8/8. The combined
-`bufferView`, `bufferLength`, and `bufferArrayView` run passes 309/319; the ten
-remaining failures are `bufferView:early_eval_errors` cases for minimum-size,
-offset-alignment, and negative-offset checks, including checks that must be
-deferred until pipeline creation when overrides are involved. These checks are
-required by the current WGSL specification and are still outstanding.
+`bufferView`, `bufferLength`, and `bufferArrayView` run passes 317/319. The
+remaining two failures are `bufferView:early_eval_errors` cases that require
+interprocedural propagation of the originating buffer's minimum size through
+unsized pointer parameters, including one pipeline-override case. The current
+WGSL specification requires this propagation; it remains outstanding.

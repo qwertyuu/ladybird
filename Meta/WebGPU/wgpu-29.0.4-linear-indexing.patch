@@ -12850,19 +12850,82 @@ index 30ab11aef9..b441cc716b 100644
          uniformity: Uniformity::new(),
          may_kill: false,
 diff --git a/naga/src/valid/expression.rs b/naga/src/valid/expression.rs
-index 3972ca1fb0..9aff9b72c0 100644
+index 3972ca1fb0..cf167f579e 100644
 --- a/naga/src/valid/expression.rs
 +++ b/naga/src/valid/expression.rs
-@@ -25,6 +25,8 @@ pub enum ExpressionError {
+@@ -1,4 +1,4 @@
+-use super::{compose::validate_compose, FunctionInfo, ModuleInfo, ShaderStages, TypeFlags};
++use super::{FunctionInfo, ModuleInfo, ShaderStages, TypeFlags, compose::validate_compose};
+ use crate::arena::UniqueArena;
+ use crate::{
+     arena::Handle,
+@@ -9,7 +9,9 @@ use crate::{
+ #[derive(Clone, Debug, thiserror::Error)]
+ #[cfg_attr(test, derive(PartialEq))]
+ pub enum ExpressionError {
+-    #[error("Used by a statement before it was introduced into the scope by any of the dominating blocks")]
++    #[error(
++        "Used by a statement before it was introduced into the scope by any of the dominating blocks"
++    )]
+     NotInScope,
+     #[error("Base type {0:?} is not compatible with this expression")]
+     InvalidBaseType(Handle<crate::Expression>),
+@@ -25,6 +27,12 @@ pub enum ExpressionError {
      InvalidPointerType(Handle<crate::Expression>),
      #[error("Array length of {0:?} can't be done")]
      InvalidArrayType(Handle<crate::Expression>),
 +    #[error("bufferLength argument is not a pointer to a buffer")]
 +    InvalidBufferLengthArg(Handle<crate::Expression>),
++    #[error("bufferView offset is negative or not correctly aligned")]
++    InvalidBufferViewOffset(Handle<crate::Expression>),
++    #[error("bufferView view extends beyond the fixed-size buffer")]
++    BufferViewOutOfBounds(Handle<crate::Expression>),
      #[error("Get intersection of {0:?} can't be done")]
      InvalidRayQueryType(Handle<crate::Expression>),
      #[error("Splatting {0:?} can't be done")]
-@@ -365,31 +367,36 @@ impl super::Validator {
+@@ -56,7 +64,9 @@ pub enum ExpressionError {
+         rhs_expr: Handle<crate::Expression>,
+         rhs_type: crate::TypeInner,
+     },
+-    #[error("Expected selection argument types to match, but reject value of type {reject:?} does not match accept value of value {accept:?}")]
++    #[error(
++        "Expected selection argument types to match, but reject value of type {reject:?} does not match accept value of value {accept:?}"
++    )]
+     SelectValuesTypeMismatch {
+         accept: crate::TypeInner,
+         reject: crate::TypeInner,
+@@ -103,7 +113,9 @@ pub enum ExpressionError {
+     InvalidImageOtherIndexType(Handle<crate::Expression>),
+     #[error("Image coordinate type of {1:?} does not match dimension {0:?}")]
+     InvalidImageCoordinateType(crate::ImageDimension, Handle<crate::Expression>),
+-    #[error("Comparison sampling mismatch: image has class {image:?}, but the sampler is comparison={sampler}, and the reference was provided={has_ref}")]
++    #[error(
++        "Comparison sampling mismatch: image has class {image:?}, but the sampler is comparison={sampler}, and the reference was provided={has_ref}"
++    )]
+     ComparisonSamplingMismatch {
+         image: crate::ImageClass,
+         sampler: bool,
+@@ -147,7 +159,9 @@ pub enum ExpressionError {
+     MissingCapabilities(super::Capabilities),
+     #[error(transparent)]
+     Literal(#[from] LiteralError),
+-    #[error("{0:?} is not supported for Width {2} {1:?} arguments yet, see https://github.com/gfx-rs/wgpu/issues/5276")]
++    #[error(
++        "{0:?} is not supported for Width {2} {1:?} arguments yet, see https://github.com/gfx-rs/wgpu/issues/5276"
++    )]
+     UnsupportedWidth(crate::MathFunction, crate::ScalarKind, crate::Bytes),
+     #[error("Invalid operand for cooperative op")]
+     InvalidCooperativeOperand(Handle<crate::Expression>),
+@@ -242,7 +256,7 @@ impl super::Validator {
+                 _ => return Err(ConstExpressionError::InvalidSplatType(value)),
+             },
+             _ if global_expr_kind.is_const(handle) || self.overrides_resolved => {
+-                return Err(ConstExpressionError::NonFullyEvaluatedConst)
++                return Err(ConstExpressionError::NonFullyEvaluatedConst);
+             }
+             // the constant evaluator will report errors about override-expressions
+             _ => {}
+@@ -365,31 +379,36 @@ impl super::Validator {
                      }
                  }
  
@@ -12913,16 +12976,16 @@ index 3972ca1fb0..9aff9b72c0 100644
 -                    Err(crate::proc::ConstValueError::InvalidType) => {
 -                        return Err(ExpressionError::InvalidIndexType(index))
 +                        Err(crate::proc::ConstValueError::Negative) => {
-+                            return Err(ExpressionError::NegativeIndex(base))
++                            return Err(ExpressionError::NegativeIndex(base));
 +                        }
 +                        Err(crate::proc::ConstValueError::NonConst) => {}
 +                        Err(crate::proc::ConstValueError::InvalidType) => {
-+                            return Err(ExpressionError::InvalidIndexType(index))
++                            return Err(ExpressionError::InvalidIndexType(index));
 +                        }
                      }
                  }
  
-@@ -486,10 +493,14 @@ impl super::Validator {
+@@ -486,10 +505,14 @@ impl super::Validator {
              E::LocalVariable(_handle) => ShaderStages::all(),
              E::Load { pointer } => {
                  match resolver[pointer] {
@@ -12940,7 +13003,61 @@ index 3972ca1fb0..9aff9b72c0 100644
                      Ti::ValuePointer { .. } => {}
                      ref other => {
                          log::debug!("Loading {other:?}");
-@@ -992,11 +1003,7 @@ impl super::Validator {
+@@ -620,7 +643,7 @@ impl super::Validator {
+                     match dim {
+                         crate::ImageDimension::D2 | crate::ImageDimension::Cube => {}
+                         crate::ImageDimension::D1 | crate::ImageDimension::D3 => {
+-                            return Err(ExpressionError::InvalidGatherDimension(dim))
++                            return Err(ExpressionError::InvalidGatherDimension(dim));
+                         }
+                     };
+                     let max_component = match class {
+@@ -699,7 +722,7 @@ impl super::Validator {
+                                     ..
+                                 }) => {}
+                                 _ => {
+-                                    return Err(ExpressionError::InvalidSampleLevelExactType(expr))
++                                    return Err(ExpressionError::InvalidSampleLevelExactType(expr));
+                                 }
+                             },
+                             _ => match resolver[expr] {
+@@ -707,7 +730,7 @@ impl super::Validator {
+                                     kind: Sk::Float, ..
+                                 }) => {}
+                                 _ => {
+-                                    return Err(ExpressionError::InvalidSampleLevelExactType(expr))
++                                    return Err(ExpressionError::InvalidSampleLevelExactType(expr));
+                                 }
+                             },
+                         }
+@@ -748,7 +771,7 @@ impl super::Validator {
+                                     },
+                             } if size as u32 == num_components => {}
+                             _ => {
+-                                return Err(ExpressionError::InvalidSampleLevelGradientType(dim, x))
++                                return Err(ExpressionError::InvalidSampleLevelGradientType(dim, x));
+                             }
+                         }
+                         match resolver[y] {
+@@ -763,7 +786,7 @@ impl super::Validator {
+                                     },
+                             } if size as u32 == num_components => {}
+                             _ => {
+-                                return Err(ExpressionError::InvalidSampleLevelGradientType(dim, y))
++                                return Err(ExpressionError::InvalidSampleLevelGradientType(dim, y));
+                             }
+                         }
+                         ShaderStages::all()
+@@ -846,7 +869,7 @@ impl super::Validator {
+                                     _ => {
+                                         return Err(ExpressionError::InvalidImageOtherIndexType(
+                                             level,
+-                                        ))
++                                        ));
+                                     }
+                                 }
+                                 class.is_mipmapped()
+@@ -992,11 +1015,7 @@ impl super::Validator {
                          }
                      }
                      Bo::LogicalAnd | Bo::LogicalOr => match *left_inner {
@@ -12953,7 +13070,7 @@ index 3972ca1fb0..9aff9b72c0 100644
                          ref other => {
                              log::debug!("Op {op:?} left type {other:?}");
                              false
-@@ -1297,6 +1304,64 @@ impl super::Validator {
+@@ -1297,6 +1316,108 @@ impl super::Validator {
                      return Err(ExpressionError::InvalidArrayType(expr));
                  }
              },
@@ -13012,6 +13129,50 @@ index 3972ca1fb0..9aff9b72c0 100644
 +                    .contains(TypeFlags::HOST_SHAREABLE)
 +                {
 +                    return Err(ExpressionError::InvalidBufferLengthArg(pointer));
++                }
++
++                // WGSL requires compile-time diagnostics when a constant
++                // view offset is negative, misaligned, or outside a fixed
++                // size buffer. Runtime offsets remain implementation-defined
++                // and are guarded by the backend lowering.
++                if expr_kind.is_const(offset) {
++                    let offset_value = match module
++                        .to_ctx()
++                        .get_const_val_from::<u32, _>(offset, &function.expressions)
++                    {
++                        Ok(value) => Some(value),
++                        Err(crate::proc::ConstValueError::Negative) => {
++                            return Err(ExpressionError::InvalidBufferViewOffset(offset));
++                        }
++                        Err(_) => None,
++                    };
++
++                    if let Some(offset_value) = offset_value {
++                        if !self.layouter[base].alignment.is_aligned(offset_value) {
++                            return Err(ExpressionError::InvalidBufferViewOffset(offset));
++                        }
++
++                        let buffer_type = match resolver[pointer] {
++                            Ti::Pointer { base, .. } => &module.types[base].inner,
++                            _ => unreachable!("buffer pointer type validated above"),
++                        };
++                        if let Ti::Buffer { size, .. } = *buffer_type {
++                            if let (Ok(crate::proc::IndexableLength::Known(buffer_size)), true) = (
++                                size.resolve(module.to_ctx()),
++                                self.types[base.index()]
++                                    .flags
++                                    .contains(TypeFlags::CREATION_RESOLVED),
++                            ) {
++                                let view_size = module.types[base].inner.size(module.to_ctx());
++                                if offset_value
++                                    .checked_add(view_size)
++                                    .is_none_or(|end| end > buffer_size)
++                                {
++                                    return Err(ExpressionError::BufferViewOutOfBounds(offset));
++                                }
++                            }
++                        }
++                    }
 +                }
 +                ShaderStages::all()
 +            }
