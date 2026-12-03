@@ -12239,7 +12239,7 @@ index f63ebf3ae7..7fd440ae49 100644
      ///
      /// Naga IR does not have "phi" instructions. If you need to use
 diff --git a/naga/src/proc/constant_evaluator.rs b/naga/src/proc/constant_evaluator.rs
-index f14d7026f4..9af52e0cfb 100644
+index f14d7026f4..a66124b8fb 100644
 --- a/naga/src/proc/constant_evaluator.rs
 +++ b/naga/src/proc/constant_evaluator.rs
 @@ -796,7 +796,7 @@ impl ExpressionKindTracker {
@@ -12313,7 +12313,27 @@ index f14d7026f4..9af52e0cfb 100644
              Expression::Load { .. } => Err(ConstantEvaluatorError::Load),
              Expression::LocalVariable(_) => Err(ConstantEvaluatorError::LocalVariable),
              Expression::Derivative { .. } => Err(ConstantEvaluatorError::Derivative),
-@@ -1921,6 +1948,183 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1687,7 +1714,18 @@ impl<'a> ConstantEvaluator<'a> {
+             }
+             crate::MathFunction::Pow => {
+                 component_wise_float!(self, span, [arg, arg1.unwrap()], |e1, e2| {
+-                    Ok([e1.powf(e2)])
++                    // WGSL constant evaluation rejects the domain errors covered by
++                    // the WebGPU CTS, as well as results that overflow the result
++                    // type. `powf` alone would silently produce NaN or infinity.
++                    if e1 < Zero::zero() || (e1.is_zero() && e2 <= Zero::zero()) {
++                        return Err(ConstantEvaluatorError::InvalidMathArgValue("pow".into()));
++                    }
++                    let result = e1.powf(e2);
++                    if result.is_finite() {
++                        Ok([result])
++                    } else {
++                        Err(ConstantEvaluatorError::Overflow("pow".into()))
++                    }
+                 })
+             }
+ 
+@@ -1921,6 +1959,183 @@ impl<'a> ConstantEvaluator<'a> {
                  result.register_as_evaluated_expr(self, span)
              }
  
@@ -12497,7 +12517,7 @@ index f14d7026f4..9af52e0cfb 100644
              // unimplemented
              crate::MathFunction::Modf
              | crate::MathFunction::Frexp
-@@ -1929,11 +2133,7 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1929,11 +2144,7 @@ impl<'a> ConstantEvaluator<'a> {
              | crate::MathFunction::FaceForward
              | crate::MathFunction::Reflect
              | crate::MathFunction::Refract
@@ -12509,7 +12529,7 @@ index f14d7026f4..9af52e0cfb 100644
              | crate::MathFunction::QuantizeToF16
              | crate::MathFunction::ExtractBits
              | crate::MathFunction::InsertBits
-@@ -2521,6 +2721,69 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2521,6 +2732,69 @@ impl<'a> ConstantEvaluator<'a> {
          self.register_evaluated_expr(expr, span)
      }
  
@@ -12579,7 +12599,7 @@ index f14d7026f4..9af52e0cfb 100644
      /// Convert the scalar leaves of  `expr` to `target`, handling arrays.
      ///
      /// `expr` must be a `Compose` expression whose type is a scalar, vector,
-@@ -2680,20 +2943,20 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2680,20 +2954,20 @@ impl<'a> ConstantEvaluator<'a> {
                              BinaryOperator::Add => a.wrapping_add(b),
                              BinaryOperator::Subtract => a.wrapping_sub(b),
                              BinaryOperator::Multiply => a.wrapping_mul(b),
