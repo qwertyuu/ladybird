@@ -789,7 +789,7 @@ index 613f795b03..658cb13611 100644
    }
  }
 diff --git a/naga/src/back/dot/mod.rs b/naga/src/back/dot/mod.rs
-index 9c617a3b1e..6e5989fefc 100644
+index 9c617a3b1e..37ee609999 100644
 --- a/naga/src/back/dot/mod.rs
 +++ b/naga/src/back/dot/mod.rs
 @@ -114,7 +114,7 @@ impl StatementGraph {
@@ -801,7 +801,18 @@ index 9c617a3b1e..6e5989fefc 100644
                      let (other, last) = self.add(b, targets);
                      self.flow.push((id, other, ""));
                      // All following nodes should connect to the end of the block
-@@ -755,6 +755,28 @@ fn write_function_expressions(
+@@ -748,6 +748,10 @@ fn write_function_expressions(
+                 };
+                 (string.into(), 3)
+             }
++            E::Bitcast { expr, ty } => {
++                edges.insert("", expr);
++                (format!("Bitcast<{ty:?}>").into(), 3)
++            }
+             E::CallResult(_function) => ("CallResult".into(), 4),
+             E::AtomicResult { .. } => ("AtomicResult".into(), 4),
+             E::WorkGroupUniformLoadResult { .. } => ("WorkGroupUniformLoadResult".into(), 4),
+@@ -755,6 +759,28 @@ fn write_function_expressions(
                  edges.insert("", expr);
                  ("ArrayLength".into(), 7)
              }
@@ -844,7 +855,7 @@ index eea8d5934c..ad44848707 100644
          Bi::NumSubgroups => "gl_NumSubgroups",
          Bi::SubgroupId => "gl_SubgroupID",
 diff --git a/naga/src/back/glsl/writer.rs b/naga/src/back/glsl/writer.rs
-index 7232605ffb..734fe47029 100644
+index 7232605ffb..341162177e 100644
 --- a/naga/src/back/glsl/writer.rs
 +++ b/naga/src/back/glsl/writer.rs
 @@ -525,6 +525,11 @@ impl<'a, W: Write> Writer<'a, W> {
@@ -871,7 +882,21 @@ index 7232605ffb..734fe47029 100644
                  write!(self.out, "{level}")?;
                  writeln!(self.out, "{{")?;
                  for sta in block.iter() {
-@@ -3787,6 +3795,13 @@ impl<'a, W: Write> Writer<'a, W> {
+@@ -3774,6 +3782,13 @@ impl<'a, W: Write> Writer<'a, W> {
+                     }
+                 }
+             }
++            Expression::Bitcast { expr, ty } => {
++                let target = &self.module.types[ty].inner;
++                self.write_value_type(target)?;
++                write!(self.out, "(")?;
++                self.write_expr(expr, ctx)?;
++                write!(self.out, ")")?;
++            }
+             // These expressions never show up in `Emit`.
+             Expression::CallResult(_)
+             | Expression::AtomicResult { .. }
+@@ -3787,6 +3802,13 @@ impl<'a, W: Write> Writer<'a, W> {
                  self.write_expr(expr, ctx)?;
                  write!(self.out, ".length())")?
              }
@@ -885,7 +910,7 @@ index 7232605ffb..734fe47029 100644
              // not supported yet
              Expression::RayQueryGetIntersection { .. }
              | Expression::RayQueryVertexPositions { .. }
-@@ -4593,3 +4608,49 @@ impl<'a, W: Write> Writer<'a, W> {
+@@ -4593,3 +4615,49 @@ impl<'a, W: Write> Writer<'a, W> {
          }
      }
  }
@@ -950,7 +975,7 @@ index f7ad4ffd17..8102b24f3a 100644
              // These builtins map to functions
              Self::SubgroupSize
 diff --git a/naga/src/back/hlsl/writer.rs b/naga/src/back/hlsl/writer.rs
-index 55675c68da..7de754aeae 100644
+index 55675c68da..ab668db45a 100644
 --- a/naga/src/back/hlsl/writer.rs
 +++ b/naga/src/back/hlsl/writer.rs
 @@ -62,6 +62,7 @@ struct EpStructMember {
@@ -1184,7 +1209,24 @@ index 55675c68da..7de754aeae 100644
                  write!(self.out, "{level}")?;
                  writeln!(self.out, "{{")?;
                  for sta in block.iter() {
-@@ -4302,6 +4450,13 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+@@ -3719,6 +3867,16 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+                     }
+                 }
+             }
++            Expression::Bitcast { expr, ty } => {
++                let target = &module.types[ty].inner;
++                write!(
++                    self.out,
++                    "as{}(",
++                    target.scalar_kind().unwrap().to_hlsl_cast()
++                )?;
++                self.write_expr(module, expr, func_ctx)?;
++                write!(self.out, ")")?;
++            }
+             Expression::Math {
+                 fun,
+                 arg,
+@@ -4302,6 +4460,13 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                  let var_name = &self.names[&NameKey::GlobalVariable(var_handle)];
                  write!(self.out, "({var_name}) - {offset}) / {stride})")?
              }
@@ -1198,7 +1240,7 @@ index 55675c68da..7de754aeae 100644
              Expression::Derivative { axis, ctrl, expr } => {
                  use crate::{DerivativeAxis as Axis, DerivativeControl as Ctrl};
                  if axis == Axis::Width && (ctrl == Ctrl::Coarse || ctrl == Ctrl::Fine) {
-@@ -4641,6 +4796,47 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+@@ -4641,6 +4806,47 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
      }
  }
  
@@ -1282,7 +1324,7 @@ index 39b508df68..da139e4cd5 100644
                      Bi::NumSubgroups => "simdgroups_per_threadgroup",
                      Bi::SubgroupId => "simdgroup_index_in_threadgroup",
 diff --git a/naga/src/back/msl/writer.rs b/naga/src/back/msl/writer.rs
-index 3eaa14e69f..3054e04f16 100644
+index 3eaa14e69f..14a4e9b1ae 100644
 --- a/naga/src/back/msl/writer.rs
 +++ b/naga/src/back/msl/writer.rs
 @@ -290,6 +290,7 @@ impl Display for TypeContext<'_> {
@@ -1301,7 +1343,26 @@ index 3eaa14e69f..3054e04f16 100644
              // handle types may be different, depending on the global var access, so we always inline them
              Ti::Image { .. }
              | Ti::Sampler { .. }
-@@ -2868,6 +2870,13 @@ impl<W: Write> Writer<W> {
+@@ -2829,6 +2831,18 @@ impl<W: Write> Writer<W> {
+                     )))
+                 }
+             },
++            crate::Expression::Bitcast { expr, ty } => {
++                let type_name = TypeContext {
++                    handle: ty,
++                    gctx: context.module.to_ctx(),
++                    names: &self.names,
++                    access: crate::StorageAccess::empty(),
++                    first_time: false,
++                };
++                write!(self.out, "as_type<{type_name}>(")?;
++                self.put_expression(expr, context, true)?;
++                write!(self.out, ")")?;
++            }
+             // has to be a named expression
+             crate::Expression::CallResult(_)
+             | crate::Expression::AtomicResult { .. }
+@@ -2868,6 +2882,13 @@ impl<W: Write> Writer<W> {
                      write!(self.out, ")")?;
                  }
              }
@@ -1315,7 +1376,7 @@ index 3eaa14e69f..3054e04f16 100644
              crate::Expression::RayQueryVertexPositions { .. } => {
                  unimplemented!()
              }
-@@ -3764,7 +3773,10 @@ impl<W: Write> Writer<W> {
+@@ -3764,7 +3785,10 @@ impl<W: Write> Writer<W> {
                          }
                      }
                  }
@@ -1327,7 +1388,7 @@ index 3eaa14e69f..3054e04f16 100644
                      if !block.is_empty() {
                          writeln!(self.out, "{level}{{")?;
                          self.put_block(level.next(), block, context)?;
-@@ -5715,6 +5727,20 @@ template <typename A>
+@@ -5715,6 +5739,20 @@ template <typename A>
                  writeln!(self.out, "}}")?;
                  Ok((name, 4, Some(VectorSize::Quad), Scalar::F32))
              }
@@ -1348,7 +1409,7 @@ index 3eaa14e69f..3054e04f16 100644
          }
      }
  
-@@ -7255,12 +7281,51 @@ template <typename A>
+@@ -7255,12 +7293,51 @@ template <typename A>
              }
  
              let mut local_invocation_id = None;
@@ -1400,7 +1461,7 @@ index 3eaa14e69f..3054e04f16 100644
                      Some(binding @ &crate::Binding::BuiltIn { .. }) => binding,
                      _ => continue,
                  };
-@@ -7297,6 +7362,28 @@ template <typename A>
+@@ -7297,6 +7374,28 @@ template <typename A>
                  writeln!(self.out)?;
              }
  
@@ -1429,7 +1490,7 @@ index 3eaa14e69f..3054e04f16 100644
              let need_workgroup_variables_initialization =
                  self.need_workgroup_variables_initialization(options, ep, module, fun_info);
  
-@@ -7563,6 +7650,76 @@ template <typename A>
+@@ -7563,6 +7662,76 @@ template <typename A>
              // end of the entry point argument list
              writeln!(self.out, ") {{")?;
  
@@ -1506,7 +1567,7 @@ index 3eaa14e69f..3054e04f16 100644
              // Starting the function body.
              if do_vertex_pulling {
                  // Provide zero values for all the attributes, which we will overwrite with
-@@ -8150,6 +8307,55 @@ mod workgroup_mem_init {
+@@ -8150,6 +8319,55 @@ mod workgroup_mem_init {
      }
  }
  
@@ -1563,7 +1624,7 @@ index 3eaa14e69f..3054e04f16 100644
      const fn to_msl(self) -> &'static str {
          match self {
 diff --git a/naga/src/back/pipeline_constants.rs b/naga/src/back/pipeline_constants.rs
-index 6e86ee360e..d25e0202a5 100644
+index 6e86ee360e..6e69e063b5 100644
 --- a/naga/src/back/pipeline_constants.rs
 +++ b/naga/src/back/pipeline_constants.rs
 @@ -5,7 +5,7 @@ use alloc::{
@@ -2011,7 +2072,11 @@ index 6e86ee360e..d25e0202a5 100644
  /// Replace every expression handle in `expr` with its counterpart
  /// given by `new_pos`.
  fn adjust_expr(new_pos: &HandleVec<Expression, Handle<Expression>>, expr: &mut Expression) {
-@@ -659,6 +1042,27 @@ fn adjust_expr(new_pos: &HandleVec<Expression, Handle<Expression>>, expr: &mut E
+@@ -656,9 +1039,31 @@ fn adjust_expr(new_pos: &HandleVec<Expression, Handle<Expression>>, expr: &mut E
+         } => {
+             adjust(expr);
+         }
++        Expression::Bitcast { ref mut expr, .. } => adjust(expr),
          Expression::ArrayLength(ref mut expr) => {
              adjust(expr);
          }
@@ -2039,7 +2104,7 @@ index 6e86ee360e..d25e0202a5 100644
          Expression::RayQueryGetIntersection {
              ref mut query,
              committed: _,
-@@ -728,6 +1132,10 @@ fn adjust_stmt(new_pos: &HandleVec<Expression, Handle<Expression>>, stmt: &mut S
+@@ -728,6 +1133,10 @@ fn adjust_stmt(new_pos: &HandleVec<Expression, Handle<Expression>>, stmt: &mut S
          Statement::Block(ref mut block) => {
              adjust_block(new_pos, block);
          }
@@ -2050,7 +2115,7 @@ index 6e86ee360e..d25e0202a5 100644
          Statement::If {
              ref mut condition,
              ref mut accept,
-@@ -972,6 +1380,19 @@ fn filter_emits_in_block(block: &mut Block, expressions: &Arena<Expression>) {
+@@ -972,6 +1381,19 @@ fn filter_emits_in_block(block: &mut Block, expressions: &Arena<Expression>) {
                  filter_emits_in_block(&mut child, expressions);
                  block.push(Statement::Block(child), span);
              }
@@ -2071,7 +2136,7 @@ index 6e86ee360e..d25e0202a5 100644
                  condition,
                  mut accept,
 diff --git a/naga/src/back/spv/block.rs b/naga/src/back/spv/block.rs
-index f83d8920e2..910729283d 100644
+index f83d8920e2..a377c95ece 100644
 --- a/naga/src/back/spv/block.rs
 +++ b/naga/src/back/spv/block.rs
 @@ -104,6 +104,332 @@ enum ExpressionPointer {
@@ -2857,7 +2922,24 @@ index f83d8920e2..910729283d 100644
              crate::Expression::CallResult(_)
              | crate::Expression::AtomicResult { .. }
              | crate::Expression::WorkGroupUniformLoadResult { .. }
-@@ -2097,6 +2827,13 @@ impl BlockContext<'_> {
+@@ -1964,6 +2694,16 @@ impl BlockContext<'_> {
+                 kind,
+                 convert,
+             } => self.write_as_expression(expr, convert, kind, block, result_type_id)?,
++            crate::Expression::Bitcast { expr, .. } => {
++                let id = self.gen_id();
++                block.body.push(Instruction::unary(
++                    spirv::Op::Bitcast,
++                    result_type_id,
++                    id,
++                    self.cached[expr],
++                ));
++                id
++            }
+             crate::Expression::ImageLoad {
+                 image,
+                 coordinate,
+@@ -2097,6 +2837,13 @@ impl BlockContext<'_> {
                  id
              }
              crate::Expression::ArrayLength(expr) => self.write_runtime_array_length(expr, block)?,
@@ -2871,7 +2953,7 @@ index f83d8920e2..910729283d 100644
              crate::Expression::RayQueryGetIntersection { query, committed } => {
                  let query_id = self.cached[query];
                  let init_tracker_id = *self
-@@ -2167,6 +2904,10 @@ impl BlockContext<'_> {
+@@ -2167,6 +2914,10 @@ impl BlockContext<'_> {
                                  id
                              },
                          ),
@@ -2882,7 +2964,7 @@ index f83d8920e2..910729283d 100644
                  }
              }
              crate::Expression::CooperativeMultiplyAdd { a, b, c } => {
-@@ -2479,7 +3220,7 @@ impl BlockContext<'_> {
+@@ -2479,7 +3230,7 @@ impl BlockContext<'_> {
          block: &mut Block,
          type_adjustment: AccessTypeAdjustment,
      ) -> Result<ExpressionPointer, Error> {
@@ -2891,7 +2973,7 @@ index f83d8920e2..910729283d 100644
              let resolution = &self.fun_info[expr_handle].ty;
              match type_adjustment {
                  AccessTypeAdjustment::None => self.writer.get_expression_type_id(resolution),
-@@ -2517,6 +3258,15 @@ impl BlockContext<'_> {
+@@ -2517,6 +3268,15 @@ impl BlockContext<'_> {
          // iteration will append the correct index to the list for accessing
          // said column from the containing struct.
          let mut prev_decomposed_matrix_index = None;
@@ -2907,7 +2989,7 @@ index f83d8920e2..910729283d 100644
  
          self.temp_list.clear();
          let root_id = loop {
-@@ -2541,6 +3291,25 @@ impl BlockContext<'_> {
+@@ -2541,6 +3301,25 @@ impl BlockContext<'_> {
                      base
                  }
                  crate::Expression::AccessIndex { base, index } => {
@@ -2933,7 +3015,7 @@ index f83d8920e2..910729283d 100644
                      // Decide whether we're indexing a struct (bounds checks
                      // forbidden) or anything else (bounds checks required).
                      let mut base_ty = self.fun_info[base].ty.inner_with(&self.ir_module.types);
-@@ -2559,6 +3328,43 @@ impl BlockContext<'_> {
+@@ -2559,6 +3338,43 @@ impl BlockContext<'_> {
                          // accessing a column of a matrix member which has been decomposed directly
                          // into the struct, we must ensure we access the correct column.
                          crate::TypeInner::Struct { .. } => {
@@ -2977,7 +3059,7 @@ index f83d8920e2..910729283d 100644
                              let index = match base_ty_handle.and_then(|handle| {
                                  self.writer.std140_compat_uniform_types.get(&handle)
                              }) {
-@@ -2584,7 +3390,7 @@ impl BlockContext<'_> {
+@@ -2584,7 +3400,7 @@ impl BlockContext<'_> {
                              self.fun_info,
                              self.ir_module,
                              base,
@@ -2986,7 +3068,7 @@ index f83d8920e2..910729283d 100644
                          {
                              assert!(prev_decomposed_matrix_index.is_none());
                              prev_decomposed_matrix_index = Some(index);
-@@ -2618,270 +3424,3307 @@ impl BlockContext<'_> {
+@@ -2618,270 +3434,3307 @@ impl BlockContext<'_> {
                  crate::Expression::FunctionArgument(index) => {
                      break self.function.parameter_id(index);
                  }
@@ -3021,14 +3103,6 @@ index f83d8920e2..910729283d 100644
 -            (pointer_id, expr_pointer)
 -        };
 -        // Subsequent load, store and atomic operations require the pointer to be decorated as NonUniform
--        // if the binding array was accessed with a non-uniform index
--        // see VUID-RuntimeSpirv-NonUniform-06274
--        if is_non_uniform_binding_array {
--            self.writer
--                .decorate_non_uniform_binding_array_access(pointer_id)?;
--        }
--
--        Ok(expr_pointer)
 +                crate::Expression::BufferView {
 +                    pointer,
 +                    offset,
@@ -5059,12 +5133,14 @@ index f83d8920e2..910729283d 100644
 +            (pointer_id, expr_pointer)
 +        };
 +        // Subsequent load, store and atomic operations require the pointer to be decorated as NonUniform
-+        // if the binding array was accessed with a non-uniform index
-+        // see VUID-RuntimeSpirv-NonUniform-06274
-+        if is_non_uniform_binding_array {
-+            self.writer
-+                .decorate_non_uniform_binding_array_access(pointer_id)?;
-+        }
+         // if the binding array was accessed with a non-uniform index
+         // see VUID-RuntimeSpirv-NonUniform-06274
+         if is_non_uniform_binding_array {
+             self.writer
+                 .decorate_non_uniform_binding_array_access(pointer_id)?;
+         }
+-
+-        Ok(expr_pointer)
 +
 +        Ok(expr_pointer)
 +    }
@@ -6520,7 +6596,7 @@ index f83d8920e2..910729283d 100644
      fn spill_to_internal_variable(&mut self, base: Handle<crate::Expression>, block: &mut Block) {
          use indexmap::map::Entry;
  
-@@ -3446,6 +7289,7 @@ impl BlockContext<'_> {
+@@ -3446,6 +7299,7 @@ impl BlockContext<'_> {
                  matches!(
                      statement,
                      &(Statement::Block(..)
@@ -6528,7 +6604,7 @@ index f83d8920e2..910729283d 100644
                          | Statement::Break
                          | Statement::Continue
                          | Statement::Kill
-@@ -3469,7 +7313,11 @@ impl BlockContext<'_> {
+@@ -3469,7 +7323,11 @@ impl BlockContext<'_> {
                          }
                      }
                  }
@@ -6541,7 +6617,7 @@ index f83d8920e2..910729283d 100644
                      let scope_id = self.gen_id();
                      self.function.consume(block, Instruction::branch(scope_id));
  
-@@ -3770,57 +7618,264 @@ impl BlockContext<'_> {
+@@ -3770,57 +7628,264 @@ impl BlockContext<'_> {
                      self.writer.write_memory_barrier(flags, &mut block);
                  }
                  Statement::Store { pointer, value } => {
@@ -6855,7 +6931,7 @@ index f83d8920e2..910729283d 100644
                  }
                  Statement::ImageStore {
                      image,
-@@ -3835,8 +7890,65 @@ impl BlockContext<'_> {
+@@ -3835,8 +7900,65 @@ impl BlockContext<'_> {
                  } => {
                      let id = self.gen_id();
                      self.temp_list.clear();
@@ -6923,7 +6999,7 @@ index f83d8920e2..910729283d 100644
                      }
  
                      let type_id = match result {
-@@ -3882,6 +7994,26 @@ impl BlockContext<'_> {
+@@ -3882,6 +8004,26 @@ impl BlockContext<'_> {
                                  "Atomics out-of-bounds handling",
                              ));
                          }
@@ -6950,7 +7026,7 @@ index f83d8920e2..910729283d 100644
                      };
  
                      let space = self.fun_info[pointer]
-@@ -4175,6 +8307,26 @@ impl BlockContext<'_> {
+@@ -4175,6 +8317,26 @@ impl BlockContext<'_> {
                              // is the block we'll leave current on return.
                              selection.finish(self, ());
                          }
@@ -8002,7 +8078,7 @@ index 5fc74350ca..751116b2fe 100644
 +    assert!(has_integer_add);
 +}
 diff --git a/naga/src/back/wgsl/writer.rs b/naga/src/back/wgsl/writer.rs
-index b328a91ec5..e18cdb8be2 100644
+index b328a91ec5..bbd93ea707 100644
 --- a/naga/src/back/wgsl/writer.rs
 +++ b/naga/src/back/wgsl/writer.rs
 @@ -903,7 +903,10 @@ impl<W: Write> Writer<W> {
@@ -8017,7 +8093,21 @@ index b328a91ec5..e18cdb8be2 100644
                  write!(self.out, "{level}")?;
                  writeln!(self.out, "{{")?;
                  for sta in block.iter() {
-@@ -1787,6 +1790,40 @@ impl<W: Write> Writer<W> {
+@@ -1761,6 +1764,13 @@ impl<W: Write> Writer<W> {
+                 self.write_expr(module, expr, func_ctx)?;
+                 write!(self.out, ")")?;
+             }
++            Expression::Bitcast { expr, ty } => {
++                write!(self.out, "bitcast<")?;
++                self.write_type(module, ty)?;
++                write!(self.out, ">(")?;
++                self.write_expr(module, expr, func_ctx)?;
++                write!(self.out, ")")?;
++            }
+             Expression::Load { pointer } => {
+                 let is_atomic_pointer = func_ctx
+                     .resolve_type(pointer, &module.types)
+@@ -1787,6 +1797,40 @@ impl<W: Write> Writer<W> {
                  self.write_expr(module, expr, func_ctx)?;
                  write!(self.out, ")")?;
              }
@@ -8125,10 +8215,17 @@ index a678a617f7..0b61379b30 100644
              // More info https://github.com/gpuweb/gpuweb/issues/2105
              write!(out, "binding_array<")?;
 diff --git a/naga/src/compact/expressions.rs b/naga/src/compact/expressions.rs
-index 021401d00e..f84b5285d1 100644
+index 021401d00e..4bd74cb8c6 100644
 --- a/naga/src/compact/expressions.rs
 +++ b/naga/src/compact/expressions.rs
-@@ -238,6 +238,29 @@ impl ExpressionTracer<'_> {
+@@ -235,9 +235,36 @@ impl ExpressionTracer<'_> {
+             } => {
+                 self.expressions_used.insert(expr);
+             }
++            Ex::Bitcast { expr, ty } => {
++                self.expressions_used.insert(expr);
++                self.types_used.insert(ty);
++            }
              Ex::ArrayLength(expr) => {
                  self.expressions_used.insert(expr);
              }
@@ -8158,7 +8255,21 @@ index 021401d00e..f84b5285d1 100644
              // `CallResult` expressions do contain a function handle, but any used
              // `CallResult` expression should have an associated `ir::Statement::Call`
              // that we will trace.
-@@ -420,6 +443,27 @@ impl ModuleMap {
+@@ -410,6 +437,13 @@ impl ModuleMap {
+                 kind: _,
+                 convert: _,
+             } => adjust(expr),
++            Ex::Bitcast {
++                ref mut expr,
++                ref mut ty,
++            } => {
++                adjust(expr);
++                self.types.adjust(ty);
++            }
+             Ex::CallResult(ref mut function) => {
+                 self.functions.adjust(function);
+             }
+@@ -420,6 +454,27 @@ impl ModuleMap {
              Ex::WorkGroupUniformLoadResult { ref mut ty } => self.types.adjust(ty),
              Ex::SubgroupOperationResult { ref mut ty } => self.types.adjust(ty),
              Ex::ArrayLength(ref mut expr) => adjust(expr),
@@ -8376,7 +8487,7 @@ index f8408695e7..184b793c04 100644
          }
      }
 diff --git a/naga/src/front/wgsl/lower/mod.rs b/naga/src/front/wgsl/lower/mod.rs
-index e7fb73e875..6f3ab59ad8 100644
+index e7fb73e875..0c81782130 100644
 --- a/naga/src/front/wgsl/lower/mod.rs
 +++ b/naga/src/front/wgsl/lower/mod.rs
 @@ -3,15 +3,18 @@ use alloc::{
@@ -9295,7 +9406,50 @@ index e7fb73e875..6f3ab59ad8 100644
                  "bitcast" => {
                      let ty = template_params.ty(self, ctx)?;
  
-@@ -3193,6 +3868,47 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3047,27 +3722,24 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+                     let expr = self.expression(args.next()?, ctx)?;
+                     args.finish()?;
+ 
+-                    let element_scalar = match ctx.module.types[ty].inner {
+-                        ir::TypeInner::Scalar(scalar) => scalar,
+-                        ir::TypeInner::Vector { scalar, .. } => scalar,
+-                        _ => {
+-                            let ty_resolution = resolve!(ctx, expr);
+-                            return Err(Box::new(Error::BadTypeCast {
+-                                from_type: ctx.type_resolution_to_string(ty_resolution),
+-                                span: function_span,
+-                                to_type: ctx.type_to_string(ty),
+-                            }));
++                    let source_ty = resolve!(ctx, expr);
++                    let numeric = |inner: &ir::TypeInner| match *inner {
++                        ir::TypeInner::Scalar(scalar) | ir::TypeInner::Vector { scalar, .. } => {
++                            scalar.kind.is_numeric()
+                         }
++                        _ => false,
+                     };
++                    if !numeric(source_ty.inner_with(&ctx.module.types))
++                        || !numeric(&ctx.module.types[ty].inner)
++                    {
++                        return Err(Box::new(Error::BadTypeCast {
++                            from_type: ctx.type_resolution_to_string(source_ty),
++                            span: function_span,
++                            to_type: ctx.type_to_string(ty),
++                        }));
++                    }
+ 
+-                    (
+-                        ir::Expression::As {
+-                            expr,
+-                            kind: element_scalar.kind,
+-                            convert: None,
+-                        },
+-                        MustUse::Yes,
+-                    )
++                    (ir::Expression::Bitcast { expr, ty }, MustUse::Yes)
+                 }
+                 "coopLoad" | "coopLoadT" => {
+                     let row_major = function_name.ends_with("T");
+@@ -3193,6 +3865,47 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
  
                      (ir::Expression::ArrayLength(expr), MustUse::Yes)
                  }
@@ -9343,7 +9497,7 @@ index e7fb73e875..6f3ab59ad8 100644
                  "atomicLoad" => {
                      let mut args = ctx.prepare_args(arguments, 1, function_span);
                      let (pointer, _scalar) = self.atomic_pointer(args.next()?, ctx)?;
-@@ -4525,7 +5241,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4525,7 +5238,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          let mode = if let Sg::BroadcastFirst = mode {
              ir::GatherMode::BroadcastFirst
          } else {
@@ -11940,7 +12094,7 @@ index c94ea1d0ae..5b6223c1b3 100644
          use crate::front::wgsl::assert_parse_err;
  
 diff --git a/naga/src/ir/mod.rs b/naga/src/ir/mod.rs
-index f63ebf3ae7..862fac3e2c 100644
+index f63ebf3ae7..7fd440ae49 100644
 --- a/naga/src/ir/mod.rs
 +++ b/naga/src/ir/mod.rs
 @@ -453,6 +453,10 @@ pub enum BuiltIn {
@@ -11971,7 +12125,21 @@ index f63ebf3ae7..862fac3e2c 100644
      /// User-defined structure.
      ///
      /// There must always be at least one member.
-@@ -1910,6 +1924,27 @@ pub enum Expression {
+@@ -1871,6 +1885,13 @@ pub enum Expression {
+         /// Otherwise, bitcast.
+         convert: Option<Bytes>,
+     },
++    /// Reinterpret the bits of a scalar or vector as another scalar or vector type.
++    Bitcast {
++        /// Source expression.
++        expr: Handle<Expression>,
++        /// Result type, which must contain the same number of bits as the source.
++        ty: Handle<Type>,
++    },
+     /// Result of calling another function.
+     CallResult(Handle<Function>),
+ 
+@@ -1910,6 +1931,27 @@ pub enum Expression {
      /// a pointer to a structure containing a runtime array in its' last field.
      ArrayLength(Handle<Expression>),
  
@@ -11999,7 +12167,7 @@ index f63ebf3ae7..862fac3e2c 100644
      /// Get the Positions of the triangle hit by the [`RayQuery`]
      ///
      /// [`RayQuery`]: Statement::RayQuery
-@@ -2056,6 +2091,11 @@ pub enum Statement {
+@@ -2056,6 +2098,11 @@ pub enum Statement {
      Emit(Range<Expression>),
      /// A block containing more statements, to be executed sequentially.
      Block(Block),
@@ -12012,9 +12180,18 @@ index f63ebf3ae7..862fac3e2c 100644
      ///
      /// Naga IR does not have "phi" instructions. If you need to use
 diff --git a/naga/src/proc/constant_evaluator.rs b/naga/src/proc/constant_evaluator.rs
-index f14d7026f4..4b89486d0c 100644
+index f14d7026f4..9af52e0cfb 100644
 --- a/naga/src/proc/constant_evaluator.rs
 +++ b/naga/src/proc/constant_evaluator.rs
+@@ -796,7 +796,7 @@ impl ExpressionKindTracker {
+                     arg3.map(|arg| self.type_of(arg))
+                         .unwrap_or(ExpressionKind::Const),
+                 ),
+-            Expression::As { expr, .. } => self.type_of(expr),
++            Expression::As { expr, .. } | Expression::Bitcast { expr, .. } => self.type_of(expr),
+             Expression::Select {
+                 condition,
+                 accept,
 @@ -807,6 +807,10 @@ impl ExpressionKindTracker {
                  .max(self.type_of(reject)),
              Expression::Relational { argument, .. } => self.type_of(argument),
@@ -12035,7 +12212,15 @@ index f14d7026f4..4b89486d0c 100644
      #[error("Cannot cast scalar components of expression `{from}` to type `{to}`")]
      InvalidCastArg { from: String, to: String },
      #[error("Cannot apply the unary op to the argument")]
-@@ -1247,6 +1253,22 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1202,6 +1208,7 @@ impl<'a> ConstantEvaluator<'a> {
+                 Ok(self.constants[c].init)
+             }
+             Expression::Override(_) => Err(ConstantEvaluatorError::Override),
++            Expression::Bitcast { expr, ty } => self.eval_bitcast(expr, ty, span),
+             Expression::Literal(_) | Expression::ZeroValue(_) | Expression::Constant(_) => {
+                 self.register_evaluated_expr(expr.clone(), span)
+             }
+@@ -1247,6 +1254,22 @@ impl<'a> ConstantEvaluator<'a> {
              }
              Expression::Binary { left, right, op } => {
                  let left = self.check_and_get(left)?;
@@ -12058,7 +12243,7 @@ index f14d7026f4..4b89486d0c 100644
                  let right = self.check_and_get(right)?;
  
                  self.binary_op(op, left, right, span)
-@@ -1303,6 +1325,10 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1303,6 +1326,10 @@ impl<'a> ConstantEvaluator<'a> {
                      self.array_length(expr, span)
                  }
              },
@@ -12069,7 +12254,7 @@ index f14d7026f4..4b89486d0c 100644
              Expression::Load { .. } => Err(ConstantEvaluatorError::Load),
              Expression::LocalVariable(_) => Err(ConstantEvaluatorError::LocalVariable),
              Expression::Derivative { .. } => Err(ConstantEvaluatorError::Derivative),
-@@ -1921,6 +1947,183 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1921,6 +1948,183 @@ impl<'a> ConstantEvaluator<'a> {
                  result.register_as_evaluated_expr(self, span)
              }
  
@@ -12253,7 +12438,7 @@ index f14d7026f4..4b89486d0c 100644
              // unimplemented
              crate::MathFunction::Modf
              | crate::MathFunction::Frexp
-@@ -1929,11 +2132,7 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1929,11 +2133,7 @@ impl<'a> ConstantEvaluator<'a> {
              | crate::MathFunction::FaceForward
              | crate::MathFunction::Reflect
              | crate::MathFunction::Refract
@@ -12265,7 +12450,77 @@ index f14d7026f4..4b89486d0c 100644
              | crate::MathFunction::QuantizeToF16
              | crate::MathFunction::ExtractBits
              | crate::MathFunction::InsertBits
-@@ -2680,20 +2879,20 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2521,6 +2721,69 @@ impl<'a> ConstantEvaluator<'a> {
+         self.register_evaluated_expr(expr, span)
+     }
+ 
++    fn eval_bitcast(
++        &mut self,
++        expr: Handle<Expression>,
++        target_ty: Handle<Type>,
++        span: Span,
++    ) -> Result<Handle<Expression>, ConstantEvaluatorError> {
++        use crate::{ScalarKind as K, TypeInner as Ti};
++
++        let source = self.extract_vec(expr, true)?.to_literal_vec();
++        let mut bytes = Vec::new();
++        for literal in source {
++            match literal {
++                Literal::I32(v) => bytes.extend_from_slice(&v.to_le_bytes()),
++                Literal::U32(v) => bytes.extend_from_slice(&v.to_le_bytes()),
++                Literal::F32(v) => bytes.extend_from_slice(&v.to_bits().to_le_bytes()),
++                Literal::I64(v) => bytes.extend_from_slice(&v.to_le_bytes()),
++                Literal::U64(v) => bytes.extend_from_slice(&v.to_le_bytes()),
++                Literal::F64(v) => bytes.extend_from_slice(&v.to_bits().to_le_bytes()),
++                Literal::F16(v) => bytes.extend_from_slice(&v.to_bits().to_le_bytes()),
++                _ => return Err(ConstantEvaluatorError::InvalidMathArg),
++            }
++        }
++
++        let (scalar, count) = match self.types[target_ty].inner {
++            Ti::Scalar(scalar) => (scalar, 1usize),
++            Ti::Vector { size, scalar } => (scalar, size as usize),
++            _ => return Err(ConstantEvaluatorError::InvalidMathArg),
++        };
++        let width = scalar.width as usize;
++        if width == 0 || bytes.len() != width * count {
++            return Err(ConstantEvaluatorError::InvalidMathArg);
++        }
++        let mut values = Vec::with_capacity(count);
++        for chunk in bytes.chunks_exact(width) {
++            let value = match (scalar.kind, width) {
++                (K::Sint, 4) => Literal::I32(i32::from_le_bytes(chunk.try_into().unwrap())),
++                (K::Uint, 4) => Literal::U32(u32::from_le_bytes(chunk.try_into().unwrap())),
++                (K::Float, 2) => Literal::F16(f16::from_bits(u16::from_le_bytes(
++                    chunk.try_into().unwrap(),
++                ))),
++                (K::Float, 4) => Literal::F32(f32::from_bits(u32::from_le_bytes(
++                    chunk.try_into().unwrap(),
++                ))),
++                (K::Sint, 8) => Literal::I64(i64::from_le_bytes(chunk.try_into().unwrap())),
++                (K::Uint, 8) => Literal::U64(u64::from_le_bytes(chunk.try_into().unwrap())),
++                (K::Float, 8) => Literal::F64(f64::from_bits(u64::from_le_bytes(
++                    chunk.try_into().unwrap(),
++                ))),
++                _ => return Err(ConstantEvaluatorError::InvalidMathArg),
++            };
++            values.push(self.register_evaluated_expr(Expression::Literal(value), span)?);
++        }
++        let result = match self.types[target_ty].inner {
++            Ti::Scalar(_) => return Ok(values[0]),
++            Ti::Vector { .. } => Expression::Compose {
++                ty: target_ty,
++                components: values,
++            },
++            _ => unreachable!(),
++        };
++        self.register_evaluated_expr(result, span)
++    }
++
+     /// Convert the scalar leaves of  `expr` to `target`, handling arrays.
+     ///
+     /// `expr` must be a `Compose` expression whose type is a scalar, vector,
+@@ -2680,20 +2943,20 @@ impl<'a> ConstantEvaluator<'a> {
                              BinaryOperator::Add => a.wrapping_add(b),
                              BinaryOperator::Subtract => a.wrapping_sub(b),
                              BinaryOperator::Multiply => a.wrapping_mul(b),
@@ -12377,10 +12632,18 @@ index 6328136e52..40b6670af9 100644
      }
  
 diff --git a/naga/src/proc/typifier.rs b/naga/src/proc/typifier.rs
-index 1d46980774..b78bdb1f37 100644
+index 1d46980774..1b6e531350 100644
 --- a/naga/src/proc/typifier.rs
 +++ b/naga/src/proc/typifier.rs
-@@ -777,9 +777,17 @@ impl<'a> ResolveContext<'a> {
+@@ -770,6 +770,7 @@ impl<'a> ResolveContext<'a> {
+                     )))
+                 }
+             },
++            crate::Expression::Bitcast { ty, .. } => TypeResolution::Handle(ty),
+             crate::Expression::CallResult(function) => {
+                 let result = self.functions[function]
+                     .result
+@@ -777,9 +778,17 @@ impl<'a> ResolveContext<'a> {
                      .ok_or(ResolveError::FunctionReturnsVoid)?;
                  TypeResolution::Handle(result.ty)
              }
@@ -12400,7 +12663,7 @@ index 1d46980774..b78bdb1f37 100644
                  TypeResolution::Value(Ti::Scalar(crate::Scalar::BOOL))
              }
 diff --git a/naga/src/valid/analyzer.rs b/naga/src/valid/analyzer.rs
-index 30ab11aef9..2739ec684b 100644
+index 30ab11aef9..b3d4f3af8f 100644
 --- a/naga/src/valid/analyzer.rs
 +++ b/naga/src/valid/analyzer.rs
 @@ -5,20 +5,28 @@
@@ -12660,7 +12923,7 @@ index 30ab11aef9..2739ec684b 100644
  }
  
  impl FunctionInfo {
-@@ -363,15 +523,213 @@ impl FunctionInfo {
+@@ -363,15 +523,298 @@ impl FunctionInfo {
          expr: Handle<crate::Expression>,
          global_use: GlobalUse,
      ) -> NonUniformResult {
@@ -12707,6 +12970,91 @@ index 30ab11aef9..2739ec684b 100644
 +        }
 +        if let Some(argument) = info.assignable_argument {
 +            self.argument_uses[argument as usize] |= global_use;
++        }
++    }
++
++    /// Record memory effects that follow an unconditional control-flow exit.
++    /// They do not affect uniformity flow, but still participate in call alias
++    /// validation, which considers accesses made by the function body.
++    fn record_unreachable_uses(
++        &mut self,
++        statement: &crate::Statement,
++        other_functions: &[FunctionInfo],
++        expression_arena: &Arena<crate::Expression>,
++    ) {
++        use crate::Statement as S;
++
++        match *statement {
++            S::Emit(ref range) => {
++                for expression in range.clone() {
++                    if let crate::Expression::Load { pointer } = expression_arena[expression] {
++                        self.record_memory_access(pointer, GlobalUse::READ);
++                    }
++                }
++            }
++            S::Store { pointer, .. } => {
++                let _ = self.add_ref_impl(pointer, GlobalUse::WRITE);
++                self.record_memory_access(pointer, GlobalUse::WRITE);
++            }
++            S::Atomic { pointer, .. } => {
++                let _ = self.add_ref_impl(pointer, GlobalUse::READ | GlobalUse::WRITE);
++                self.record_memory_access(pointer, GlobalUse::READ | GlobalUse::WRITE);
++            }
++            S::Call {
++                function,
++                ref arguments,
++                ..
++            } => {
++                if let Some(info) = other_functions.get(function.index()) {
++                    for (index, &argument) in arguments.iter().enumerate() {
++                        if let Some(argument_use) = info.argument_uses.get(index) {
++                            self.record_call_argument_use(argument, *argument_use);
++                        }
++                    }
++                }
++            }
++            S::ImageStore { image, .. } => {
++                let _ = self.add_ref_impl(image, GlobalUse::WRITE);
++                self.record_memory_access(image, GlobalUse::WRITE);
++            }
++            S::WorkGroupUniformLoad { pointer, .. } => {
++                let _ = self.add_ref_impl(pointer, GlobalUse::READ);
++                self.record_memory_access(pointer, GlobalUse::READ);
++            }
++            S::Block(ref block)
++            | S::DiagnosticFilterBlock {
++                block: ref block, ..
++            } => {
++                for statement in block {
++                    self.record_unreachable_uses(statement, other_functions, expression_arena);
++                }
++            }
++            S::If {
++                ref accept,
++                ref reject,
++                ..
++            } => {
++                for statement in accept.iter().chain(reject.iter()) {
++                    self.record_unreachable_uses(statement, other_functions, expression_arena);
++                }
++            }
++            S::Switch { ref cases, .. } => {
++                for case in cases {
++                    for statement in &case.body {
++                        self.record_unreachable_uses(statement, other_functions, expression_arena);
++                    }
++                }
++            }
++            S::Loop {
++                ref body,
++                ref continuing,
++                ..
++            } => {
++                for statement in body.iter().chain(continuing.iter()) {
++                    self.record_unreachable_uses(statement, other_functions, expression_arena);
++                }
++            }
++            _ => {}
 +        }
 +    }
 +
@@ -12874,7 +13222,7 @@ index 30ab11aef9..2739ec684b 100644
      /// Note an entry point's use of `global` not recorded by [`ModuleInfo::process_function`].
      ///
      /// Most global variable usage should be recorded via [`add_ref_impl`] in the process
-@@ -423,6 +781,13 @@ impl FunctionInfo {
+@@ -423,6 +866,13 @@ impl FunctionInfo {
          expr: Handle<crate::Expression>,
          assignable_global: &mut Option<Handle<crate::GlobalVariable>>,
      ) -> NonUniformResult {
@@ -12888,7 +13236,7 @@ index 30ab11aef9..2739ec684b 100644
          let info = &mut self.expressions[expr.index()];
          info.ref_count += 1;
          // propagate the assignable global up the chain, till it either hits
-@@ -441,6 +806,7 @@ impl FunctionInfo {
+@@ -441,6 +891,7 @@ impl FunctionInfo {
          callee: &Self,
          arguments: &[Handle<crate::Expression>],
          expression_arena: &Arena<crate::Expression>,
@@ -12896,7 +13244,7 @@ index 30ab11aef9..2739ec684b 100644
      ) -> Result<FunctionUniformity, WithSpan<FunctionError>> {
          self.sampling_set
              .extend(callee.sampling_set.iter().cloned());
-@@ -497,6 +863,63 @@ impl FunctionInfo {
+@@ -497,6 +948,63 @@ impl FunctionInfo {
          for (mine, other) in self.global_uses.iter_mut().zip(callee.global_uses.iter()) {
              *mine |= *other;
          }
@@ -12960,7 +13308,7 @@ index 30ab11aef9..2739ec684b 100644
  
          Ok(FunctionUniformity {
              result: callee.uniformity.clone(),
-@@ -538,6 +961,10 @@ impl FunctionInfo {
+@@ -538,6 +1046,10 @@ impl FunctionInfo {
      ) -> Result<(), ExpressionError> {
          use crate::{Expression as E, SampleLevel as Sl};
  
@@ -12971,7 +13319,7 @@ index 30ab11aef9..2739ec684b 100644
          let expression = &expression_arena[handle];
          let mut assignable_global = None;
          let uniformity = match *expression {
-@@ -639,6 +1066,14 @@ impl FunctionInfo {
+@@ -639,6 +1151,14 @@ impl FunctionInfo {
                          | crate::BuiltIn::WorkGroupSize
                          | crate::BuiltIn::NumWorkGroups,
                      )) => true,
@@ -12986,7 +13334,7 @@ index 30ab11aef9..2739ec684b 100644
                      _ => false,
                  };
                  Uniformity {
-@@ -661,21 +1096,25 @@ impl FunctionInfo {
+@@ -661,21 +1181,25 @@ impl FunctionInfo {
                      As::Uniform | As::Immediate => true,
                      // storage data is only uniform when read-only
                      As::Storage { access } => !access.contains(crate::StorageAccess::STORE),
@@ -13021,7 +13369,7 @@ index 30ab11aef9..2739ec684b 100644
              E::ImageSample {
                  image,
                  sampler,
-@@ -711,16 +1150,20 @@ impl FunctionInfo {
+@@ -711,16 +1235,20 @@ impl FunctionInfo {
                  };
                  let dref_nur = depth_ref.and_then(|h| self.add_ref(h));
                  let offset_nur = offset.and_then(|h| self.add_ref(h));
@@ -13051,7 +13399,7 @@ index 30ab11aef9..2739ec684b 100644
                          UniformityRequirements::IMPLICIT_LEVEL
                      } else {
                          UniformityRequirements::empty()
-@@ -737,13 +1180,21 @@ impl FunctionInfo {
+@@ -737,13 +1265,21 @@ impl FunctionInfo {
                  let array_nur = array_index.and_then(|h| self.add_ref(h));
                  let sample_nur = sample.and_then(|h| self.add_ref(h));
                  let level_nur = level.and_then(|h| self.add_ref(h));
@@ -13074,7 +13422,7 @@ index 30ab11aef9..2739ec684b 100644
                      requirements: UniformityRequirements::empty(),
                  }
              }
-@@ -778,9 +1229,14 @@ impl FunctionInfo {
+@@ -778,9 +1314,14 @@ impl FunctionInfo {
              },
              // explicit derivatives require uniform
              E::Derivative { expr, .. } => Uniformity {
@@ -13092,11 +13440,15 @@ index 30ab11aef9..2739ec684b 100644
              },
              E::Relational { argument, .. } => Uniformity {
                  non_uniform_result: self.add_ref(argument),
-@@ -805,7 +1261,13 @@ impl FunctionInfo {
+@@ -805,7 +1346,17 @@ impl FunctionInfo {
                  non_uniform_result: self.add_ref(expr),
                  requirements: UniformityRequirements::empty(),
              },
 -            E::CallResult(function) => other_functions[function.index()].uniformity.clone(),
++            E::Bitcast { expr, .. } => Uniformity {
++                non_uniform_result: self.add_ref(expr),
++                requirements: UniformityRequirements::empty(),
++            },
 +            E::CallResult(function) => {
 +                let mut uniformity = other_functions[function.index()].uniformity.clone();
 +                uniformity.non_uniform_result = other_functions[function.index()]
@@ -13107,7 +13459,7 @@ index 30ab11aef9..2739ec684b 100644
              E::AtomicResult { .. } | E::RayQueryProceedResult => Uniformity {
                  non_uniform_result: Some(handle),
                  requirements: UniformityRequirements::empty(),
-@@ -821,6 +1283,34 @@ impl FunctionInfo {
+@@ -821,6 +1372,34 @@ impl FunctionInfo {
                  non_uniform_result: self.add_ref_impl(expr, GlobalUse::QUERY),
                  requirements: UniformityRequirements::empty(),
              },
@@ -13142,7 +13494,7 @@ index 30ab11aef9..2739ec684b 100644
              E::RayQueryGetIntersection {
                  query,
                  committed: _,
-@@ -829,13 +1319,24 @@ impl FunctionInfo {
+@@ -829,13 +1408,24 @@ impl FunctionInfo {
                  requirements: UniformityRequirements::empty(),
              },
              E::SubgroupBallotResult => Uniformity {
@@ -13172,7 +13524,7 @@ index 30ab11aef9..2739ec684b 100644
              E::RayQueryVertexPositions {
                  query,
                  committed: _,
-@@ -854,10 +1355,32 @@ impl FunctionInfo {
+@@ -854,10 +1444,32 @@ impl FunctionInfo {
          };
  
          let ty = resolve_context.resolve(expression, |h| Ok(&self[h].ty))?;
@@ -13205,19 +13557,24 @@ index 30ab11aef9..2739ec684b 100644
              ty,
          };
          Ok(())
-@@ -884,9 +1407,10 @@ impl FunctionInfo {
+@@ -884,9 +1496,15 @@ impl FunctionInfo {
          use crate::Statement as S;
  
          let mut combined_uniformity = FunctionUniformity::new();
 -        for statement in statements {
++        let mut unreachable = false;
 +        for (statement, statement_span) in statements.span_iter() {
++            if unreachable {
++                self.record_unreachable_uses(statement, other_functions, expression_arena);
++                continue;
++            }
              let uniformity = match *statement {
                  S::Emit(ref range) => {
 +                    self.refresh_emitted_uniformity(range, expression_arena);
                      let mut requirements = UniformityRequirements::empty();
                      for expr in range.clone() {
                          let req = self.expressions[expr.index()].uniformity.requirements;
-@@ -896,21 +1420,28 @@ impl FunctionInfo {
+@@ -896,21 +1514,28 @@ impl FunctionInfo {
                              && !req.is_empty()
                          {
                              if let Some(cause) = disruptor {
@@ -13261,7 +13618,7 @@ index 30ab11aef9..2739ec684b 100644
                              }
                          }
                          requirements |= req;
-@@ -923,7 +1454,27 @@ impl FunctionInfo {
+@@ -923,7 +1548,27 @@ impl FunctionInfo {
                          exit: ExitFlags::empty(),
                      }
                  }
@@ -13290,7 +13647,7 @@ index 30ab11aef9..2739ec684b 100644
                  S::Kill => FunctionUniformity {
                      result: Uniformity::new(),
                      exit: if disruptor.is_some() {
-@@ -932,38 +1483,108 @@ impl FunctionInfo {
+@@ -932,38 +1577,108 @@ impl FunctionInfo {
                          ExitFlags::empty()
                      },
                  },
@@ -13413,7 +13770,7 @@ index 30ab11aef9..2739ec684b 100644
                          },
                          exit: ExitFlags::empty(),
                      }
-@@ -975,6 +1596,22 @@ impl FunctionInfo {
+@@ -975,6 +1690,22 @@ impl FunctionInfo {
                      expression_arena,
                      diagnostic_filter_arena,
                  )?,
@@ -13436,7 +13793,7 @@ index 30ab11aef9..2739ec684b 100644
                  S::If {
                      condition,
                      ref accept,
-@@ -983,6 +1620,7 @@ impl FunctionInfo {
+@@ -983,6 +1714,7 @@ impl FunctionInfo {
                      let condition_nur = self.add_ref(condition);
                      let branch_disruptor =
                          disruptor.or(condition_nur.map(UniformityDisruptor::Expression));
@@ -13444,7 +13801,7 @@ index 30ab11aef9..2739ec684b 100644
                      let accept_uniformity = self.process_block(
                          accept,
                          other_functions,
-@@ -990,6 +1628,8 @@ impl FunctionInfo {
+@@ -990,6 +1722,8 @@ impl FunctionInfo {
                          expression_arena,
                          diagnostic_filter_arena,
                      )?;
@@ -13453,7 +13810,7 @@ index 30ab11aef9..2739ec684b 100644
                      let reject_uniformity = self.process_block(
                          reject,
                          other_functions,
-@@ -997,6 +1637,26 @@ impl FunctionInfo {
+@@ -997,6 +1731,26 @@ impl FunctionInfo {
                          expression_arena,
                          diagnostic_filter_arena,
                      )?;
@@ -13480,7 +13837,7 @@ index 30ab11aef9..2739ec684b 100644
                      accept_uniformity | reject_uniformity
                  }
                  S::Switch {
-@@ -1008,7 +1668,17 @@ impl FunctionInfo {
+@@ -1008,7 +1762,17 @@ impl FunctionInfo {
                          disruptor.or(selector_nur.map(UniformityDisruptor::Expression));
                      let mut uniformity = FunctionUniformity::new();
                      let mut case_disruptor = branch_disruptor;
@@ -13498,7 +13855,7 @@ index 30ab11aef9..2739ec684b 100644
                          let case_uniformity = self.process_block(
                              &case.body,
                              other_functions,
-@@ -1022,7 +1692,34 @@ impl FunctionInfo {
+@@ -1022,7 +1786,34 @@ impl FunctionInfo {
                              branch_disruptor
                          };
                          uniformity = uniformity | case_uniformity;
@@ -13506,10 +13863,10 @@ index 30ab11aef9..2739ec684b 100644
 +                            case_local_uniformities.push(self.local_uniformity.clone());
 +                        }
 +                        previous_case_falls_through = case.fall_through;
-+                    }
+                     }
 +                    if !has_default {
 +                        case_local_uniformities.push(incoming_local_uniformity.clone());
-                     }
++                    }
 +                    let _switch_break_states = self.break_exit_states.pop();
 +                    for index in 0..self.local_uniformity.len() {
 +                        let first = case_local_uniformities
@@ -13533,7 +13890,7 @@ index 30ab11aef9..2739ec684b 100644
                      uniformity
                  }
                  S::Loop {
-@@ -1030,6 +1727,11 @@ impl FunctionInfo {
+@@ -1030,6 +1821,11 @@ impl FunctionInfo {
                      ref continuing,
                      break_if,
                  } => {
@@ -13545,7 +13902,7 @@ index 30ab11aef9..2739ec684b 100644
                      let body_uniformity = self.process_block(
                          body,
                          other_functions,
-@@ -1038,21 +1740,118 @@ impl FunctionInfo {
+@@ -1038,21 +1834,118 @@ impl FunctionInfo {
                          diagnostic_filter_arena,
                      )?;
                      let continuing_disruptor = disruptor.or(body_uniformity.exit_disruptor());
@@ -13623,8 +13980,7 @@ index 30ab11aef9..2739ec684b 100644
 +                        exit_states.push(state);
 +                    } else if break_if.is_some() {
 +                        exit_states.push(later_continuing_state.clone());
-                     }
--                    body_uniformity | continuing_uniformity
++                    }
 +
 +                    if exit_states.is_empty() {
 +                        self.local_uniformity = incoming_local_uniformity;
@@ -13633,7 +13989,8 @@ index 30ab11aef9..2739ec684b 100644
 +                            self.local_uniformity[index] =
 +                                exit_states.iter().find_map(|state| state[index]);
 +                        }
-+                    }
+                     }
+-                    body_uniformity | continuing_uniformity
 +                    let mut uniformity = body_uniformity
 +                        | continuing_uniformity
 +                        | later_body_uniformity
@@ -13669,7 +14026,7 @@ index 30ab11aef9..2739ec684b 100644
                          requirements: UniformityRequirements::empty(),
                      },
                      exit: if disruptor.is_some() {
-@@ -1066,7 +1865,85 @@ impl FunctionInfo {
+@@ -1066,7 +1959,85 @@ impl FunctionInfo {
                  // so we can ignore their non-uniformity.
                  S::Store { pointer, value } => {
                      let _ = self.add_ref_impl(pointer, GlobalUse::WRITE);
@@ -13755,7 +14112,7 @@ index 30ab11aef9..2739ec684b 100644
                      FunctionUniformity::new()
                  }
                  S::ImageStore {
-@@ -1086,14 +1963,209 @@ impl FunctionInfo {
+@@ -1086,14 +2057,209 @@ impl FunctionInfo {
                  S::Call {
                      function,
                      ref arguments,
@@ -13970,7 +14327,7 @@ index 30ab11aef9..2739ec684b 100644
                  }
                  S::Atomic {
                      pointer,
-@@ -1102,6 +2174,7 @@ impl FunctionInfo {
+@@ -1102,6 +2268,7 @@ impl FunctionInfo {
                      result: _,
                  } => {
                      let _ = self.add_ref_impl(pointer, GlobalUse::READ | GlobalUse::WRITE);
@@ -13978,7 +14335,7 @@ index 30ab11aef9..2739ec684b 100644
                      let _ = self.add_ref(value);
                      if let crate::AtomicFunction::Exchange { compare: Some(cmp) } = *fun {
                          let _ = self.add_ref(cmp);
-@@ -1149,7 +2222,17 @@ impl FunctionInfo {
+@@ -1149,7 +2316,17 @@ impl FunctionInfo {
                      if let Some(predicate) = predicate {
                          let _ = self.add_ref(predicate);
                      }
@@ -13997,7 +14354,7 @@ index 30ab11aef9..2739ec684b 100644
                  }
                  S::SubgroupCollectiveOperation {
                      op: _,
-@@ -1158,7 +2241,17 @@ impl FunctionInfo {
+@@ -1158,7 +2335,17 @@ impl FunctionInfo {
                      result: _,
                  } => {
                      let _ = self.add_ref(argument);
@@ -14016,7 +14373,7 @@ index 30ab11aef9..2739ec684b 100644
                  }
                  S::SubgroupGather {
                      mode,
-@@ -1166,19 +2259,59 @@ impl FunctionInfo {
+@@ -1166,19 +2353,59 @@ impl FunctionInfo {
                      result: _,
                  } => {
                      let _ = self.add_ref(argument);
@@ -14080,7 +14437,7 @@ index 30ab11aef9..2739ec684b 100644
                  }
                  S::CooperativeStore { target, ref data } => FunctionUniformity {
                      result: Uniformity {
-@@ -1206,13 +2339,98 @@ impl FunctionInfo {
+@@ -1206,13 +2433,98 @@ impl FunctionInfo {
                  }
              };
  
@@ -14114,7 +14471,7 @@ index 30ab11aef9..2739ec684b 100644
              disruptor = disruptor.or(uniformity.exit_disruptor());
              combined_uniformity = combined_uniformity | uniformity;
 +            if self.statement_definitely_terminates(statement, expression_arena) {
-+                break;
++                unreachable = true;
 +            }
          }
          Ok(combined_uniformity)
@@ -14179,7 +14536,7 @@ index 30ab11aef9..2739ec684b 100644
  impl ModuleInfo {
      /// Populates `self.const_expression_types`
      pub(super) fn process_const_expression(
-@@ -1234,19 +2452,53 @@ impl ModuleInfo {
+@@ -1234,19 +2546,53 @@ impl ModuleInfo {
          module: &crate::Module,
          flags: ValidationFlags,
          capabilities: super::Capabilities,
@@ -14233,7 +14590,7 @@ index 30ab11aef9..2739ec684b 100644
          let resolve_context =
              ResolveContext::with_locals(module, &fun.local_variables, &fun.arguments);
  
-@@ -1254,7 +2506,7 @@ impl ModuleInfo {
+@@ -1254,7 +2600,7 @@ impl ModuleInfo {
              if let Err(source) = info.process_expression(
                  handle,
                  &fun.expressions,
@@ -14242,7 +14599,7 @@ index 30ab11aef9..2739ec684b 100644
                  &resolve_context,
                  capabilities,
              ) {
-@@ -1268,10 +2520,15 @@ impl ModuleInfo {
+@@ -1268,10 +2614,15 @@ impl ModuleInfo {
                  let _ = info.add_ref(init);
              }
          }
@@ -14259,7 +14616,7 @@ index 30ab11aef9..2739ec684b 100644
              None,
              &fun.expressions,
              &module.diagnostic_filters,
-@@ -1321,7 +2578,7 @@ fn uniform_control_flow() {
+@@ -1321,7 +2672,7 @@ fn uniform_control_flow() {
              name: None,
              init: None,
              ty,
@@ -14268,7 +14625,7 @@ index 30ab11aef9..2739ec684b 100644
              binding: None,
              memory_decorations: crate::MemoryDecorations::empty(),
          },
-@@ -1372,11 +2629,28 @@ fn uniform_control_flow() {
+@@ -1372,11 +2723,28 @@ fn uniform_control_flow() {
  
      let mut info = FunctionInfo {
          flags: ValidationFlags::all(),
@@ -14297,7 +14654,7 @@ index 30ab11aef9..2739ec684b 100644
          expressions: vec![ExpressionInfo::new(); expressions.len()].into_boxed_slice(),
          sampling: crate::FastHashSet::default(),
          dual_source_blending: false,
-@@ -1563,7 +2837,7 @@ fn uniform_control_flow() {
+@@ -1563,7 +2931,7 @@ fn uniform_control_flow() {
                  non_uniform_result: Some(non_uniform_global_expr),
                  requirements: UniformityRequirements::empty(),
              },
@@ -14307,7 +14664,7 @@ index 30ab11aef9..2739ec684b 100644
      );
      assert_eq!(info[non_uniform_global], GlobalUse::READ | GlobalUse::WRITE);
 diff --git a/naga/src/valid/expression.rs b/naga/src/valid/expression.rs
-index 3972ca1fb0..fdea8f038d 100644
+index 3972ca1fb0..fd9769b8ce 100644
 --- a/naga/src/valid/expression.rs
 +++ b/naga/src/valid/expression.rs
 @@ -9,7 +9,9 @@ use crate::{
@@ -14756,7 +15113,45 @@ index 3972ca1fb0..fdea8f038d 100644
                  ShaderStages::all()
              }
              E::As {
-@@ -1297,6 +1523,108 @@ impl super::Validator {
+@@ -1259,6 +1485,37 @@ impl super::Validator {
+                 }
+                 ShaderStages::all()
+             }
++            E::Bitcast { expr, ty } => {
++                let source = &resolver[expr];
++                let target = &module.types[ty].inner;
++                let source_bytes = match *source {
++                    Ti::Scalar(s) => s.width as u32,
++                    Ti::Vector { size, scalar } => size as u32 * scalar.width as u32,
++                    _ => return Err(ExpressionError::InvalidCastArgument),
++                };
++                let target_bytes = match *target {
++                    Ti::Scalar(s) => s.width as u32,
++                    Ti::Vector { size, scalar } => size as u32 * scalar.width as u32,
++                    _ => return Err(ExpressionError::InvalidCastArgument),
++                };
++                if source_bytes != target_bytes {
++                    return Err(ExpressionError::InvalidCastArgument);
++                }
++                let source_width_valid = match *source {
++                    Ti::Scalar(s) => self.check_width(s).is_ok(),
++                    Ti::Vector { scalar, .. } => self.check_width(scalar).is_ok(),
++                    _ => false,
++                };
++                let target_width_valid = match *target {
++                    Ti::Scalar(s) => self.check_width(s).is_ok(),
++                    Ti::Vector { scalar, .. } => self.check_width(scalar).is_ok(),
++                    _ => false,
++                };
++                if !source_width_valid || !target_width_valid {
++                    return Err(ExpressionError::InvalidCastArgument);
++                }
++                ShaderStages::all()
++            }
+             E::CallResult(function) => mod_info.functions[function.index()].available_stages,
+             E::AtomicResult { .. } => {
+                 // These expressions are validated when we check the `Atomic` statement
+@@ -1297,6 +1554,108 @@ impl super::Validator {
                      return Err(ExpressionError::InvalidArrayType(expr));
                  }
              },
@@ -14865,8 +15260,24 @@ index 3972ca1fb0..fdea8f038d 100644
              E::RayQueryProceedResult => ShaderStages::all(),
              E::RayQueryGetIntersection {
                  query,
+@@ -1409,6 +1768,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
+     let is_nan = match literal {
+         crate::Literal::F64(v) => v.is_nan(),
+         crate::Literal::F32(v) => v.is_nan(),
++        crate::Literal::F16(v) => v.is_nan(),
+         _ => false,
+     };
+     if is_nan {
+@@ -1418,6 +1778,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
+     let is_infinite = match literal {
+         crate::Literal::F64(v) => v.is_infinite(),
+         crate::Literal::F32(v) => v.is_infinite(),
++        crate::Literal::F16(v) => v.is_infinite(),
+         _ => false,
+     };
+     if is_infinite {
 diff --git a/naga/src/valid/function.rs b/naga/src/valid/function.rs
-index a03564c00d..a3d13ae0ad 100644
+index a03564c00d..0e8ea2c546 100644
 --- a/naga/src/valid/function.rs
 +++ b/naga/src/valid/function.rs
 @@ -107,19 +107,25 @@ pub enum FunctionError {
@@ -15053,9 +15464,11 @@ index a03564c00d..a3d13ae0ad 100644
              }
          }
          Ok(())
-@@ -812,6 +892,9 @@ impl super::Validator {
+@@ -811,7 +891,11 @@ impl super::Validator {
+                             | Ex::Relational { .. }
                              | Ex::Math { .. }
                              | Ex::As { .. }
++                            | Ex::Bitcast { .. }
                              | Ex::ArrayLength(_)
 +                            | Ex::BufferLength(_)
 +                            | Ex::BufferView { .. }
@@ -15063,7 +15476,7 @@ index a03564c00d..a3d13ae0ad 100644
                              | Ex::RayQueryGetIntersection { .. }
                              | Ex::RayQueryVertexPositions { .. }
                              | Ex::CooperativeLoad { .. }
-@@ -834,6 +917,10 @@ impl super::Validator {
+@@ -834,6 +918,10 @@ impl super::Validator {
                      let info = self.validate_block(block, context)?;
                      stages &= info.stages;
                  }
@@ -15074,7 +15487,7 @@ index a03564c00d..a3d13ae0ad 100644
                  S::If {
                      condition,
                      ref accept,
-@@ -846,7 +933,7 @@ impl super::Validator {
+@@ -846,7 +934,7 @@ impl super::Validator {
                          }) => {}
                          _ => {
                              return Err(FunctionError::InvalidIfType(condition)
@@ -15083,7 +15496,7 @@ index a03564c00d..a3d13ae0ad 100644
                          }
                      }
                      stages &= self.validate_block(accept, context)?.stages;
-@@ -864,7 +951,7 @@ impl super::Validator {
+@@ -864,7 +952,7 @@ impl super::Validator {
                          Some(crate::ScalarKind::Sint) => false,
                          _ => {
                              return Err(FunctionError::InvalidSwitchType(selector)
@@ -15092,7 +15505,7 @@ index a03564c00d..a3d13ae0ad 100644
                          }
                      };
                      self.switch_values.clear();
-@@ -961,7 +1048,7 @@ impl super::Validator {
+@@ -961,7 +1049,7 @@ impl super::Validator {
                              }) => {}
                              _ => {
                                  return Err(FunctionError::InvalidIfType(condition)
@@ -15101,7 +15514,7 @@ index a03564c00d..a3d13ae0ad 100644
                              }
                          }
                      }
-@@ -1057,10 +1144,12 @@ impl super::Validator {
+@@ -1057,10 +1145,12 @@ impl super::Validator {
                              | crate::Expression::AccessIndex { base, .. } => current = base,
                              crate::Expression::LocalVariable(_)
                              | crate::Expression::GlobalVariable(_)
@@ -15116,7 +15529,7 @@ index a03564c00d..a3d13ae0ad 100644
                              }
                          }
                      }
-@@ -1158,7 +1247,7 @@ impl super::Validator {
+@@ -1158,7 +1248,7 @@ impl super::Validator {
                              return Err(FunctionError::InvalidImageStore(
                                  ExpressionError::ExpectedGlobalVariable,
                              )
@@ -15125,7 +15538,7 @@ index a03564c00d..a3d13ae0ad 100644
                          }
                      };
  
-@@ -1257,7 +1346,7 @@ impl super::Validator {
+@@ -1257,7 +1347,7 @@ impl super::Validator {
                          return Err(error.and_then(|error| {
                              FunctionError::InvalidCall { function, error }
                                  .with_span_static(span, "invalid function call")
@@ -15134,7 +15547,7 @@ index a03564c00d..a3d13ae0ad 100644
                      }
                  },
                  S::Atomic {
-@@ -1290,7 +1379,7 @@ impl super::Validator {
+@@ -1290,7 +1380,7 @@ impl super::Validator {
                                      return Err(FunctionError::InvalidImageAtomic(
                                          ExpressionError::ExpectedGlobalVariable,
                                      )
@@ -15143,7 +15556,7 @@ index a03564c00d..a3d13ae0ad 100644
                                  }
                              }
                          }
-@@ -1298,7 +1387,7 @@ impl super::Validator {
+@@ -1298,7 +1388,7 @@ impl super::Validator {
                              return Err(FunctionError::InvalidImageAtomic(
                                  ExpressionError::ExpectedGlobalVariable,
                              )
@@ -15152,7 +15565,7 @@ index a03564c00d..a3d13ae0ad 100644
                          }
                      };
  
-@@ -1444,7 +1533,7 @@ impl super::Validator {
+@@ -1444,7 +1534,7 @@ impl super::Validator {
                              )
                              .with_span()
                              .with_handle(var.ty, context.types)
@@ -15161,7 +15574,7 @@ index a03564c00d..a3d13ae0ad 100644
                          }
                      };
  
-@@ -1468,7 +1557,7 @@ impl super::Validator {
+@@ -1468,7 +1558,7 @@ impl super::Validator {
                          } => {}
                          _ => {
                              return Err(FunctionError::WorkgroupUniformLoadInvalidPointer(pointer)
@@ -15170,7 +15583,7 @@ index a03564c00d..a3d13ae0ad 100644
                          }
                      }
                      self.emit_expression(result, context)?;
-@@ -1541,7 +1630,7 @@ impl super::Validator {
+@@ -1541,7 +1631,7 @@ impl super::Validator {
                                      return Err(FunctionError::InvalidAccelerationStructure(
                                          acceleration_structure,
                                      )
@@ -15179,7 +15592,7 @@ index a03564c00d..a3d13ae0ad 100644
                                  }
                              }
                              let desc_ty_given = context
-@@ -1566,7 +1655,7 @@ impl super::Validator {
+@@ -1566,7 +1656,7 @@ impl super::Validator {
                                  }) => {}
                                  _ => {
                                      return Err(FunctionError::InvalidHitDistanceType(hit_t)
@@ -15188,7 +15601,7 @@ index a03564c00d..a3d13ae0ad 100644
                                  }
                              }
                          }
-@@ -1709,7 +1798,7 @@ impl super::Validator {
+@@ -1709,7 +1799,7 @@ impl super::Validator {
                                  return Err(FunctionError::InvalidAccelerationStructure(
                                      acceleration_structure,
                                  )
@@ -15197,7 +15610,7 @@ index a03564c00d..a3d13ae0ad 100644
                              }
                          }
  
-@@ -1724,14 +1813,14 @@ impl super::Validator {
+@@ -1724,14 +1814,14 @@ impl super::Validator {
                                          return Err(FunctionError::InvalidPayloadAddressSpace(
                                              space,
                                          )
@@ -15214,7 +15627,7 @@ index a03564c00d..a3d13ae0ad 100644
                              }
                          };
  
-@@ -1812,8 +1901,17 @@ impl super::Validator {
+@@ -1812,8 +1902,17 @@ impl super::Validator {
          module: &crate::Module,
          mod_info: &ModuleInfo,
          entry_point: bool,
@@ -15234,7 +15647,7 @@ index a03564c00d..a3d13ae0ad 100644
  
          let local_expr_kind = crate::proc::ExpressionKindTracker::from_arena(&fun.expressions);
  
-@@ -1831,17 +1929,6 @@ impl super::Validator {
+@@ -1831,17 +1930,6 @@ impl super::Validator {
          }
  
          for (index, argument) in fun.arguments.iter().enumerate() {
@@ -15252,7 +15665,7 @@ index a03564c00d..a3d13ae0ad 100644
              // Check for the least informative error last.
              if !self.types[argument.ty.index()]
                  .flags
-@@ -1905,7 +1992,7 @@ impl super::Validator {
+@@ -1905,7 +1993,7 @@ impl super::Validator {
                      Ok(stages) => info.available_stages &= stages,
                      Err(source) => {
                          return Err(FunctionError::Expression { handle, source }
@@ -15261,7 +15674,7 @@ index a03564c00d..a3d13ae0ad 100644
                      }
                  }
              }
-@@ -1927,6 +2014,22 @@ impl super::Validator {
+@@ -1927,6 +2015,22 @@ impl super::Validator {
                  }
              }
          }
@@ -15286,7 +15699,7 @@ index a03564c00d..a3d13ae0ad 100644
      }
  }
 diff --git a/naga/src/valid/handles.rs b/naga/src/valid/handles.rs
-index 93af8a69df..d7e4f40e47 100644
+index 93af8a69df..9e8d2d7ce5 100644
 --- a/naga/src/valid/handles.rs
 +++ b/naga/src/valid/handles.rs
 @@ -218,7 +218,7 @@ impl super::Validator {
@@ -15314,7 +15727,18 @@ index 93af8a69df..d7e4f40e47 100644
              crate::TypeInner::Pointer { base, space: _ } => {
                  handle.check_dep(base)?;
                  None
-@@ -654,6 +663,29 @@ impl super::Validator {
+@@ -640,6 +649,10 @@ impl super::Validator {
+             } => {
+                 handle.check_dep(input)?;
+             }
++            crate::Expression::Bitcast { expr: input, ty } => {
++                handle.check_dep(input)?;
++                Self::validate_type_handle(ty, types)?;
++            }
+             crate::Expression::CallResult(function) => {
+                 Self::validate_function_handle(function, functions)?;
+                 if let Some(handle) = current_function {
+@@ -654,6 +667,29 @@ impl super::Validator {
              crate::Expression::ArrayLength(array) => {
                  handle.check_dep(array)?;
              }
@@ -15344,7 +15768,7 @@ index 93af8a69df..d7e4f40e47 100644
              crate::Expression::RayQueryGetIntersection {
                  query,
                  committed: _,
-@@ -678,8 +710,10 @@ impl super::Validator {
+@@ -678,8 +714,10 @@ impl super::Validator {
          block: &crate::Block,
          expressions: &Arena<crate::Expression>,
          functions: &Arena<crate::Function>,
@@ -15356,7 +15780,7 @@ index 93af8a69df..d7e4f40e47 100644
          let validate_expr = |handle| Self::validate_expression_handle(handle, expressions);
          let validate_expr_opt = |handle_opt| {
              if let Some(handle) = handle_opt {
-@@ -697,6 +731,14 @@ impl super::Validator {
+@@ -697,6 +735,14 @@ impl super::Validator {
                  validate_block(block)?;
                  Ok(())
              }

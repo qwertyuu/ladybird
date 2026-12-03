@@ -107,6 +107,10 @@ extension family passes 347 cases, with 96 feature-dependent skips.
 
 Additional WGSL CTS status (Ladybird, Windows, wgpu-native 29.0.4):
 
+- `bitcast` validation: 244/244 pass after adding a typed bitcast IR node,
+  constant evaluation, and rejection of non-numeric operands. Full expression
+  CTS still has the outstanding failures listed below.
+
 - `const_assert`: 18 pass, no failures.
 - `statement`: 1,081 pass, 62 feature-dependent skips, 16 failures.
 - `functions`: 363 pass, 629 feature-dependent skips, 10 failures.
