@@ -979,7 +979,7 @@ index f7ad4ffd17..8102b24f3a 100644
              // These builtins map to functions
              Self::SubgroupSize
 diff --git a/naga/src/back/hlsl/writer.rs b/naga/src/back/hlsl/writer.rs
-index 55675c68da..56e8b9b30a 100644
+index 55675c68da..50e4a79f97 100644
 --- a/naga/src/back/hlsl/writer.rs
 +++ b/naga/src/back/hlsl/writer.rs
 @@ -62,6 +62,7 @@ struct EpStructMember {
@@ -1234,6 +1234,63 @@ index 55675c68da..56e8b9b30a 100644
              Expression::Math {
                  fun,
                  arg,
+@@ -3866,9 +4028,9 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+                         }
+                     }
+                     Function::Atanh => {
+-                        write!(self.out, "0.5 * log((1.0 + ")?;
++                        write!(self.out, "0.5 * (log(1.0 + ")?;
+                         self.write_expr(module, arg, func_ctx)?;
+-                        write!(self.out, ") / (1.0 - ")?;
++                        write!(self.out, ") - log(1.0 - ")?;
+                         self.write_expr(module, arg, func_ctx)?;
+                         write!(self.out, "))")?;
+                     }
+@@ -4120,7 +4282,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+                         if let Some(Scalar::I32) = scalar_kind {
+                             write!(self.out, "asint({fun_name}(asuint(")?;
+                             self.write_expr(module, arg, func_ctx)?;
+-                            write!(self.out, ")))")?;
++                            write!(self.out, "))")?;
+                         } else {
+                             write!(self.out, "{fun_name}(")?;
+                             self.write_expr(module, arg, func_ctx)?;
+@@ -4166,7 +4328,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+                                         "asint(min(({scalar_width_bits}u){s}, firstbitlow("
+                                     )?;
+                                     self.write_expr(module, arg, func_ctx)?;
+-                                    write!(self.out, ")))")?;
++                                    write!(self.out, "))")?;
+                                 }
+                             }
+                             TypeInner::Scalar(scalar) => {
+@@ -4183,7 +4345,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+                                         "asint(min({scalar_width_bits}u, firstbitlow("
+                                     )?;
+                                     self.write_expr(module, arg, func_ctx)?;
+-                                    write!(self.out, ")))")?;
++                                    write!(self.out, "))")?;
+                                 }
+                             }
+                             _ => unreachable!(),
+@@ -4219,7 +4381,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+                                         " < (0){s} ? (0){s} : ({constant}){s} - {conversion_func}(firstbithigh("
+                                     )?;
+                                     self.write_expr(module, arg, func_ctx)?;
+-                                    write!(self.out, ")))")?;
++                                    write!(self.out, "))")?;
+                                 }
+                             }
+                             TypeInner::Scalar(scalar) => {
+@@ -4242,7 +4404,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+                                         " < 0 ? 0 : {constant} - {conversion_func}(firstbithigh("
+                                     )?;
+                                     self.write_expr(module, arg, func_ctx)?;
+-                                    write!(self.out, ")))")?;
++                                    write!(self.out, "))")?;
+                                 }
+                             }
+                             _ => unreachable!(),
 @@ -4302,6 +4464,13 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                  let var_name = &self.names[&NameKey::GlobalVariable(var_handle)];
                  write!(self.out, "({var_name}) - {offset}) / {stride})")?
@@ -2144,7 +2201,7 @@ index 6e86ee360e..6e69e063b5 100644
                  condition,
                  mut accept,
 diff --git a/naga/src/back/spv/block.rs b/naga/src/back/spv/block.rs
-index f83d8920e2..a377c95ece 100644
+index f83d8920e2..ccd0a1296a 100644
 --- a/naga/src/back/spv/block.rs
 +++ b/naga/src/back/spv/block.rs
 @@ -104,6 +104,332 @@ enum ExpressionPointer {
@@ -2915,7 +2972,95 @@ index f83d8920e2..a377c95ece 100644
                          };
  
                          let binding_type_id = self.get_handle_type_id(binding_type);
-@@ -1952,7 +2676,13 @@ impl BlockContext<'_> {
+@@ -1396,7 +2120,86 @@ impl BlockContext<'_> {
+                     Mf::Atan2 => MathOp::Ext(spirv::GlslStd450Op::Atan2),
+                     Mf::Asinh => MathOp::Ext(spirv::GlslStd450Op::Asinh),
+                     Mf::Acosh => MathOp::Ext(spirv::GlslStd450Op::Acosh),
+-                    Mf::Atanh => MathOp::Ext(spirv::GlslStd450Op::Atanh),
++                    Mf::Atanh => {
++                        // `atanh`'s direct SPIR-V implementation is noticeably
++                        // inaccurate near +/-1 on several drivers. Taking the
++                        // logarithms separately preserves the small `1 +/- x`
++                        // term that is lost by dividing before taking log.
++                        let (size, scalar) = match *arg_ty {
++                            crate::TypeInner::Scalar(scalar) => (None, scalar),
++                            crate::TypeInner::Vector { size, scalar } => (Some(size), scalar),
++                            _ => unreachable!(),
++                        };
++                        let scalar = crate::Scalar::float(scalar.width);
++                        let one = self.writer.get_constant_scalar(
++                            crate::Literal::one(scalar).expect("float scalar has one"),
++                        );
++                        let half = self.writer.get_constant_scalar(match scalar.width {
++                            2 => crate::Literal::F16(half::f16::from_f32_const(0.5)),
++                            4 => crate::Literal::F32(0.5),
++                            8 => crate::Literal::F64(0.5),
++                            _ => unreachable!(),
++                        });
++                        let (one, half) = if let Some(size) = size {
++                            let ty =
++                                LocalType::Numeric(NumericType::Vector { size, scalar }).into();
++                            self.temp_list.clear();
++                            self.temp_list.resize(size as usize, one);
++                            let one = self.writer.get_constant_composite(ty, &self.temp_list);
++                            self.temp_list.fill(half);
++                            let half = self.writer.get_constant_composite(ty, &self.temp_list);
++                            (one, half)
++                        } else {
++                            (one, half)
++                        };
++                        let plus = self.gen_id();
++                        block.body.push(Instruction::binary(
++                            spirv::Op::FAdd,
++                            result_type_id,
++                            plus,
++                            arg0_id,
++                            one,
++                        ));
++                        let log_plus = self.gen_id();
++                        block.body.push(Instruction::ext_inst_gl_op(
++                            self.writer.gl450_ext_inst_id,
++                            spirv::GlslStd450Op::Log,
++                            result_type_id,
++                            log_plus,
++                            &[plus],
++                        ));
++                        let minus = self.gen_id();
++                        block.body.push(Instruction::binary(
++                            spirv::Op::FSub,
++                            result_type_id,
++                            minus,
++                            one,
++                            arg0_id,
++                        ));
++                        let log_minus = self.gen_id();
++                        block.body.push(Instruction::ext_inst_gl_op(
++                            self.writer.gl450_ext_inst_id,
++                            spirv::GlslStd450Op::Log,
++                            result_type_id,
++                            log_minus,
++                            &[minus],
++                        ));
++                        let difference = self.gen_id();
++                        block.body.push(Instruction::binary(
++                            spirv::Op::FSub,
++                            result_type_id,
++                            difference,
++                            log_plus,
++                            log_minus,
++                        ));
++                        MathOp::Custom(Instruction::binary(
++                            spirv::Op::FMul,
++                            result_type_id,
++                            id,
++                            difference,
++                            half,
++                        ))
++                    }
+                     Mf::Radians => MathOp::Ext(spirv::GlslStd450Op::Radians),
+                     Mf::Degrees => MathOp::Ext(spirv::GlslStd450Op::Degrees),
+                     // decomposition
+@@ -1952,7 +2755,13 @@ impl BlockContext<'_> {
              crate::Expression::Load { pointer } => {
                  self.write_checked_load(pointer, block, AccessTypeAdjustment::None, result_type_id)?
              }
@@ -2930,7 +3075,7 @@ index f83d8920e2..a377c95ece 100644
              crate::Expression::CallResult(_)
              | crate::Expression::AtomicResult { .. }
              | crate::Expression::WorkGroupUniformLoadResult { .. }
-@@ -1964,6 +2694,16 @@ impl BlockContext<'_> {
+@@ -1964,6 +2773,16 @@ impl BlockContext<'_> {
                  kind,
                  convert,
              } => self.write_as_expression(expr, convert, kind, block, result_type_id)?,
@@ -2947,7 +3092,7 @@ index f83d8920e2..a377c95ece 100644
              crate::Expression::ImageLoad {
                  image,
                  coordinate,
-@@ -2097,6 +2837,13 @@ impl BlockContext<'_> {
+@@ -2097,6 +2916,13 @@ impl BlockContext<'_> {
                  id
              }
              crate::Expression::ArrayLength(expr) => self.write_runtime_array_length(expr, block)?,
@@ -2961,7 +3106,7 @@ index f83d8920e2..a377c95ece 100644
              crate::Expression::RayQueryGetIntersection { query, committed } => {
                  let query_id = self.cached[query];
                  let init_tracker_id = *self
-@@ -2167,6 +2914,10 @@ impl BlockContext<'_> {
+@@ -2167,6 +2993,10 @@ impl BlockContext<'_> {
                                  id
                              },
                          ),
@@ -2972,7 +3117,7 @@ index f83d8920e2..a377c95ece 100644
                  }
              }
              crate::Expression::CooperativeMultiplyAdd { a, b, c } => {
-@@ -2479,7 +3230,7 @@ impl BlockContext<'_> {
+@@ -2479,7 +3309,7 @@ impl BlockContext<'_> {
          block: &mut Block,
          type_adjustment: AccessTypeAdjustment,
      ) -> Result<ExpressionPointer, Error> {
@@ -2981,7 +3126,7 @@ index f83d8920e2..a377c95ece 100644
              let resolution = &self.fun_info[expr_handle].ty;
              match type_adjustment {
                  AccessTypeAdjustment::None => self.writer.get_expression_type_id(resolution),
-@@ -2517,6 +3268,15 @@ impl BlockContext<'_> {
+@@ -2517,6 +3347,15 @@ impl BlockContext<'_> {
          // iteration will append the correct index to the list for accessing
          // said column from the containing struct.
          let mut prev_decomposed_matrix_index = None;
@@ -2997,10 +3142,12 @@ index f83d8920e2..a377c95ece 100644
  
          self.temp_list.clear();
          let root_id = loop {
-@@ -2541,6 +3301,25 @@ impl BlockContext<'_> {
+@@ -2541,8 +3380,27 @@ impl BlockContext<'_> {
                      base
                  }
                  crate::Expression::AccessIndex { base, index } => {
+-                    // Decide whether we're indexing a struct (bounds checks
+-                    // forbidden) or anything else (bounds checks required).
 +                    // `bufferArrayView` computes byte offsets from the original
 +                    // WGSL indices below. Do not apply the uniform std140
 +                    // two-row-matrix decomposition to those indices: that
@@ -3020,10 +3167,12 @@ index f83d8920e2..a377c95ece 100644
 +                            _ => break false,
 +                        }
 +                    };
-                     // Decide whether we're indexing a struct (bounds checks
-                     // forbidden) or anything else (bounds checks required).
++                    // Decide whether we're indexing a struct (bounds checks
++                    // forbidden) or anything else (bounds checks required).
                      let mut base_ty = self.fun_info[base].ty.inner_with(&self.ir_module.types);
-@@ -2559,6 +3338,43 @@ impl BlockContext<'_> {
+                     let mut base_ty_handle = self.fun_info[base].ty.handle();
+                     let mut pointer_space = None;
+@@ -2559,6 +3417,43 @@ impl BlockContext<'_> {
                          // accessing a column of a matrix member which has been decomposed directly
                          // into the struct, we must ensure we access the correct column.
                          crate::TypeInner::Struct { .. } => {
@@ -3067,7 +3216,7 @@ index f83d8920e2..a377c95ece 100644
                              let index = match base_ty_handle.and_then(|handle| {
                                  self.writer.std140_compat_uniform_types.get(&handle)
                              }) {
-@@ -2584,7 +3400,7 @@ impl BlockContext<'_> {
+@@ -2584,7 +3479,7 @@ impl BlockContext<'_> {
                              self.fun_info,
                              self.ir_module,
                              base,
@@ -3076,7 +3225,7 @@ index f83d8920e2..a377c95ece 100644
                          {
                              assert!(prev_decomposed_matrix_index.is_none());
                              prev_decomposed_matrix_index = Some(index);
-@@ -2618,270 +3434,3307 @@ impl BlockContext<'_> {
+@@ -2618,270 +3513,3307 @@ impl BlockContext<'_> {
                  crate::Expression::FunctionArgument(index) => {
                      break self.function.parameter_id(index);
                  }
@@ -3096,21 +3245,6 @@ index f83d8920e2..a377c95ece 100644
 -            let pointer_id = self.gen_id();
 -            let access =
 -                Instruction::access_chain(result_type_id, pointer_id, root_id, &self.temp_list);
--
--            // If we generated some bounds checks, we need to leave it to our
--            // caller to generate the branch, the access, the load or store, and
--            // the zero value (for loads). Otherwise, we can emit the access
--            // ourselves, and just hand them the id of the pointer.
--            let expr_pointer = match accumulated_checks {
--                Some(condition) => ExpressionPointer::Conditional { condition, access },
--                None => {
--                    block.body.push(access);
--                    ExpressionPointer::Ready { pointer_id }
--                }
--            };
--            (pointer_id, expr_pointer)
--        };
--        // Subsequent load, store and atomic operations require the pointer to be decorated as NonUniform
 +                crate::Expression::BufferView {
 +                    pointer,
 +                    offset,
@@ -3571,7 +3705,27 @@ index f83d8920e2..a377c95ece 100644
 +                            "bufferView currently supports 32-bit scalars, vectors, word-addressable scalar structs, and fixed scalar/vector arrays",
 +                        ));
 +                    };
-+
+ 
+-            // If we generated some bounds checks, we need to leave it to our
+-            // caller to generate the branch, the access, the load or store, and
+-            // the zero value (for loads). Otherwise, we can emit the access
+-            // ourselves, and just hand them the id of the pointer.
+-            let expr_pointer = match accumulated_checks {
+-                Some(condition) => ExpressionPointer::Conditional { condition, access },
+-                None => {
+-                    block.body.push(access);
+-                    ExpressionPointer::Ready { pointer_id }
+-                }
+-            };
+-            (pointer_id, expr_pointer)
+-        };
+-        // Subsequent load, store and atomic operations require the pointer to be decorated as NonUniform
+-        // if the binding array was accessed with a non-uniform index
+-        // see VUID-RuntimeSpirv-NonUniform-06274
+-        if is_non_uniform_binding_array {
+-            self.writer
+-                .decorate_non_uniform_binding_array_access(pointer_id)?;
+-        }
 +                    let mut vector_array_index = None;
 +                    let mut struct_array_index = None;
 +                    let mut struct_vector_whole = None;
@@ -3917,7 +4071,9 @@ index f83d8920e2..a377c95ece 100644
 +                                    ));
 +                                }
 +                            };
-+
+ 
+-        Ok(expr_pointer)
+-    }
 +                            // Dynamic offsets are rounded down to the required
 +                            // alignment of the viewed type.
 +                            let aligned_offset = self.gen_id();
@@ -3950,7 +4106,12 @@ index f83d8920e2..a377c95ece 100644
 +                                ));
 +                                direct_half_index = Some(half_index);
 +                            }
-+
+ 
+-    fn is_nonuniform_binding_array_access(
+-        &mut self,
+-        base: Handle<crate::Expression>,
+-        index: Handle<crate::Expression>,
+-    ) -> bool {
 +                            let word_index = self.gen_id();
 +                            let shift = self.writer.get_constant_scalar(crate::Literal::U32(2));
 +                            block.body.push(Instruction::binary(
@@ -5141,14 +5302,12 @@ index f83d8920e2..a377c95ece 100644
 +            (pointer_id, expr_pointer)
 +        };
 +        // Subsequent load, store and atomic operations require the pointer to be decorated as NonUniform
-         // if the binding array was accessed with a non-uniform index
-         // see VUID-RuntimeSpirv-NonUniform-06274
-         if is_non_uniform_binding_array {
-             self.writer
-                 .decorate_non_uniform_binding_array_access(pointer_id)?;
-         }
--
--        Ok(expr_pointer)
++        // if the binding array was accessed with a non-uniform index
++        // see VUID-RuntimeSpirv-NonUniform-06274
++        if is_non_uniform_binding_array {
++            self.writer
++                .decorate_non_uniform_binding_array_access(pointer_id)?;
++        }
 +
 +        Ok(expr_pointer)
 +    }
@@ -5158,11 +5317,17 @@ index f83d8920e2..a377c95ece 100644
 +        base: Handle<crate::Expression>,
 +        index: Handle<crate::Expression>,
 +    ) -> bool {
-+        let crate::Expression::GlobalVariable(var_handle) = self.ir_function.expressions[base]
-+        else {
-+            return false;
-+        };
-+
+         let crate::Expression::GlobalVariable(var_handle) = self.ir_function.expressions[base]
+         else {
+             return false;
+         };
+ 
+-        // The access chain needs to be decorated as NonUniform
+-        // see VUID-RuntimeSpirv-NonUniform-06274
+-        let gvar = &self.ir_module.global_variables[var_handle];
+-        let crate::TypeInner::BindingArray { .. } = self.ir_module.types[gvar.ty].inner else {
+-            return false;
+-        };
 +        // The access chain needs to be decorated as NonUniform
 +        // see VUID-RuntimeSpirv-NonUniform-06274
 +        let gvar = &self.ir_module.global_variables[var_handle];
@@ -5614,18 +5779,10 @@ index f83d8920e2..a377c95ece 100644
 +                None => Ok(load_id),
 +            }
 +        }
-     }
- 
--    fn is_nonuniform_binding_array_access(
++    }
++
 +    fn write_buffer_array_view_half_store(
-         &mut self,
--        base: Handle<crate::Expression>,
--        index: Handle<crate::Expression>,
--    ) -> bool {
--        let crate::Expression::GlobalVariable(var_handle) = self.ir_function.expressions[base]
--        else {
--            return false;
--        };
++        &mut self,
 +        root_id: Word,
 +        word_index: Word,
 +        half_index: Word,
@@ -5651,12 +5808,7 @@ index f83d8920e2..a377c95ece 100644
 +            &[word_index],
 +        ));
  
--        // The access chain needs to be decorated as NonUniform
--        // see VUID-RuntimeSpirv-NonUniform-06274
--        let gvar = &self.ir_module.global_variables[var_handle];
--        let crate::TypeInner::BindingArray { .. } = self.ir_module.types[gvar.ty].inner else {
--            return false;
--        };
+-        self.fun_info[index].uniformity.non_uniform_result.is_some()
 +        let value_bits_u16 = self.gen_id();
 +        block.body.push(Instruction::unary(
 +            spirv::Op::Bitcast,
@@ -5712,8 +5864,7 @@ index f83d8920e2..a377c95ece 100644
 +            shifted_value,
 +            shifted_mask,
 +        ));
- 
--        self.fun_info[index].uniformity.non_uniform_result.is_some()
++
 +        let (_, scope) = address_space.to_spirv_semantics_and_scope();
 +        let scope_id = self.get_scope_constant(scope as u32);
 +        let relaxed_semantics_id = self.get_index_constant(0);
@@ -6604,7 +6755,7 @@ index f83d8920e2..a377c95ece 100644
      fn spill_to_internal_variable(&mut self, base: Handle<crate::Expression>, block: &mut Block) {
          use indexmap::map::Entry;
  
-@@ -3446,6 +7299,7 @@ impl BlockContext<'_> {
+@@ -3446,6 +7378,7 @@ impl BlockContext<'_> {
                  matches!(
                      statement,
                      &(Statement::Block(..)
@@ -6612,7 +6763,7 @@ index f83d8920e2..a377c95ece 100644
                          | Statement::Break
                          | Statement::Continue
                          | Statement::Kill
-@@ -3469,7 +7323,11 @@ impl BlockContext<'_> {
+@@ -3469,7 +7402,11 @@ impl BlockContext<'_> {
                          }
                      }
                  }
@@ -6625,7 +6776,7 @@ index f83d8920e2..a377c95ece 100644
                      let scope_id = self.gen_id();
                      self.function.consume(block, Instruction::branch(scope_id));
  
-@@ -3770,57 +7628,264 @@ impl BlockContext<'_> {
+@@ -3770,57 +7707,264 @@ impl BlockContext<'_> {
                      self.writer.write_memory_barrier(flags, &mut block);
                  }
                  Statement::Store { pointer, value } => {
@@ -6939,7 +7090,7 @@ index f83d8920e2..a377c95ece 100644
                  }
                  Statement::ImageStore {
                      image,
-@@ -3835,8 +7900,65 @@ impl BlockContext<'_> {
+@@ -3835,8 +7979,65 @@ impl BlockContext<'_> {
                  } => {
                      let id = self.gen_id();
                      self.temp_list.clear();
@@ -7007,7 +7158,7 @@ index f83d8920e2..a377c95ece 100644
                      }
  
                      let type_id = match result {
-@@ -3882,6 +8004,26 @@ impl BlockContext<'_> {
+@@ -3882,6 +8083,26 @@ impl BlockContext<'_> {
                                  "Atomics out-of-bounds handling",
                              ));
                          }
@@ -7034,7 +7185,7 @@ index f83d8920e2..a377c95ece 100644
                      };
  
                      let space = self.fun_info[pointer]
-@@ -4175,6 +8317,26 @@ impl BlockContext<'_> {
+@@ -4175,6 +8396,26 @@ impl BlockContext<'_> {
                              // is the block we'll leave current on return.
                              selection.finish(self, ());
                          }
@@ -12331,7 +12482,7 @@ index f63ebf3ae7..7fd440ae49 100644
      ///
      /// Naga IR does not have "phi" instructions. If you need to use
 diff --git a/naga/src/proc/constant_evaluator.rs b/naga/src/proc/constant_evaluator.rs
-index f14d7026f4..a15e878ca5 100644
+index f14d7026f4..da9762f0b8 100644
 --- a/naga/src/proc/constant_evaluator.rs
 +++ b/naga/src/proc/constant_evaluator.rs
 @@ -796,7 +796,7 @@ impl ExpressionKindTracker {
@@ -12405,7 +12556,28 @@ index f14d7026f4..a15e878ca5 100644
              Expression::Load { .. } => Err(ConstantEvaluatorError::Load),
              Expression::LocalVariable(_) => Err(ConstantEvaluatorError::LocalVariable),
              Expression::Derivative { .. } => Err(ConstantEvaluatorError::Derivative),
-@@ -1687,7 +1714,18 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1575,12 +1602,15 @@ impl<'a> ConstantEvaluator<'a> {
+                 component_wise_float!(self, span, [arg], |e| { Ok([e.acosh()]) })
+             }
+             crate::MathFunction::Atanh => {
+-                component_wise_float!(self, span, [arg], |e| {
+-                    if e.abs() < One::one() {
+-                        Ok([e.atanh()])
+-                    } else {
+-                        Err(ConstantEvaluatorError::InvalidMathArgValue("atanh".into()))
++                component_wise_float(self, span, [arg], |e| match e {
++                    Float::Abstract([e]) if e.abs() < 1.0 => Ok(Float::Abstract([e.atanh()])),
++                    Float::F32([e]) if e.abs() < 1.0 => {
++                        Ok(Float::F32([(e as f64).atanh() as f32]))
+                     }
++                    Float::F16([e]) if e.abs() < f16::ONE => {
++                        Ok(Float::F16([f16::from_f64(f64::from(e).atanh())]))
++                    }
++                    _ => Err(ConstantEvaluatorError::InvalidMathArgValue("atanh".into())),
+                 })
+             }
+             crate::MathFunction::Radians => {
+@@ -1687,7 +1717,18 @@ impl<'a> ConstantEvaluator<'a> {
              }
              crate::MathFunction::Pow => {
                  component_wise_float!(self, span, [arg, arg1.unwrap()], |e1, e2| {
@@ -12425,7 +12597,7 @@ index f14d7026f4..a15e878ca5 100644
                  })
              }
  
-@@ -1921,19 +1959,189 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1921,19 +1962,189 @@ impl<'a> ConstantEvaluator<'a> {
                  result.register_as_evaluated_expr(self, span)
              }
  
@@ -12623,7 +12795,7 @@ index f14d7026f4..a15e878ca5 100644
              | crate::MathFunction::QuantizeToF16
              | crate::MathFunction::ExtractBits
              | crate::MathFunction::InsertBits
-@@ -1955,7 +2163,331 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1955,7 +2166,331 @@ impl<'a> ConstantEvaluator<'a> {
              | crate::MathFunction::Unpack4xU8 => Err(ConstantEvaluatorError::NotImplemented(
                  format!("{fun:?} built-in function"),
              )),
@@ -12955,7 +13127,7 @@ index f14d7026f4..a15e878ca5 100644
      }
  
      /// Dot product of two packed vectors (`dot4I8Packed` and `dot4U8Packed`)
-@@ -2521,6 +3053,69 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2521,6 +3056,69 @@ impl<'a> ConstantEvaluator<'a> {
          self.register_evaluated_expr(expr, span)
      }
  
@@ -13025,7 +13197,7 @@ index f14d7026f4..a15e878ca5 100644
      /// Convert the scalar leaves of  `expr` to `target`, handling arrays.
      ///
      /// `expr` must be a `Compose` expression whose type is a scalar, vector,
-@@ -2680,20 +3275,20 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2680,20 +3278,20 @@ impl<'a> ConstantEvaluator<'a> {
                              BinaryOperator::Add => a.wrapping_add(b),
                              BinaryOperator::Subtract => a.wrapping_sub(b),
                              BinaryOperator::Multiply => a.wrapping_mul(b),
