@@ -12482,7 +12482,7 @@ index f63ebf3ae7..7fd440ae49 100644
      ///
      /// Naga IR does not have "phi" instructions. If you need to use
 diff --git a/naga/src/proc/constant_evaluator.rs b/naga/src/proc/constant_evaluator.rs
-index f14d7026f4..051b4da23f 100644
+index f14d7026f4..25756f5d3e 100644
 --- a/naga/src/proc/constant_evaluator.rs
 +++ b/naga/src/proc/constant_evaluator.rs
 @@ -796,7 +796,7 @@ impl ExpressionKindTracker {
@@ -12569,10 +12569,10 @@ index f14d7026f4..051b4da23f 100644
 +                    Float::Abstract([e]) if e.abs() < 1.0 => Ok(Float::Abstract([e.atanh()])),
 +                    Float::F32([e]) if e.abs() < 1.0 => {
 +                        Ok(Float::F32([(e as f64).atanh() as f32]))
-                     }
++                    }
 +                    Float::F16([e]) if e.abs() < f16::ONE => {
 +                        Ok(Float::F16([f16::from_f64(f64::from(e).atanh())]))
-+                    }
+                     }
 +                    _ => Err(ConstantEvaluatorError::InvalidMathArgValue("atanh".into())),
                  })
              }
@@ -12597,7 +12597,7 @@ index f14d7026f4..051b4da23f 100644
                  })
              }
  
-@@ -1776,6 +1817,33 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1776,6 +1817,38 @@ impl<'a> ConstantEvaluator<'a> {
              crate::MathFunction::FirstLeadingBit => {
                  component_wise_concrete_int(self, span, [arg], |ci| Ok(first_leading_bit(ci)))
              }
@@ -12628,10 +12628,15 @@ index f14d7026f4..051b4da23f 100644
 +            crate::MathFunction::Unpack4xI8 | crate::MathFunction::Unpack4xU8 => {
 +                self.eval_unpack_4x8_integer(fun, arg, span)
 +            }
++            crate::MathFunction::Reflect => self.eval_reflect(arg, arg1.unwrap(), span),
++            crate::MathFunction::Refract => {
++                self.eval_refract(arg, arg1.unwrap(), arg2.unwrap(), span)
++            }
++            crate::MathFunction::QuantizeToF16 => self.eval_quantize_to_f16(arg, span),
  
              // vector
              crate::MathFunction::Dot4I8Packed => {
-@@ -1785,6 +1853,62 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1785,6 +1858,62 @@ impl<'a> ConstantEvaluator<'a> {
                  self.packed_dot_product(arg, arg1.unwrap(), span, false)
              }
              crate::MathFunction::Cross => self.cross_product(arg, arg1.unwrap(), span),
@@ -12694,7 +12699,7 @@ index f14d7026f4..051b4da23f 100644
              crate::MathFunction::Dot => {
                  // https://www.w3.org/TR/WGSL/#dot-builtin
                  let e1 = self.extract_vec(arg, false)?;
-@@ -1921,41 +2045,763 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1921,41 +2050,854 @@ impl<'a> ConstantEvaluator<'a> {
                  result.register_as_evaluated_expr(self, span)
              }
  
@@ -12895,15 +12900,15 @@ index f14d7026f4..051b4da23f 100644
 -            | crate::MathFunction::Ldexp
 -            | crate::MathFunction::Outer
 -            | crate::MathFunction::FaceForward
-+            crate::MathFunction::Outer
-             | crate::MathFunction::Reflect
-             | crate::MathFunction::Refract
+-            | crate::MathFunction::Reflect
+-            | crate::MathFunction::Refract
 -            | crate::MathFunction::Mix
 -            | crate::MathFunction::SmoothStep
++            crate::MathFunction::Outer
              | crate::MathFunction::Inverse
 -            | crate::MathFunction::Transpose
 -            | crate::MathFunction::Determinant
-             | crate::MathFunction::QuantizeToF16
+-            | crate::MathFunction::QuantizeToF16
 -            | crate::MathFunction::ExtractBits
 -            | crate::MathFunction::InsertBits
 -            | crate::MathFunction::Pack4x8snorm
@@ -13013,7 +13018,7 @@ index f14d7026f4..051b4da23f 100644
 +            };
 +            fractions.push(self.register_evaluated_expr(Expression::Literal(fraction), span)?);
 +            wholes.push(self.register_evaluated_expr(Expression::Literal(whole), span)?);
-         }
++        }
 +        let fraction = if matches!(self.types[fract_ty].inner, TypeInner::Vector { .. }) {
 +            self.register_evaluated_expr(
 +                Expression::Compose {
@@ -13192,6 +13197,100 @@ index f14d7026f4..051b4da23f 100644
 +            packed |= bits << (width * index as u32);
 +        }
 +        self.register_evaluated_expr(Expression::Literal(Literal::U32(packed)), span)
++    }
++
++    fn eval_reflect(
++        &mut self,
++        incident: Handle<Expression>,
++        normal: Handle<Expression>,
++        span: Span,
++    ) -> Result<Handle<Expression>, ConstantEvaluatorError> {
++        let incident = self.extract_vec(incident, false)?;
++        let normal = self.extract_vec(normal, false)?;
++        if incident.len() != normal.len() {
++            return Err(ConstantEvaluatorError::InvalidMathArg);
++        }
++        fn calculate<P>(incident: &[P], normal: &[P]) -> ArrayVec<P, { crate::VectorSize::MAX }>
++        where
++            P: num_traits::Float + iter::Sum,
++        {
++            let dot = incident.iter().zip(normal).map(|(&i, &n)| i * n).sum::<P>();
++            let two = P::one() + P::one();
++            let mut result = ArrayVec::new();
++            for (&i, &n) in incident.iter().zip(normal) {
++                result.push(i - two * dot * n);
++            }
++            result
++        }
++        let result = match_literal_vector!(match (incident, normal) => LiteralVector {
++            Float => |incident, normal| { calculate(incident, normal) },
++        })?;
++        result.register_as_evaluated_expr(self, span)
++    }
++
++    fn eval_refract(
++        &mut self,
++        incident: Handle<Expression>,
++        normal: Handle<Expression>,
++        eta: Handle<Expression>,
++        span: Span,
++    ) -> Result<Handle<Expression>, ConstantEvaluatorError> {
++        let incident = self.extract_vec(incident, false)?;
++        let normal = self.extract_vec(normal, false)?;
++        let eta = self.extract_vec(eta, true)?.to_literal_vec();
++        if incident.len() != normal.len() || eta.len() != 1 {
++            return Err(ConstantEvaluatorError::InvalidMathArg);
++        }
++        fn calculate<P>(incident: &[P], normal: &[P], eta: P) -> ArrayVec<P, { crate::VectorSize::MAX }>
++        where
++            P: num_traits::Float + iter::Sum,
++        {
++            let dot = incident.iter().zip(normal).map(|(&i, &n)| i * n).sum::<P>();
++            let one = P::one();
++            let k = one - eta * eta * (one - dot * dot);
++            if k < P::zero() {
++                let mut result = ArrayVec::new();
++                for _ in incident {
++                    result.push(P::zero());
++                }
++                return result;
++            }
++            let factor = eta * dot + k.sqrt();
++            let mut result = ArrayVec::new();
++            for (&i, &n) in incident.iter().zip(normal) {
++                result.push(eta * i - factor * n);
++            }
++            result
++        }
++        let result = match (incident, normal, eta[0]) {
++            (LiteralVector::F32(i), LiteralVector::F32(n), Literal::F32(eta)) => {
++                LiteralVector::F32(calculate(&i, &n, eta))
++            }
++            (LiteralVector::F16(i), LiteralVector::F16(n), Literal::F16(eta)) => {
++                LiteralVector::F16(calculate(&i, &n, eta))
++            }
++            (LiteralVector::AbstractFloat(i), LiteralVector::AbstractFloat(n), Literal::AbstractFloat(eta)) => {
++                LiteralVector::AbstractFloat(calculate(&i, &n, eta))
++            }
++            _ => return Err(ConstantEvaluatorError::InvalidMathArg),
++        };
++        result.register_as_evaluated_expr(self, span)
++    }
++
++    fn eval_quantize_to_f16(
++        &mut self,
++        arg: Handle<Expression>,
++        span: Span,
++    ) -> Result<Handle<Expression>, ConstantEvaluatorError> {
++        let values = self.extract_vec(arg, true)?;
++        let LiteralVector::F32(values) = values else {
++            return Err(ConstantEvaluatorError::InvalidMathArg);
++        };
++        let mut result = ArrayVec::new();
++        for &value in &values {
++            result.push(f16::from_f32(value).to_f32());
++        }
++        LiteralVector::F32(result).register_as_evaluated_expr(self, span)
 +    }
 +
 +    fn eval_pack_4x8_integer(
@@ -13452,7 +13551,7 @@ index f14d7026f4..051b4da23f 100644
 +            };
 +            fractions.push(self.register_evaluated_expr(Expression::Literal(fraction), span)?);
 +            exponents.push(self.register_evaluated_expr(Expression::Literal(exponent), span)?);
-+        }
+         }
 +        let fraction = if matches!(self.types[fract_ty].inner, TypeInner::Vector { .. }) {
 +            self.register_evaluated_expr(
 +                Expression::Compose {
@@ -13485,7 +13584,7 @@ index f14d7026f4..051b4da23f 100644
      }
  
      /// Dot product of two packed vectors (`dot4I8Packed` and `dot4U8Packed`)
-@@ -2521,6 +3367,69 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2521,6 +3463,69 @@ impl<'a> ConstantEvaluator<'a> {
          self.register_evaluated_expr(expr, span)
      }
  
@@ -13555,7 +13654,7 @@ index f14d7026f4..051b4da23f 100644
      /// Convert the scalar leaves of  `expr` to `target`, handling arrays.
      ///
      /// `expr` must be a `Compose` expression whose type is a scalar, vector,
-@@ -2680,20 +3589,20 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2680,20 +3685,20 @@ impl<'a> ConstantEvaluator<'a> {
                              BinaryOperator::Add => a.wrapping_add(b),
                              BinaryOperator::Subtract => a.wrapping_sub(b),
                              BinaryOperator::Multiply => a.wrapping_mul(b),
