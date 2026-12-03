@@ -855,7 +855,7 @@ index eea8d5934c..ad44848707 100644
          Bi::NumSubgroups => "gl_NumSubgroups",
          Bi::SubgroupId => "gl_SubgroupID",
 diff --git a/naga/src/back/glsl/writer.rs b/naga/src/back/glsl/writer.rs
-index 7232605ffb..341162177e 100644
+index 7232605ffb..b36069529e 100644
 --- a/naga/src/back/glsl/writer.rs
 +++ b/naga/src/back/glsl/writer.rs
 @@ -525,6 +525,11 @@ impl<'a, W: Write> Writer<'a, W> {
@@ -882,21 +882,25 @@ index 7232605ffb..341162177e 100644
                  write!(self.out, "{level}")?;
                  writeln!(self.out, "{{")?;
                  for sta in block.iter() {
-@@ -3774,6 +3782,13 @@ impl<'a, W: Write> Writer<'a, W> {
+@@ -3774,6 +3782,17 @@ impl<'a, W: Write> Writer<'a, W> {
                      }
                  }
              }
 +            Expression::Bitcast { expr, ty } => {
 +                let target = &self.module.types[ty].inner;
-+                self.write_value_type(target)?;
-+                write!(self.out, "(")?;
-+                self.write_expr(expr, ctx)?;
-+                write!(self.out, ")")?;
++                if ctx.resolve_type(expr, &self.module.types) == target {
++                    self.write_expr(expr, ctx)?;
++                } else {
++                    self.write_value_type(target)?;
++                    write!(self.out, "(")?;
++                    self.write_expr(expr, ctx)?;
++                    write!(self.out, ")")?;
++                }
 +            }
              // These expressions never show up in `Emit`.
              Expression::CallResult(_)
              | Expression::AtomicResult { .. }
-@@ -3787,6 +3802,13 @@ impl<'a, W: Write> Writer<'a, W> {
+@@ -3787,6 +3806,13 @@ impl<'a, W: Write> Writer<'a, W> {
                  self.write_expr(expr, ctx)?;
                  write!(self.out, ".length())")?
              }
@@ -910,7 +914,7 @@ index 7232605ffb..341162177e 100644
              // not supported yet
              Expression::RayQueryGetIntersection { .. }
              | Expression::RayQueryVertexPositions { .. }
-@@ -4593,3 +4615,49 @@ impl<'a, W: Write> Writer<'a, W> {
+@@ -4593,3 +4619,49 @@ impl<'a, W: Write> Writer<'a, W> {
          }
      }
  }
@@ -975,7 +979,7 @@ index f7ad4ffd17..8102b24f3a 100644
              // These builtins map to functions
              Self::SubgroupSize
 diff --git a/naga/src/back/hlsl/writer.rs b/naga/src/back/hlsl/writer.rs
-index 55675c68da..ab668db45a 100644
+index 55675c68da..56e8b9b30a 100644
 --- a/naga/src/back/hlsl/writer.rs
 +++ b/naga/src/back/hlsl/writer.rs
 @@ -62,6 +62,7 @@ struct EpStructMember {
@@ -1209,24 +1213,28 @@ index 55675c68da..ab668db45a 100644
                  write!(self.out, "{level}")?;
                  writeln!(self.out, "{{")?;
                  for sta in block.iter() {
-@@ -3719,6 +3867,16 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+@@ -3719,6 +3867,20 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                      }
                  }
              }
 +            Expression::Bitcast { expr, ty } => {
 +                let target = &module.types[ty].inner;
-+                write!(
-+                    self.out,
-+                    "as{}(",
-+                    target.scalar_kind().unwrap().to_hlsl_cast()
-+                )?;
-+                self.write_expr(module, expr, func_ctx)?;
-+                write!(self.out, ")")?;
++                if func_ctx.resolve_type(expr, &module.types) == target {
++                    self.write_expr(module, expr, func_ctx)?;
++                } else {
++                    write!(
++                        self.out,
++                        "as{}(",
++                        target.scalar_kind().unwrap().to_hlsl_cast()
++                    )?;
++                    self.write_expr(module, expr, func_ctx)?;
++                    write!(self.out, ")")?;
++                }
 +            }
              Expression::Math {
                  fun,
                  arg,
-@@ -4302,6 +4460,13 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+@@ -4302,6 +4464,13 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                  let var_name = &self.names[&NameKey::GlobalVariable(var_handle)];
                  write!(self.out, "({var_name}) - {offset}) / {stride})")?
              }
@@ -1240,7 +1248,7 @@ index 55675c68da..ab668db45a 100644
              Expression::Derivative { axis, ctrl, expr } => {
                  use crate::{DerivativeAxis as Axis, DerivativeControl as Ctrl};
                  if axis == Axis::Width && (ctrl == Ctrl::Coarse || ctrl == Ctrl::Fine) {
-@@ -4641,6 +4806,47 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+@@ -4641,6 +4810,47 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
      }
  }
  
@@ -8487,7 +8495,7 @@ index f8408695e7..184b793c04 100644
          }
      }
 diff --git a/naga/src/front/wgsl/lower/mod.rs b/naga/src/front/wgsl/lower/mod.rs
-index e7fb73e875..0c81782130 100644
+index e7fb73e875..330ed7e852 100644
 --- a/naga/src/front/wgsl/lower/mod.rs
 +++ b/naga/src/front/wgsl/lower/mod.rs
 @@ -3,15 +3,18 @@ use alloc::{
@@ -9393,7 +9401,7 @@ index e7fb73e875..0c81782130 100644
              (
                  ir::Expression::Derivative { axis, ctrl, expr },
                  MustUse::Yes,
-@@ -3040,6 +3709,12 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3040,34 +3709,89 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                  .map(|result| (result, MustUse::No)));
          } else {
              match function_name {
@@ -9406,36 +9414,70 @@ index e7fb73e875..0c81782130 100644
                  "bitcast" => {
                      let ty = template_params.ty(self, ctx)?;
  
-@@ -3047,27 +3722,24 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
-                     let expr = self.expression(args.next()?, ctx)?;
-                     args.finish()?;
- 
+                     let mut args = ctx.prepare_args(arguments, 1, function_span);
+-                    let expr = self.expression(args.next()?, ctx)?;
+-                    args.finish()?;
+-
 -                    let element_scalar = match ctx.module.types[ty].inner {
 -                        ir::TypeInner::Scalar(scalar) => scalar,
 -                        ir::TypeInner::Vector { scalar, .. } => scalar,
 -                        _ => {
 -                            let ty_resolution = resolve!(ctx, expr);
--                            return Err(Box::new(Error::BadTypeCast {
++                    let arg = args.next()?;
++                    let unconverted = self.expression_for_abstract(arg, ctx)?;
++                    let source_type = ctx.register_type(unconverted)?;
++                    let source_abstract = match ctx.module.types[source_type].inner {
++                        ir::TypeInner::Scalar(scalar)
++                            if scalar.kind == ir::ScalarKind::AbstractInt =>
++                        {
++                            Some((scalar.kind, 1u16))
++                        }
++                        ir::TypeInner::Vector { size, scalar }
++                            if scalar.kind == ir::ScalarKind::AbstractInt =>
++                        {
++                            Some((scalar.kind, size as u16))
++                        }
++                        _ => None,
++                    };
++                    let expr = if let Some((_, source_components)) = source_abstract {
++                        let (target_kind, total_bytes) = match ctx.module.types[ty].inner {
++                            ir::TypeInner::Scalar(scalar) => (scalar.kind, scalar.width as u16),
++                            ir::TypeInner::Vector { size, scalar } => {
++                                (scalar.kind, size as u16 * scalar.width as u16)
++                            }
++                            _ => {
++                                return Err(Box::new(Error::BadTypeCast {
++                                    from_type: ctx.type_to_string(source_type),
++                                    span: function_span,
++                                    to_type: ctx.type_to_string(ty),
++                                }))
++                            }
++                        };
++                        if total_bytes % source_components != 0 {
+                             return Err(Box::new(Error::BadTypeCast {
 -                                from_type: ctx.type_resolution_to_string(ty_resolution),
--                                span: function_span,
--                                to_type: ctx.type_to_string(ty),
--                            }));
-+                    let source_ty = resolve!(ctx, expr);
-+                    let numeric = |inner: &ir::TypeInner| match *inner {
-+                        ir::TypeInner::Scalar(scalar) | ir::TypeInner::Vector { scalar, .. } => {
-+                            scalar.kind.is_numeric()
++                                from_type: ctx.type_to_string(source_type),
+                                 span: function_span,
+                                 to_type: ctx.type_to_string(ty),
+                             }));
                          }
-+                        _ => false,
++                        let width = (total_bytes / source_components) as u8;
++                        let kind = match target_kind {
++                            ir::ScalarKind::Uint => ir::ScalarKind::Uint,
++                            ir::ScalarKind::Sint | ir::ScalarKind::Float => ir::ScalarKind::Sint,
++                            _ => {
++                                return Err(Box::new(Error::BadTypeCast {
++                                    from_type: ctx.type_to_string(source_type),
++                                    span: function_span,
++                                    to_type: ctx.type_to_string(ty),
++                                }))
++                            }
++                        };
++                        self.expression_with_leaf_scalar(arg, ir::Scalar { kind, width }, ctx)?
++                    } else {
++                        ctx.concretize(unconverted)?
                      };
-+                    if !numeric(source_ty.inner_with(&ctx.module.types))
-+                        || !numeric(&ctx.module.types[ty].inner)
-+                    {
-+                        return Err(Box::new(Error::BadTypeCast {
-+                            from_type: ctx.type_resolution_to_string(source_ty),
-+                            span: function_span,
-+                            to_type: ctx.type_to_string(ty),
-+                        }));
-+                    }
++                    args.finish()?;
  
 -                    (
 -                        ir::Expression::As {
@@ -9445,11 +9487,28 @@ index e7fb73e875..0c81782130 100644
 -                        },
 -                        MustUse::Yes,
 -                    )
++                    let source_ty = resolve!(ctx, expr);
++                    let numeric = |inner: &ir::TypeInner| match *inner {
++                        ir::TypeInner::Scalar(scalar) | ir::TypeInner::Vector { scalar, .. } => {
++                            scalar.kind.is_numeric()
++                        }
++                        _ => false,
++                    };
++                    if !numeric(source_ty.inner_with(&ctx.module.types))
++                        || !numeric(&ctx.module.types[ty].inner)
++                    {
++                        return Err(Box::new(Error::BadTypeCast {
++                            from_type: ctx.type_resolution_to_string(source_ty),
++                            span: function_span,
++                            to_type: ctx.type_to_string(ty),
++                        }));
++                    }
++
 +                    (ir::Expression::Bitcast { expr, ty }, MustUse::Yes)
                  }
                  "coopLoad" | "coopLoadT" => {
                      let row_major = function_name.ends_with("T");
-@@ -3193,6 +3865,47 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3193,6 +3917,47 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
  
                      (ir::Expression::ArrayLength(expr), MustUse::Yes)
                  }
@@ -9497,7 +9556,7 @@ index e7fb73e875..0c81782130 100644
                  "atomicLoad" => {
                      let mut args = ctx.prepare_args(arguments, 1, function_span);
                      let (pointer, _scalar) = self.atomic_pointer(args.next()?, ctx)?;
-@@ -4525,7 +5238,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4525,7 +5290,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          let mode = if let Sg::BroadcastFirst = mode {
              ir::GatherMode::BroadcastFirst
          } else {

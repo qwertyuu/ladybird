@@ -110,6 +110,8 @@ Additional WGSL CTS status (Ladybird, Windows, wgpu-native 29.0.4):
 - `bitcast` validation: 244/244 pass after adding a typed bitcast IR node,
   constant evaluation, and rejection of non-numeric operands. Full expression
   CTS still has the outstanding failures listed below.
+- `bitcast` execution: 456/458 pass. Abstract-integer execution cases pass;
+  two scalar `f16` uniform input cases still fail on the Windows D3D12 runner.
 
 - `const_assert`: 18 pass, no failures.
 - `statement`: 1,081 pass, 62 feature-dependent skips, 16 failures.
