@@ -10872,10 +10872,10 @@ index ea3e43e3dd..381c0cf1d8 100644
              Ok(num) => Ok(Number::F32(num)),
              // can only be ParseHexfErrorKind::Inexact but we can't check since it's private
 diff --git a/naga/src/front/wgsl/tests.rs b/naga/src/front/wgsl/tests.rs
-index c94ea1d0ae..5b6223c1b3 100644
+index c94ea1d0ae..09c330f39a 100644
 --- a/naga/src/front/wgsl/tests.rs
 +++ b/naga/src/front/wgsl/tests.rs
-@@ -28,6 +28,104 @@ fn parse_types() {
+@@ -28,6 +28,117 @@ fn parse_types() {
      parse_str("var t: texture_storage_3d<r32float,read>;").unwrap();
  }
  
@@ -10886,6 +10886,19 @@ index c94ea1d0ae..5b6223c1b3 100644
 +
 +    let valid = "var<private> a: u32; var<private> b: u32; var<private> c: u32; fn f() { let v = (a * b) << c; }";
 +    assert!(parse_str(valid).is_ok());
++}
++
++#[test]
++fn bool_bitwise_and_or_are_constant_expressions() {
++    parse_str(
++        "const scalar_and = true & false;
++         const scalar_or = true | false;
++         const vector_and = vec2(true, false) & vec2(false, true);
++         const vector_or = vec2(true, false) | vec2(false, true);",
++    )
++    .unwrap();
++    assert!(parse_str("const invalid = true > false;").is_err());
++    assert!(parse_str("const invalid = vec2(true, false) > vec2(false, true);").is_err());
 +}
 +
 +#[test]
@@ -10980,7 +10993,7 @@ index c94ea1d0ae..5b6223c1b3 100644
  #[test]
  fn parse_type_inference() {
      parse_str(
-@@ -640,13 +738,13 @@ fn parse_storage_buffers() {
+@@ -640,13 +751,13 @@ fn parse_storage_buffers() {
          ",
      )
      .unwrap();
@@ -10996,7 +11009,7 @@ index c94ea1d0ae..5b6223c1b3 100644
      parse_str(
          "
          @group(0) @binding(0)
-@@ -801,52 +899,1433 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
+@@ -801,52 +912,1433 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
          );
      }
  
@@ -11075,9 +11088,8 @@ index c94ea1d0ae..5b6223c1b3 100644
 +        fn buffer_view_language_extension_is_recognized() {
 +            crate::front::wgsl::parse_str("requires buffer_view; fn myfunc() { }").unwrap();
 +            crate::front::wgsl::parse_str("var<storage> b : buffer;").unwrap();
-         }
--    }
- 
++        }
++
 +        #[test]
 +        fn buffer_types_lower_to_opaque_buffer_ir() {
 +            let module = crate::front::wgsl::parse_str(
@@ -11110,8 +11122,9 @@ index c94ea1d0ae..5b6223c1b3 100644
 +            )
 +            .validate(&module)
 +            .unwrap();
-+        }
-+
+         }
+-    }
+ 
 +        #[test]
 +        fn buffer_view_builtins_lower_to_typed_pointer_ir() {
 +            let module = crate::front::wgsl::parse_str(
@@ -12553,7 +12566,7 @@ index f63ebf3ae7..7fd440ae49 100644
      ///
      /// Naga IR does not have "phi" instructions. If you need to use
 diff --git a/naga/src/proc/constant_evaluator.rs b/naga/src/proc/constant_evaluator.rs
-index f14d7026f4..1ad4b80542 100644
+index f14d7026f4..ddb31e0e9f 100644
 --- a/naga/src/proc/constant_evaluator.rs
 +++ b/naga/src/proc/constant_evaluator.rs
 @@ -796,7 +796,7 @@ impl ExpressionKindTracker {
@@ -13266,7 +13279,7 @@ index f14d7026f4..1ad4b80542 100644
 +                _ => unreachable!(),
 +            };
 +            packed |= bits << (width * index as u32);
-         }
++        }
 +        self.register_evaluated_expr(Expression::Literal(Literal::U32(packed)), span)
 +    }
 +
@@ -13311,7 +13324,7 @@ index f14d7026f4..1ad4b80542 100644
 +        let eta = self.extract_vec(eta, true)?.to_literal_vec();
 +        if incident.len() != normal.len() || eta.len() != 1 {
 +            return Err(ConstantEvaluatorError::InvalidMathArg);
-+        }
+         }
 +        fn calculate<P>(incident: &[P], normal: &[P], eta: P) -> ArrayVec<P, { crate::VectorSize::MAX }>
 +        where
 +            P: num_traits::Float + iter::Sum,
@@ -13741,7 +13754,22 @@ index f14d7026f4..1ad4b80542 100644
      /// Convert the scalar leaves of  `expr` to `target`, handling arrays.
      ///
      /// `expr` must be a `Compose` expression whose type is a scalar, vector,
-@@ -2680,20 +3687,20 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2670,6 +3677,14 @@ impl<'a> ConstantEvaluator<'a> {
+                 let literal = match op {
+                     BinaryOperator::Equal => Literal::Bool(left_value == right_value),
+                     BinaryOperator::NotEqual => Literal::Bool(left_value != right_value),
++                    BinaryOperator::Less
++                    | BinaryOperator::LessEqual
++                    | BinaryOperator::Greater
++                    | BinaryOperator::GreaterEqual
++                        if matches!(left_value, Literal::Bool(_)) =>
++                    {
++                        return Err(ConstantEvaluatorError::InvalidBinaryOpArgs);
++                    }
+                     BinaryOperator::Less => Literal::Bool(left_value < right_value),
+                     BinaryOperator::LessEqual => Literal::Bool(left_value <= right_value),
+                     BinaryOperator::Greater => Literal::Bool(left_value > right_value),
+@@ -2680,20 +3695,20 @@ impl<'a> ConstantEvaluator<'a> {
                              BinaryOperator::Add => a.wrapping_add(b),
                              BinaryOperator::Subtract => a.wrapping_sub(b),
                              BinaryOperator::Multiply => a.wrapping_mul(b),
@@ -13770,6 +13798,41 @@ index f14d7026f4..1ad4b80542 100644
                              BinaryOperator::And => a & b,
                              BinaryOperator::ExclusiveOr => a ^ b,
                              BinaryOperator::InclusiveOr => a | b,
+@@ -2818,8 +3833,8 @@ impl<'a> ConstantEvaluator<'a> {
+                             Literal::AbstractFloat(result)
+                         }
+                         (Literal::Bool(a), Literal::Bool(b)) => Literal::Bool(match op {
+-                            BinaryOperator::LogicalAnd => a && b,
+-                            BinaryOperator::LogicalOr => a || b,
++                            BinaryOperator::LogicalAnd | BinaryOperator::And => a && b,
++                            BinaryOperator::LogicalOr | BinaryOperator::InclusiveOr => a || b,
+                             _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
+                         }),
+                         _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
+@@ -2906,6 +3921,12 @@ impl<'a> ConstantEvaluator<'a> {
+                 compose_ty, TypeInner::Vector { scalar, .. }
+                 if scalar.kind != ScalarKind::Bool
+             );
++            let is_bool_vec = matches!(
++                compose_ty, TypeInner::Vector { scalar, .. }
++                if scalar.kind == ScalarKind::Bool
++            );
++            let is_allowed_bool_vec_op =
++                matches!(op, BinaryOperator::And | BinaryOperator::InclusiveOr);
+             let is_allowed_vec_scalar_op = matches!(
+                 op,
+                 BinaryOperator::Add
+@@ -2916,7 +3937,9 @@ impl<'a> ConstantEvaluator<'a> {
+             );
+             let is_mat = matches!(compose_ty, TypeInner::Matrix { .. });
+             let is_allowed_mat_scalar_op = matches!(op, BinaryOperator::Multiply);
+-            is_numeric_vec && is_allowed_vec_scalar_op || is_mat && is_allowed_mat_scalar_op
++            is_numeric_vec && is_allowed_vec_scalar_op
++                || is_bool_vec && is_allowed_bool_vec_op
++                || is_mat && is_allowed_mat_scalar_op
+         }
+     }
+ 
 diff --git a/naga/src/proc/layouter.rs b/naga/src/proc/layouter.rs
 index b4b32b8bd5..1be362502b 100644
 --- a/naga/src/proc/layouter.rs
