@@ -10872,10 +10872,10 @@ index ea3e43e3dd..381c0cf1d8 100644
              Ok(num) => Ok(Number::F32(num)),
              // can only be ParseHexfErrorKind::Inexact but we can't check since it's private
 diff --git a/naga/src/front/wgsl/tests.rs b/naga/src/front/wgsl/tests.rs
-index c94ea1d0ae..09c330f39a 100644
+index c94ea1d0ae..4e36411fde 100644
 --- a/naga/src/front/wgsl/tests.rs
 +++ b/naga/src/front/wgsl/tests.rs
-@@ -28,6 +28,117 @@ fn parse_types() {
+@@ -28,6 +28,135 @@ fn parse_types() {
      parse_str("var t: texture_storage_3d<r32float,read>;").unwrap();
  }
  
@@ -10899,6 +10899,24 @@ index c94ea1d0ae..09c330f39a 100644
 +    .unwrap();
 +    assert!(parse_str("const invalid = true > false;").is_err());
 +    assert!(parse_str("const invalid = vec2(true, false) > vec2(false, true);").is_err());
++}
++
++#[test]
++fn derivatives_reject_f16_values() {
++    let module = parse_str(
++        "enable f16;
++         @fragment fn main() {
++             let value = 1.0h;
++             _ = dpdx(value);
++         }",
++    )
++    .unwrap();
++    assert!(crate::valid::Validator::new(
++        crate::valid::ValidationFlags::all(),
++        crate::valid::Capabilities::all(),
++    )
++    .validate(&module)
++    .is_err());
 +}
 +
 +#[test]
@@ -10993,7 +11011,7 @@ index c94ea1d0ae..09c330f39a 100644
  #[test]
  fn parse_type_inference() {
      parse_str(
-@@ -640,13 +751,13 @@ fn parse_storage_buffers() {
+@@ -640,13 +769,13 @@ fn parse_storage_buffers() {
          ",
      )
      .unwrap();
@@ -11009,7 +11027,7 @@ index c94ea1d0ae..09c330f39a 100644
      parse_str(
          "
          @group(0) @binding(0)
-@@ -801,52 +912,1433 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
+@@ -801,52 +930,1433 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
          );
      }
  
@@ -11088,8 +11106,9 @@ index c94ea1d0ae..09c330f39a 100644
 +        fn buffer_view_language_extension_is_recognized() {
 +            crate::front::wgsl::parse_str("requires buffer_view; fn myfunc() { }").unwrap();
 +            crate::front::wgsl::parse_str("var<storage> b : buffer;").unwrap();
-+        }
-+
+         }
+-    }
+ 
 +        #[test]
 +        fn buffer_types_lower_to_opaque_buffer_ir() {
 +            let module = crate::front::wgsl::parse_str(
@@ -11122,9 +11141,8 @@ index c94ea1d0ae..09c330f39a 100644
 +            )
 +            .validate(&module)
 +            .unwrap();
-         }
--    }
- 
++        }
++
 +        #[test]
 +        fn buffer_view_builtins_lower_to_typed_pointer_ir() {
 +            let module = crate::front::wgsl::parse_str(
@@ -16034,7 +16052,7 @@ index 30ab11aef9..1bda5a7c49 100644
      );
      assert_eq!(info[non_uniform_global], GlobalUse::READ | GlobalUse::WRITE);
 diff --git a/naga/src/valid/expression.rs b/naga/src/valid/expression.rs
-index 3972ca1fb0..05355cbe7f 100644
+index 3972ca1fb0..5a992dc6df 100644
 --- a/naga/src/valid/expression.rs
 +++ b/naga/src/valid/expression.rs
 @@ -9,7 +9,11 @@ use crate::{
@@ -16485,7 +16503,24 @@ index 3972ca1fb0..05355cbe7f 100644
                  ShaderStages::all()
              }
              E::Select {
-@@ -1236,6 +1464,12 @@ impl super::Validator {
+@@ -1124,12 +1352,14 @@ impl super::Validator {
+             E::Derivative { expr, .. } => {
+                 match resolver[expr] {
+                     Ti::Scalar(Sc {
+-                        kind: Sk::Float, ..
++                        kind: Sk::Float,
++                        width: 4,
+                     })
+                     | Ti::Vector {
+                         scalar:
+                             Sc {
+-                                kind: Sk::Float, ..
++                                kind: Sk::Float,
++                                width: 4,
+                             },
+                         ..
+                     } => {}
+@@ -1236,6 +1466,12 @@ impl super::Validator {
                      return Err(ExpressionError::WrongArgumentCount(fun));
                  }
  
@@ -16498,7 +16533,7 @@ index 3972ca1fb0..05355cbe7f 100644
                  ShaderStages::all()
              }
              E::As {
-@@ -1259,6 +1493,37 @@ impl super::Validator {
+@@ -1259,6 +1495,37 @@ impl super::Validator {
                  }
                  ShaderStages::all()
              }
@@ -16536,7 +16571,7 @@ index 3972ca1fb0..05355cbe7f 100644
              E::CallResult(function) => mod_info.functions[function.index()].available_stages,
              E::AtomicResult { .. } => {
                  // These expressions are validated when we check the `Atomic` statement
-@@ -1297,6 +1562,108 @@ impl super::Validator {
+@@ -1297,6 +1564,108 @@ impl super::Validator {
                      return Err(ExpressionError::InvalidArrayType(expr));
                  }
              },
@@ -16645,7 +16680,7 @@ index 3972ca1fb0..05355cbe7f 100644
              E::RayQueryProceedResult => ShaderStages::all(),
              E::RayQueryGetIntersection {
                  query,
-@@ -1409,6 +1776,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
+@@ -1409,6 +1778,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
      let is_nan = match literal {
          crate::Literal::F64(v) => v.is_nan(),
          crate::Literal::F32(v) => v.is_nan(),
@@ -16653,7 +16688,7 @@ index 3972ca1fb0..05355cbe7f 100644
          _ => false,
      };
      if is_nan {
-@@ -1418,6 +1786,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
+@@ -1418,6 +1788,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
      let is_infinite = match literal {
          crate::Literal::F64(v) => v.is_infinite(),
          crate::Literal::F32(v) => v.is_infinite(),
@@ -16661,7 +16696,7 @@ index 3972ca1fb0..05355cbe7f 100644
          _ => false,
      };
      if is_infinite {
-@@ -1427,6 +1796,20 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
+@@ -1427,6 +1798,20 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
      Ok(())
  }
  
