@@ -7344,7 +7344,7 @@ index df115a83fd..6f598e98ad 100644
      /// Operations which have been wrapped in a helper function. The value is
      /// the ID of the function, which should be called instead of emitting code
 diff --git a/naga/src/back/spv/writer.rs b/naga/src/back/spv/writer.rs
-index 5fc74350ca..751116b2fe 100644
+index 5fc74350ca..bd5e586142 100644
 --- a/naga/src/back/spv/writer.rs
 +++ b/naga/src/back/spv/writer.rs
 @@ -99,6 +99,7 @@ impl Writer {
@@ -7887,7 +7887,23 @@ index 5fc74350ca..751116b2fe 100644
  
          // generate the wrapping structure if needed
          let pointer_type_id = if global_needs_wrapper(ir_module, global_variable) {
-@@ -3698,7 +4070,19 @@ impl Writer {
+@@ -3626,7 +3998,14 @@ impl Writer {
+         }
+ 
+         // write all types
+-        for (handle, _) in ir_module.types.iter() {
++        for (handle, ty) in ir_module.types.iter() {
++            // Abstract types can occur inside constant-only expressions (for
++            // example the return type of frexp with an abstract-float input).
++            // They are erased before runtime code generation and have no SPIR-V
++            // representation, so do not emit declarations for them.
++            if ty.inner.is_abstract(&ir_module.types) {
++                continue;
++            }
+             self.write_type_declaration_arena(ir_module, handle)?;
+         }
+ 
+@@ -3698,7 +4077,19 @@ impl Writer {
                      continue;
                  }
              }
@@ -7908,7 +7924,7 @@ index 5fc74350ca..751116b2fe 100644
              self.lookup_function.insert(handle, id);
          }
  
-@@ -3767,6 +4151,117 @@ impl Writer {
+@@ -3767,6 +4158,117 @@ impl Writer {
      ) -> Result<(), Error> {
          self.reset();
  
@@ -8026,7 +8042,7 @@ index 5fc74350ca..751116b2fe 100644
          // Try to find the entry point and corresponding index
          let ep_index = match pipeline_options {
              Some(po) => {
-@@ -3846,3 +4341,58 @@ fn test_write_physical_layout() {
+@@ -3846,3 +4348,58 @@ fn test_write_physical_layout() {
      writer.write_physical_layout();
      assert_eq!(writer.physical_layout.bound, 3);
  }
@@ -8413,6 +8429,82 @@ index 0ddb20b818..3f4c4b22dc 100644
                  S::If {
                      condition: _,
                      ref mut accept,
+diff --git a/naga/src/front/type_gen.rs b/naga/src/front/type_gen.rs
+index 4165f051db..32d1ea1b78 100644
+--- a/naga/src/front/type_gen.rs
++++ b/naga/src/front/type_gen.rs
+@@ -543,6 +543,18 @@ impl crate::Module {
+                 }
+             }
+             crate::PredeclaredType::FrexpResult { size, scalar } => {
++                let exp_scalar = crate::Scalar {
++                    kind: if scalar.kind == crate::ScalarKind::AbstractFloat {
++                        crate::ScalarKind::AbstractInt
++                    } else {
++                        crate::ScalarKind::Sint
++                    },
++                    width: if scalar.kind == crate::ScalarKind::AbstractFloat {
++                        crate::ABSTRACT_WIDTH
++                    } else {
++                        4
++                    },
++                };
+                 let float_ty = self.types.insert(
+                     crate::Type {
+                         name: None,
+@@ -554,10 +566,7 @@ impl crate::Module {
+                 let int_ty = self.types.insert(
+                     crate::Type {
+                         name: None,
+-                        inner: crate::TypeInner::Scalar(crate::Scalar {
+-                            kind: crate::ScalarKind::Sint,
+-                            width: scalar.width,
+-                        }),
++                        inner: crate::TypeInner::Scalar(exp_scalar),
+                     },
+                     Span::UNDEFINED,
+                 );
+@@ -575,17 +584,20 @@ impl crate::Module {
+                             name: None,
+                             inner: crate::TypeInner::Vector {
+                                 size,
+-                                scalar: crate::Scalar {
+-                                    kind: crate::ScalarKind::Sint,
+-                                    width: scalar.width,
+-                                },
++                                scalar: exp_scalar,
+                             },
+                         },
+                         Span::UNDEFINED,
+                     );
+-                    (vec_float_ty, vec_int_ty, size as u32 * scalar.width as u32)
++                    let fract_size = size as u32 * scalar.width as u32;
++                    let exp_align =
++                        exp_scalar.width as u32 * if size == crate::VectorSize::Bi { 2 } else { 4 };
++                    let exp_offset = fract_size.div_ceil(exp_align) * exp_align;
++                    (vec_float_ty, vec_int_ty, exp_offset)
+                 } else {
+-                    (float_ty, int_ty, scalar.width as u32)
++                    let exp_offset = (scalar.width as u32).div_ceil(exp_scalar.width as u32)
++                        * exp_scalar.width as u32;
++                    (float_ty, int_ty, exp_offset)
+                 };
+ 
+                 crate::Type {
+@@ -605,7 +617,12 @@ impl crate::Module {
+                                 offset: second_offset,
+                             },
+                         ],
+-                        span: second_offset * 2,
++                        span: second_offset
++                            + if let Some(size) = size {
++                                size as u32 * exp_scalar.width as u32
++                            } else {
++                                exp_scalar.width as u32
++                            },
+                     },
+                 }
+             }
 diff --git a/naga/src/front/wgsl/error.rs b/naga/src/front/wgsl/error.rs
 index ec7de54092..fc18d4f824 100644
 --- a/naga/src/front/wgsl/error.rs
@@ -12239,7 +12331,7 @@ index f63ebf3ae7..7fd440ae49 100644
      ///
      /// Naga IR does not have "phi" instructions. If you need to use
 diff --git a/naga/src/proc/constant_evaluator.rs b/naga/src/proc/constant_evaluator.rs
-index f14d7026f4..a66124b8fb 100644
+index f14d7026f4..a15e878ca5 100644
 --- a/naga/src/proc/constant_evaluator.rs
 +++ b/naga/src/proc/constant_evaluator.rs
 @@ -796,7 +796,7 @@ impl ExpressionKindTracker {
@@ -12333,7 +12425,7 @@ index f14d7026f4..a66124b8fb 100644
                  })
              }
  
-@@ -1921,6 +1959,183 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1921,19 +1959,189 @@ impl<'a> ConstantEvaluator<'a> {
                  result.register_as_evaluated_expr(self, span)
              }
  
@@ -12515,9 +12607,11 @@ index f14d7026f4..a66124b8fb 100644
 +            }
 +
              // unimplemented
-             crate::MathFunction::Modf
-             | crate::MathFunction::Frexp
-@@ -1929,11 +2144,7 @@ impl<'a> ConstantEvaluator<'a> {
+-            crate::MathFunction::Modf
+-            | crate::MathFunction::Frexp
+-            | crate::MathFunction::Ldexp
+-            | crate::MathFunction::Outer
++            crate::MathFunction::Outer
              | crate::MathFunction::FaceForward
              | crate::MathFunction::Reflect
              | crate::MathFunction::Refract
@@ -12529,7 +12623,339 @@ index f14d7026f4..a66124b8fb 100644
              | crate::MathFunction::QuantizeToF16
              | crate::MathFunction::ExtractBits
              | crate::MathFunction::InsertBits
-@@ -2521,6 +2732,69 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1955,7 +2163,331 @@ impl<'a> ConstantEvaluator<'a> {
+             | crate::MathFunction::Unpack4xU8 => Err(ConstantEvaluatorError::NotImplemented(
+                 format!("{fun:?} built-in function"),
+             )),
++            crate::MathFunction::Frexp => self.eval_frexp(arg, span),
++            crate::MathFunction::Ldexp => self.eval_ldexp(arg, arg1.unwrap(), span),
++            crate::MathFunction::Modf => self.eval_modf(arg, span),
++        }
++    }
++
++    fn eval_modf(
++        &mut self,
++        arg: Handle<Expression>,
++        span: Span,
++    ) -> Result<Handle<Expression>, ConstantEvaluatorError> {
++        let values = self.extract_vec(arg, true)?.to_literal_vec();
++        let scalar = match values.first() {
++            Some(Literal::F16(_)) => crate::Scalar {
++                kind: crate::ScalarKind::Float,
++                width: 2,
++            },
++            Some(Literal::F32(_)) => crate::Scalar {
++                kind: crate::ScalarKind::Float,
++                width: 4,
++            },
++            Some(Literal::F64(_)) => crate::Scalar {
++                kind: crate::ScalarKind::Float,
++                width: 8,
++            },
++            Some(Literal::AbstractFloat(_)) => crate::Scalar {
++                kind: crate::ScalarKind::AbstractFloat,
++                width: 8,
++            },
++            _ => return Err(ConstantEvaluatorError::InvalidMathArg),
++        };
++        let result_ty = self
++            .types
++            .iter()
++            .find_map(|(handle, ty)| match &ty.inner {
++                TypeInner::Struct { members, .. }
++                    if members.len() == 2
++                        && members[0].name.as_deref() == Some("fract")
++                        && members[1].name.as_deref() == Some("whole") =>
++                {
++                    let matches = |member: Handle<Type>| match self.types[member].inner {
++                        TypeInner::Scalar(actual) => values.len() == 1 && actual == scalar,
++                        TypeInner::Vector {
++                            size,
++                            scalar: actual,
++                        } => actual == scalar && size as usize == values.len(),
++                        _ => false,
++                    };
++                    (matches(members[0].ty) && matches(members[1].ty)).then_some(handle)
++                }
++                _ => None,
++            })
++            .ok_or(ConstantEvaluatorError::InvalidMathArg)?;
++        let TypeInner::Struct { members, .. } = &self.types[result_ty].inner else {
++            unreachable!()
++        };
++        let fract_ty = members[0].ty;
++        let whole_ty = members[1].ty;
++        let mut fractions = Vec::with_capacity(values.len());
++        let mut wholes = Vec::with_capacity(values.len());
++        for value in values {
++            let (fraction, whole) = match value {
++                Literal::F16(value) => {
++                    let whole = libm::truncf(value.to_f32());
++                    (
++                        Literal::F16(f16::from_f32(value.to_f32() - whole)),
++                        Literal::F16(f16::from_f32(whole)),
++                    )
++                }
++                Literal::F32(value) => {
++                    let whole = libm::truncf(value);
++                    (Literal::F32(value - whole), Literal::F32(whole))
++                }
++                Literal::F64(value) => {
++                    let whole = libm::trunc(value);
++                    (Literal::F64(value - whole), Literal::F64(whole))
++                }
++                Literal::AbstractFloat(value) => {
++                    let whole = libm::trunc(value);
++                    (
++                        Literal::AbstractFloat(value - whole),
++                        Literal::AbstractFloat(whole),
++                    )
++                }
++                _ => return Err(ConstantEvaluatorError::InvalidMathArg),
++            };
++            fractions.push(self.register_evaluated_expr(Expression::Literal(fraction), span)?);
++            wholes.push(self.register_evaluated_expr(Expression::Literal(whole), span)?);
++        }
++        let fraction = if matches!(self.types[fract_ty].inner, TypeInner::Vector { .. }) {
++            self.register_evaluated_expr(
++                Expression::Compose {
++                    ty: fract_ty,
++                    components: fractions,
++                },
++                span,
++            )?
++        } else {
++            fractions[0]
++        };
++        let whole = if matches!(self.types[whole_ty].inner, TypeInner::Vector { .. }) {
++            self.register_evaluated_expr(
++                Expression::Compose {
++                    ty: whole_ty,
++                    components: wholes,
++                },
++                span,
++            )?
++        } else {
++            wholes[0]
++        };
++        self.register_evaluated_expr(
++            Expression::Compose {
++                ty: result_ty,
++                components: vec![fraction, whole],
++            },
++            span,
++        )
++    }
++
++    fn eval_ldexp(
++        &mut self,
++        mantissa: Handle<Expression>,
++        exponent: Handle<Expression>,
++        span: Span,
++    ) -> Result<Handle<Expression>, ConstantEvaluatorError> {
++        let mantissa = self.eval_zero_value_and_splat(mantissa, span)?;
++        let exponent = self.eval_zero_value_and_splat(exponent, span)?;
++        let mantissas = self.extract_vec(mantissa, true)?.to_literal_vec();
++        let exponents = self.extract_vec(exponent, true)?.to_literal_vec();
++        if mantissas.len() != exponents.len() {
++            return Err(ConstantEvaluatorError::InvalidMathArg);
++        }
++        let mut results = Vec::with_capacity(mantissas.len());
++        for (mantissa, exponent) in mantissas.into_iter().zip(exponents) {
++            let exponent = match exponent {
++                Literal::I32(value) => value,
++                Literal::I64(value) | Literal::AbstractInt(value) => {
++                    value.clamp(i32::MIN as i64, i32::MAX as i64) as i32
++                }
++                _ => return Err(ConstantEvaluatorError::InvalidMathArg),
++            };
++            let result = match mantissa {
++                Literal::F32(value) => {
++                    let result = libm::ldexpf(value, exponent);
++                    if !result.is_finite() {
++                        return Err(ConstantEvaluatorError::Overflow("ldexp".into()));
++                    }
++                    Literal::F32(result)
++                }
++                Literal::F64(value) => {
++                    let result = libm::ldexp(value, exponent);
++                    if !result.is_finite() {
++                        return Err(ConstantEvaluatorError::Overflow("ldexp".into()));
++                    }
++                    Literal::F64(result)
++                }
++                Literal::AbstractFloat(value) => {
++                    let result = libm::ldexp(value, exponent);
++                    if !result.is_finite() {
++                        return Err(ConstantEvaluatorError::Overflow("ldexp".into()));
++                    }
++                    Literal::AbstractFloat(result)
++                }
++                Literal::F16(value) => {
++                    let result = half::f16::from_f32(libm::ldexpf(value.to_f32(), exponent));
++                    if !result.is_finite() {
++                        return Err(ConstantEvaluatorError::Overflow("ldexp".into()));
++                    }
++                    Literal::F16(result)
++                }
++                _ => return Err(ConstantEvaluatorError::InvalidMathArg),
++            };
++            results.push(self.register_evaluated_expr(Expression::Literal(result), span)?);
++        }
++        match self.expressions[mantissa] {
++            Expression::Compose { ty, .. } if results.len() > 1 => self.register_evaluated_expr(
++                Expression::Compose {
++                    ty,
++                    components: results,
++                },
++                span,
++            ),
++            _ => Ok(results[0]),
++        }
++    }
++
++    fn eval_frexp(
++        &mut self,
++        arg: Handle<Expression>,
++        span: Span,
++    ) -> Result<Handle<Expression>, ConstantEvaluatorError> {
++        let input = self.extract_vec(arg, true)?.to_literal_vec();
++        let (float_scalar, int_scalar) = match input.first() {
++            Some(Literal::F32(_)) => (
++                crate::Scalar {
++                    kind: crate::ScalarKind::Float,
++                    width: 4,
++                },
++                crate::Scalar {
++                    kind: crate::ScalarKind::Sint,
++                    width: 4,
++                },
++            ),
++            Some(Literal::F16(_)) => (
++                crate::Scalar {
++                    kind: crate::ScalarKind::Float,
++                    width: 2,
++                },
++                crate::Scalar {
++                    kind: crate::ScalarKind::Sint,
++                    width: 4,
++                },
++            ),
++            Some(Literal::F64(_)) => (
++                crate::Scalar {
++                    kind: crate::ScalarKind::Float,
++                    width: 8,
++                },
++                crate::Scalar {
++                    kind: crate::ScalarKind::Sint,
++                    width: 4,
++                },
++            ),
++            Some(Literal::AbstractFloat(_)) => (
++                crate::Scalar {
++                    kind: crate::ScalarKind::AbstractFloat,
++                    width: 8,
++                },
++                crate::Scalar {
++                    kind: crate::ScalarKind::AbstractInt,
++                    width: 8,
++                },
++            ),
++            _ => return Err(ConstantEvaluatorError::InvalidMathArg),
++        };
++        let matches_shape = |ty: &TypeInner, scalar| match ty {
++            TypeInner::Scalar(actual) => input.len() == 1 && *actual == scalar,
++            TypeInner::Vector {
++                size,
++                scalar: actual,
++            } => *actual == scalar && *size as usize == input.len(),
++            _ => false,
++        };
++        let result_ty = self
++            .types
++            .iter()
++            .find_map(|(handle, ty)| match &ty.inner {
++                TypeInner::Struct { members, .. }
++                    if members.len() == 2
++                        && members[0].name.as_deref() == Some("fract")
++                        && members[1].name.as_deref() == Some("exp")
++                        && matches_shape(&self.types[members[0].ty].inner, float_scalar)
++                        && matches_shape(&self.types[members[1].ty].inner, int_scalar) =>
++                {
++                    Some(handle)
++                }
++                _ => None,
++            })
++            .ok_or(ConstantEvaluatorError::InvalidMathArg)?;
++        let TypeInner::Struct { members, .. } = &self.types[result_ty].inner else {
++            unreachable!()
++        };
++        let fract_ty = members[0].ty;
++        let exp_ty = members[1].ty;
++        let mut fractions = Vec::with_capacity(input.len());
++        let mut exponents = Vec::with_capacity(input.len());
++        for value in input {
++            let (fraction, exponent) = match value {
++                Literal::F32(value) => {
++                    let (fraction, exponent) = libm::frexpf(value);
++                    (Literal::F32(fraction), Literal::I32(exponent))
++                }
++                Literal::F16(value) => {
++                    let (fraction, exponent) = libm::frexpf(value.to_f32());
++                    (
++                        Literal::F16(f16::from_f32(fraction)),
++                        Literal::I32(exponent),
++                    )
++                }
++                Literal::F64(value) => {
++                    let (fraction, exponent) = libm::frexp(value);
++                    (Literal::F64(fraction), Literal::I32(exponent))
++                }
++                Literal::AbstractFloat(value) => {
++                    let (fraction, exponent) = libm::frexp(value);
++                    (
++                        Literal::AbstractFloat(fraction),
++                        Literal::AbstractInt(exponent.into()),
++                    )
++                }
++                _ => return Err(ConstantEvaluatorError::InvalidMathArg),
++            };
++            fractions.push(self.register_evaluated_expr(Expression::Literal(fraction), span)?);
++            exponents.push(self.register_evaluated_expr(Expression::Literal(exponent), span)?);
+         }
++        let fraction = if matches!(self.types[fract_ty].inner, TypeInner::Vector { .. }) {
++            self.register_evaluated_expr(
++                Expression::Compose {
++                    ty: fract_ty,
++                    components: fractions,
++                },
++                span,
++            )?
++        } else {
++            fractions[0]
++        };
++        let exponent = if matches!(self.types[exp_ty].inner, TypeInner::Vector { .. }) {
++            self.register_evaluated_expr(
++                Expression::Compose {
++                    ty: exp_ty,
++                    components: exponents,
++                },
++                span,
++            )?
++        } else {
++            exponents[0]
++        };
++        self.register_evaluated_expr(
++            Expression::Compose {
++                ty: result_ty,
++                components: vec![fraction, exponent],
++            },
++            span,
++        )
+     }
+ 
+     /// Dot product of two packed vectors (`dot4I8Packed` and `dot4U8Packed`)
+@@ -2521,6 +3053,69 @@ impl<'a> ConstantEvaluator<'a> {
          self.register_evaluated_expr(expr, span)
      }
  
@@ -12599,7 +13025,7 @@ index f14d7026f4..a66124b8fb 100644
      /// Convert the scalar leaves of  `expr` to `target`, handling arrays.
      ///
      /// `expr` must be a `Compose` expression whose type is a scalar, vector,
-@@ -2680,20 +2954,20 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2680,20 +3275,20 @@ impl<'a> ConstantEvaluator<'a> {
                              BinaryOperator::Add => a.wrapping_add(b),
                              BinaryOperator::Subtract => a.wrapping_sub(b),
                              BinaryOperator::Multiply => a.wrapping_mul(b),
@@ -12640,6 +13066,30 @@ index b4b32b8bd5..1be362502b 100644
                  | Ti::BindingArray { .. } => TypeLayout {
                      size,
                      alignment: Alignment::ONE,
+diff --git a/naga/src/proc/overloads/mathfunction.rs b/naga/src/proc/overloads/mathfunction.rs
+index 82ab96930b..65fa46647d 100644
+--- a/naga/src/proc/overloads/mathfunction.rs
++++ b/naga/src/proc/overloads/mathfunction.rs
+@@ -89,8 +89,8 @@ impl ir::MathFunction {
+ 
+             // One-off operations
+             Mf::Dot => regular!(2, VECN of NUMERIC -> Scalar).into(),
+-            Mf::Modf => regular!(1, SCALAR|VECN of FLOAT_ABSTRACT_UNIMPLEMENTED -> Modf).into(),
+-            Mf::Frexp => regular!(1, SCALAR|VECN of FLOAT_ABSTRACT_UNIMPLEMENTED -> Frexp).into(),
++            Mf::Modf => regular!(1, SCALAR|VECN of FLOAT -> Modf).into(),
++            Mf::Frexp => regular!(1, SCALAR|VECN of FLOAT -> Frexp).into(),
+             Mf::Ldexp => ldexp().into(),
+             Mf::Outer => outer().into(),
+             Mf::Cross => regular!(2, VEC3 of FLOAT).into(),
+@@ -127,7 +127,7 @@ fn ldexp() -> List {
+ 
+     list(
+         // The ldexp mantissa argument can be any floating-point type.
+-        float_scalars_unimplemented_abstract().flat_map(|mantissa_scalar| {
++        float_scalars().flat_map(|mantissa_scalar| {
+             // The exponent type is the integer counterpart of the mantissa type.
+             let exponent_scalar = exponent_from_mantissa(mantissa_scalar);
+             // There are scalar and vector component-wise overloads.
 diff --git a/naga/src/proc/terminator.rs b/naga/src/proc/terminator.rs
 index 3e3e32f5c6..39ba4480d0 100644
 --- a/naga/src/proc/terminator.rs
@@ -12657,7 +13107,7 @@ index 3e3e32f5c6..39ba4480d0 100644
          }
          Some(&mut S::If {
 diff --git a/naga/src/proc/type_methods.rs b/naga/src/proc/type_methods.rs
-index 6328136e52..40b6670af9 100644
+index 6328136e52..7e11fa11f9 100644
 --- a/naga/src/proc/type_methods.rs
 +++ b/naga/src/proc/type_methods.rs
 @@ -259,6 +259,10 @@ impl crate::TypeInner {
@@ -12702,10 +13152,24 @@ index 6328136e52..40b6670af9 100644
          }
      }
  
-@@ -465,6 +479,7 @@ impl crate::TypeInner {
+@@ -456,15 +470,18 @@ impl crate::TypeInner {
+             | crate::TypeInner::Matrix { scalar, .. }
+             | crate::TypeInner::Atomic(scalar) => scalar.is_abstract(),
+             crate::TypeInner::Array { base, .. } => types[base].inner.is_abstract(types),
++            crate::TypeInner::Struct { ref members, .. } => members
++                .iter()
++                .any(|member| types[member.ty].inner.is_abstract(types)),
++            crate::TypeInner::BindingArray { base, .. } => types[base].inner.is_abstract(types),
+             crate::TypeInner::CooperativeMatrix { .. }
+             | crate::TypeInner::ValuePointer { .. }
+             | crate::TypeInner::Pointer { .. }
+-            | crate::TypeInner::Struct { .. }
+             | crate::TypeInner::Image { .. }
+             | crate::TypeInner::Sampler { .. }
              | crate::TypeInner::AccelerationStructure { .. }
-             | crate::TypeInner::RayQuery { .. }
-             | crate::TypeInner::BindingArray { .. } => false,
+-            | crate::TypeInner::RayQuery { .. }
+-            | crate::TypeInner::BindingArray { .. } => false,
++            | crate::TypeInner::RayQuery { .. } => false,
 +            crate::TypeInner::Buffer { .. } => false,
          }
      }
@@ -14743,21 +15207,23 @@ index 30ab11aef9..b3d4f3af8f 100644
      );
      assert_eq!(info[non_uniform_global], GlobalUse::READ | GlobalUse::WRITE);
 diff --git a/naga/src/valid/expression.rs b/naga/src/valid/expression.rs
-index 3972ca1fb0..fd9769b8ce 100644
+index 3972ca1fb0..05355cbe7f 100644
 --- a/naga/src/valid/expression.rs
 +++ b/naga/src/valid/expression.rs
-@@ -9,7 +9,9 @@ use crate::{
+@@ -9,7 +9,11 @@ use crate::{
  #[derive(Clone, Debug, thiserror::Error)]
  #[cfg_attr(test, derive(PartialEq))]
  pub enum ExpressionError {
 -    #[error("Used by a statement before it was introduced into the scope by any of the dominating blocks")]
++    #[error("Abstract types may only appear in constant expressions")]
++    AbstractTypeInRuntimeExpression,
 +    #[error(
 +        "Used by a statement before it was introduced into the scope by any of the dominating blocks"
 +    )]
      NotInScope,
      #[error("Base type {0:?} is not compatible with this expression")]
      InvalidBaseType(Handle<crate::Expression>),
-@@ -25,6 +27,12 @@ pub enum ExpressionError {
+@@ -25,6 +29,12 @@ pub enum ExpressionError {
      InvalidPointerType(Handle<crate::Expression>),
      #[error("Array length of {0:?} can't be done")]
      InvalidArrayType(Handle<crate::Expression>),
@@ -14770,7 +15236,7 @@ index 3972ca1fb0..fd9769b8ce 100644
      #[error("Get intersection of {0:?} can't be done")]
      InvalidRayQueryType(Handle<crate::Expression>),
      #[error("Splatting {0:?} can't be done")]
-@@ -56,7 +64,9 @@ pub enum ExpressionError {
+@@ -56,7 +66,9 @@ pub enum ExpressionError {
          rhs_expr: Handle<crate::Expression>,
          rhs_type: crate::TypeInner,
      },
@@ -14781,7 +15247,7 @@ index 3972ca1fb0..fd9769b8ce 100644
      SelectValuesTypeMismatch {
          accept: crate::TypeInner,
          reject: crate::TypeInner,
-@@ -103,7 +113,9 @@ pub enum ExpressionError {
+@@ -103,7 +115,9 @@ pub enum ExpressionError {
      InvalidImageOtherIndexType(Handle<crate::Expression>),
      #[error("Image coordinate type of {1:?} does not match dimension {0:?}")]
      InvalidImageCoordinateType(crate::ImageDimension, Handle<crate::Expression>),
@@ -14792,7 +15258,7 @@ index 3972ca1fb0..fd9769b8ce 100644
      ComparisonSamplingMismatch {
          image: crate::ImageClass,
          sampler: bool,
-@@ -147,7 +159,9 @@ pub enum ExpressionError {
+@@ -147,7 +161,9 @@ pub enum ExpressionError {
      MissingCapabilities(super::Capabilities),
      #[error(transparent)]
      Literal(#[from] LiteralError),
@@ -14803,7 +15269,7 @@ index 3972ca1fb0..fd9769b8ce 100644
      UnsupportedWidth(crate::MathFunction, crate::ScalarKind, crate::Bytes),
      #[error("Invalid operand for cooperative op")]
      InvalidCooperativeOperand(Handle<crate::Expression>),
-@@ -156,6 +170,12 @@ pub enum ExpressionError {
+@@ -156,6 +172,12 @@ pub enum ExpressionError {
          lhs_type: crate::TypeInner,
          rhs_expr: Handle<crate::Expression>,
      },
@@ -14816,7 +15282,7 @@ index 3972ca1fb0..fd9769b8ce 100644
  }
  
  #[derive(Clone, Debug, thiserror::Error)]
-@@ -242,7 +262,7 @@ impl super::Validator {
+@@ -242,7 +264,7 @@ impl super::Validator {
                  _ => return Err(ConstExpressionError::InvalidSplatType(value)),
              },
              _ if global_expr_kind.is_const(handle) || self.overrides_resolved => {
@@ -14825,7 +15291,7 @@ index 3972ca1fb0..fd9769b8ce 100644
              }
              // the constant evaluator will report errors about override-expressions
              _ => {}
-@@ -319,6 +339,192 @@ impl super::Validator {
+@@ -319,6 +341,192 @@ impl super::Validator {
          }
      }
  
@@ -15018,7 +15484,20 @@ index 3972ca1fb0..fd9769b8ce 100644
      #[allow(clippy::too_many_arguments)]
      pub(super) fn validate_expression(
          &self,
-@@ -365,31 +571,36 @@ impl super::Validator {
+@@ -338,6 +546,12 @@ impl super::Validator {
+             info,
+         };
+ 
++        if !expr_kind.is_const(root)
++            && contains_abstract_type(info[root].ty.inner_with(&module.types), &module.types)
++        {
++            return Err(ExpressionError::AbstractTypeInRuntimeExpression);
++        }
++
+         let stages = match *expression {
+             E::Access { base, index } => {
+                 let base_type = &resolver[base];
+@@ -365,31 +579,36 @@ impl super::Validator {
                      }
                  }
  
@@ -15078,7 +15557,7 @@ index 3972ca1fb0..fd9769b8ce 100644
                      }
                  }
  
-@@ -486,10 +697,14 @@ impl super::Validator {
+@@ -486,10 +705,14 @@ impl super::Validator {
              E::LocalVariable(_handle) => ShaderStages::all(),
              E::Load { pointer } => {
                  match resolver[pointer] {
@@ -15096,7 +15575,7 @@ index 3972ca1fb0..fd9769b8ce 100644
                      Ti::ValuePointer { .. } => {}
                      ref other => {
                          log::debug!("Loading {other:?}");
-@@ -620,7 +835,7 @@ impl super::Validator {
+@@ -620,7 +843,7 @@ impl super::Validator {
                      match dim {
                          crate::ImageDimension::D2 | crate::ImageDimension::Cube => {}
                          crate::ImageDimension::D1 | crate::ImageDimension::D3 => {
@@ -15105,7 +15584,7 @@ index 3972ca1fb0..fd9769b8ce 100644
                          }
                      };
                      let max_component = match class {
-@@ -699,7 +914,7 @@ impl super::Validator {
+@@ -699,7 +922,7 @@ impl super::Validator {
                                      ..
                                  }) => {}
                                  _ => {
@@ -15114,7 +15593,7 @@ index 3972ca1fb0..fd9769b8ce 100644
                                  }
                              },
                              _ => match resolver[expr] {
-@@ -707,7 +922,7 @@ impl super::Validator {
+@@ -707,7 +930,7 @@ impl super::Validator {
                                      kind: Sk::Float, ..
                                  }) => {}
                                  _ => {
@@ -15123,7 +15602,7 @@ index 3972ca1fb0..fd9769b8ce 100644
                                  }
                              },
                          }
-@@ -748,7 +963,9 @@ impl super::Validator {
+@@ -748,7 +971,9 @@ impl super::Validator {
                                      },
                              } if size as u32 == num_components => {}
                              _ => {
@@ -15134,7 +15613,7 @@ index 3972ca1fb0..fd9769b8ce 100644
                              }
                          }
                          match resolver[y] {
-@@ -763,7 +980,9 @@ impl super::Validator {
+@@ -763,7 +988,9 @@ impl super::Validator {
                                      },
                              } if size as u32 == num_components => {}
                              _ => {
@@ -15145,7 +15624,7 @@ index 3972ca1fb0..fd9769b8ce 100644
                              }
                          }
                          ShaderStages::all()
-@@ -846,7 +1065,7 @@ impl super::Validator {
+@@ -846,7 +1073,7 @@ impl super::Validator {
                                      _ => {
                                          return Err(ExpressionError::InvalidImageOtherIndexType(
                                              level,
@@ -15154,7 +15633,7 @@ index 3972ca1fb0..fd9769b8ce 100644
                                      }
                                  }
                                  class.is_mipmapped()
-@@ -992,11 +1211,7 @@ impl super::Validator {
+@@ -992,11 +1219,7 @@ impl super::Validator {
                          }
                      }
                      Bo::LogicalAnd | Bo::LogicalOr => match *left_inner {
@@ -15167,7 +15646,7 @@ index 3972ca1fb0..fd9769b8ce 100644
                          ref other => {
                              log::debug!("Op {op:?} left type {other:?}");
                              false
-@@ -1071,6 +1286,11 @@ impl super::Validator {
+@@ -1071,6 +1294,11 @@ impl super::Validator {
                  if matches!(op, Bo::ShiftLeft | Bo::ShiftRight) {
                      Self::validate_constant_shift_amounts(left_inner, right, module, function)?;
                  }
@@ -15179,7 +15658,7 @@ index 3972ca1fb0..fd9769b8ce 100644
                  ShaderStages::all()
              }
              E::Select {
-@@ -1236,6 +1456,12 @@ impl super::Validator {
+@@ -1236,6 +1464,12 @@ impl super::Validator {
                      return Err(ExpressionError::WrongArgumentCount(fun));
                  }
  
@@ -15192,7 +15671,7 @@ index 3972ca1fb0..fd9769b8ce 100644
                  ShaderStages::all()
              }
              E::As {
-@@ -1259,6 +1485,37 @@ impl super::Validator {
+@@ -1259,6 +1493,37 @@ impl super::Validator {
                  }
                  ShaderStages::all()
              }
@@ -15230,7 +15709,7 @@ index 3972ca1fb0..fd9769b8ce 100644
              E::CallResult(function) => mod_info.functions[function.index()].available_stages,
              E::AtomicResult { .. } => {
                  // These expressions are validated when we check the `Atomic` statement
-@@ -1297,6 +1554,108 @@ impl super::Validator {
+@@ -1297,6 +1562,108 @@ impl super::Validator {
                      return Err(ExpressionError::InvalidArrayType(expr));
                  }
              },
@@ -15339,7 +15818,7 @@ index 3972ca1fb0..fd9769b8ce 100644
              E::RayQueryProceedResult => ShaderStages::all(),
              E::RayQueryGetIntersection {
                  query,
-@@ -1409,6 +1768,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
+@@ -1409,6 +1776,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
      let is_nan = match literal {
          crate::Literal::F64(v) => v.is_nan(),
          crate::Literal::F32(v) => v.is_nan(),
@@ -15347,7 +15826,7 @@ index 3972ca1fb0..fd9769b8ce 100644
          _ => false,
      };
      if is_nan {
-@@ -1418,6 +1778,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
+@@ -1418,6 +1786,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
      let is_infinite = match literal {
          crate::Literal::F64(v) => v.is_infinite(),
          crate::Literal::F32(v) => v.is_infinite(),
@@ -15355,6 +15834,27 @@ index 3972ca1fb0..fd9769b8ce 100644
          _ => false,
      };
      if is_infinite {
+@@ -1427,6 +1796,20 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
+     Ok(())
+ }
+ 
++fn contains_abstract_type(inner: &crate::TypeInner, types: &UniqueArena<crate::Type>) -> bool {
++    use crate::{ScalarKind as Sk, TypeInner as Ti};
++    match inner {
++        Ti::Scalar(scalar) | Ti::Vector { scalar, .. } => {
++            matches!(scalar.kind, Sk::AbstractInt | Sk::AbstractFloat)
++        }
++        Ti::Struct { members, .. } => members
++            .iter()
++            .any(|member| contains_abstract_type(&types[member.ty].inner, types)),
++        Ti::Array { base, .. } => contains_abstract_type(&types[*base].inner, types),
++        _ => false,
++    }
++}
++
+ #[cfg(test)]
+ /// Validate a module containing the given expression, expecting an error.
+ fn validate_with_expression(
 diff --git a/naga/src/valid/function.rs b/naga/src/valid/function.rs
 index a03564c00d..0e8ea2c546 100644
 --- a/naga/src/valid/function.rs
@@ -16388,7 +16888,7 @@ index d772bf04f9..36ea4fbd17 100644
 +    }
 +}
 diff --git a/naga/src/valid/type.rs b/naga/src/valid/type.rs
-index b78a18c51b..e162129a70 100644
+index b78a18c51b..fa2e08a5c3 100644
 --- a/naga/src/valid/type.rs
 +++ b/naga/src/valid/type.rs
 @@ -86,7 +86,9 @@ pub enum Disalignment {
@@ -16472,7 +16972,44 @@ index b78a18c51b..e162129a70 100644
                      true
                  }
                  _ => scalar.width == 4,
-@@ -491,25 +497,60 @@ impl super::Validator {
+@@ -341,9 +347,7 @@ impl super::Validator {
+                     scalar.width == 4
+                 }
+             }
+-            crate::ScalarKind::AbstractInt | crate::ScalarKind::AbstractFloat => {
+-                return Err(WidthError::Abstract);
+-            }
++            crate::ScalarKind::AbstractInt | crate::ScalarKind::AbstractFloat => true,
+         };
+         if good {
+             Ok(immediates_compatibility)
+@@ -367,7 +371,11 @@ impl super::Validator {
+         Ok(match gctx.types[handle].inner {
+             Ti::Scalar(scalar) => {
+                 let immediates_compatibility = self.check_width(scalar)?;
+-                let shareable = if scalar.kind.is_numeric() {
++                let shareable = if scalar.kind.is_numeric()
++                    && !matches!(
++                        scalar.kind,
++                        crate::ScalarKind::AbstractInt | crate::ScalarKind::AbstractFloat
++                    ) {
+                     TypeFlags::IO_SHAREABLE | TypeFlags::HOST_SHAREABLE
+                 } else {
+                     TypeFlags::empty()
+@@ -387,7 +395,11 @@ impl super::Validator {
+             }
+             Ti::Vector { size, scalar } => {
+                 let immediates_compatibility = self.check_width(scalar)?;
+-                let shareable = if scalar.kind.is_numeric() {
++                let shareable = if scalar.kind.is_numeric()
++                    && !matches!(
++                        scalar.kind,
++                        crate::ScalarKind::AbstractInt | crate::ScalarKind::AbstractFloat
++                    ) {
+                     TypeFlags::IO_SHAREABLE | TypeFlags::HOST_SHAREABLE
+                 } else {
+                     TypeFlags::empty()
+@@ -491,25 +503,60 @@ impl super::Validator {
              Ti::Pointer { base, space } => {
                  use crate::AddressSpace as As;
  
@@ -16541,7 +17078,7 @@ index b78a18c51b..e162129a70 100644
                          _ => {
                              return Err(TypeError::InvalidPointerToUnsized { base, space });
                          }
-@@ -584,9 +625,16 @@ impl super::Validator {
+@@ -584,9 +631,16 @@ impl super::Validator {
                  let general_alignment = base_layout.alignment;
                  let uniform_layout = match base_info.uniform_layout {
                      Ok(base_alignment) => {
@@ -16561,7 +17098,7 @@ index b78a18c51b..e162129a70 100644
                          if alignment.is_aligned(stride) {
                              Ok(alignment)
                          } else {
-@@ -639,7 +687,7 @@ impl super::Validator {
+@@ -639,7 +693,7 @@ impl super::Validator {
                      flags: base_info.flags & type_info_mask,
                      uniform_layout,
                      storage_layout,
@@ -16570,7 +17107,7 @@ index b78a18c51b..e162129a70 100644
                  }
              }
              Ti::Struct { ref members, span } => {
-@@ -660,7 +708,14 @@ impl super::Validator {
+@@ -660,7 +714,14 @@ impl super::Validator {
                          | TypeFlags::CREATION_RESOLVED,
                      Alignment::ONE,
                  );
@@ -16586,7 +17123,7 @@ index b78a18c51b..e162129a70 100644
  
                  let mut min_offset = 0;
                  let mut prev_struct_data: Option<(u32, u32)> = None;
-@@ -771,20 +826,22 @@ impl super::Validator {
+@@ -771,20 +832,22 @@ impl super::Validator {
                      // Validate rule: If a structure member itself has a structure type S,
                      // then the number of bytes between the start of that member and
                      // the start of any following member must be at least roundUp(16, SizeOf(S)).
@@ -16622,7 +17159,7 @@ index b78a18c51b..e162129a70 100644
  
                      prev_struct_data = match gctx.types[member.ty].inner {
                          crate::TypeInner::Struct { span, .. } => Some((span, member.offset)),
-@@ -965,6 +1022,26 @@ impl super::Validator {
+@@ -965,6 +1028,26 @@ impl super::Validator {
  
                  TypeInfo::new(base_info.flags & type_info_mask, Alignment::ONE)
              }
