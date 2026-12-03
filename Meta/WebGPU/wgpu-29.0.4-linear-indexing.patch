@@ -13783,10 +13783,10 @@ index b4b32b8bd5..1be362502b 100644
                      size,
                      alignment: Alignment::ONE,
 diff --git a/naga/src/proc/overloads/mathfunction.rs b/naga/src/proc/overloads/mathfunction.rs
-index 82ab96930b..633c842208 100644
+index 82ab96930b..d5e02a2815 100644
 --- a/naga/src/proc/overloads/mathfunction.rs
 +++ b/naga/src/proc/overloads/mathfunction.rs
-@@ -89,17 +89,15 @@ impl ir::MathFunction {
+@@ -89,18 +89,16 @@ impl ir::MathFunction {
  
              // One-off operations
              Mf::Dot => regular!(2, VECN of NUMERIC -> Scalar).into(),
@@ -13803,13 +13803,15 @@ index 82ab96930b..633c842208 100644
 -            Mf::Length => regular!(1, SCALAR|VECN of FLOAT_ABSTRACT_UNIMPLEMENTED -> Scalar).into(),
 -            Mf::Normalize => regular!(1, VECN of FLOAT_ABSTRACT_UNIMPLEMENTED).into(),
 -            Mf::FaceForward => regular!(3, VECN of FLOAT_ABSTRACT_UNIMPLEMENTED).into(),
+-            Mf::Reflect => regular!(2, VECN of FLOAT_ABSTRACT_UNIMPLEMENTED).into(),
 +            Mf::Distance => regular!(2, SCALAR|VECN of FLOAT -> Scalar).into(),
 +            Mf::Length => regular!(1, SCALAR|VECN of FLOAT -> Scalar).into(),
 +            Mf::Normalize => regular!(1, VECN of FLOAT).into(),
 +            Mf::FaceForward => regular!(3, VECN of FLOAT).into(),
-             Mf::Reflect => regular!(2, VECN of FLOAT_ABSTRACT_UNIMPLEMENTED).into(),
++            Mf::Reflect => regular!(2, VECN of FLOAT).into(),
              Mf::Refract => refract().into(),
              Mf::Mix => mix().into(),
+             Mf::Inverse => regular!(1, MAT2X2|MAT3X3|MAT4X4 of FLOAT).into(),
 @@ -127,7 +125,7 @@ fn ldexp() -> List {
  
      list(
@@ -13819,6 +13821,31 @@ index 82ab96930b..633c842208 100644
              // The exponent type is the integer counterpart of the mantissa type.
              let exponent_scalar = exponent_from_mantissa(mantissa_scalar);
              // There are scalar and vector component-wise overloads.
+@@ -163,7 +161,7 @@ fn outer() -> List {
+ 
+ fn refract() -> List {
+     list(
+-        pairs(vector_sizes(), float_scalars_unimplemented_abstract()).map(|(size, scalar)| {
++        pairs(vector_sizes(), float_scalars()).map(|(size, scalar)| {
+             let incident = ir::TypeInner::Vector { size, scalar };
+             let normal = incident.clone();
+             let ratio = ir::TypeInner::Scalar(scalar);
+diff --git a/naga/src/proc/overloads/scalar_set.rs b/naga/src/proc/overloads/scalar_set.rs
+index fdd3ccf59d..8f340c4425 100644
+--- a/naga/src/proc/overloads/scalar_set.rs
++++ b/naga/src/proc/overloads/scalar_set.rs
+@@ -119,11 +119,6 @@ impl ScalarSet {
+     pub const ABSTRACT: Self = Self::ABSTRACT_INT.union(Self::ABSTRACT_FLOAT);
+     pub const CONCRETE: Self = Self::all().difference(Self::ABSTRACT);
+     pub const CONCRETE_INTEGER: Self = Self::INTEGER.intersection(Self::CONCRETE);
+-    pub const CONCRETE_FLOAT: Self = Self::FLOAT.intersection(Self::CONCRETE);
+-
+-    /// Floating-point scalars, with the abstract floats omitted for
+-    /// #7405.
+-    pub const FLOAT_ABSTRACT_UNIMPLEMENTED: Self = Self::CONCRETE_FLOAT;
+ }
+ 
+ macro_rules! scalar_set {
 diff --git a/naga/src/proc/terminator.rs b/naga/src/proc/terminator.rs
 index 3e3e32f5c6..39ba4480d0 100644
 --- a/naga/src/proc/terminator.rs
