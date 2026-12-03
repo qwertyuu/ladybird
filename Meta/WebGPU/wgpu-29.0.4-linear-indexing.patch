@@ -8472,8 +8472,72 @@ index 021401d00e..4bd74cb8c6 100644
              Ex::RayQueryGetIntersection {
                  ref mut query,
                  committed: _,
+diff --git a/naga/src/compact/functions.rs b/naga/src/compact/functions.rs
+index 21d6a95ae0..a961c6061a 100644
+--- a/naga/src/compact/functions.rs
++++ b/naga/src/compact/functions.rs
+@@ -3,6 +3,8 @@ use super::{FunctionMap, ModuleMap};
+ 
+ pub struct FunctionTracer<'a> {
+     pub function: &'a crate::Function,
++    pub types: &'a crate::UniqueArena<crate::Type>,
++    pub global_variables: &'a crate::Arena<crate::GlobalVariable>,
+     pub constants: &'a crate::Arena<crate::Constant>,
+     pub overrides: &'a crate::Arena<crate::Override>,
+ 
+@@ -19,6 +21,50 @@ pub struct FunctionTracer<'a> {
+ }
+ 
+ impl FunctionTracer<'_> {
++    pub fn expression_points_to_atomic(&self, expression: crate::Handle<crate::Expression>) -> bool {
++        self.expression_pointee_type(expression)
++            .is_some_and(|ty| matches!(self.types[ty].inner, crate::TypeInner::Atomic(_)))
++    }
++
++    fn expression_pointee_type(
++        &self,
++        expression: crate::Handle<crate::Expression>,
++    ) -> Option<crate::Handle<crate::Type>> {
++        use crate::Expression as Ex;
++
++        match self.function.expressions[expression] {
++            Ex::GlobalVariable(global) => Some(self.global_variables[global].ty),
++            Ex::FunctionArgument(index) => self
++                .function
++                .arguments
++                .get(index as usize)
++                .and_then(|argument| match self.types[argument.ty].inner {
++                    crate::TypeInner::Pointer { base, .. } => Some(base),
++                    _ => None,
++                }),
++            Ex::Access { base, .. } => {
++                let base_ty = self.expression_pointee_type(base)?;
++                match self.types[base_ty].inner {
++                    crate::TypeInner::Array { base, .. }
++                    | crate::TypeInner::BindingArray { base, .. } => Some(base),
++                    _ => None,
++                }
++            }
++            Ex::AccessIndex { base, index } => {
++                let base_ty = self.expression_pointee_type(base)?;
++                match &self.types[base_ty].inner {
++                    crate::TypeInner::Array { base, .. }
++                    | crate::TypeInner::BindingArray { base, .. } => Some(*base),
++                    crate::TypeInner::Struct { members, .. } => {
++                        members.get(index as usize).map(|member| member.ty)
++                    }
++                    _ => None,
++                }
++            }
++            _ => None,
++        }
++    }
++
+     pub fn trace_call(&mut self, function: crate::Handle<crate::Function>) {
+         if !self.functions_used.contains(function) {
+             self.functions_used.insert(function);
 diff --git a/naga/src/compact/mod.rs b/naga/src/compact/mod.rs
-index 4974cea96b..2be5f60621 100644
+index 4974cea96b..dac520ce7a 100644
 --- a/naga/src/compact/mod.rs
 +++ b/naga/src/compact/mod.rs
 @@ -482,7 +482,8 @@ impl<'module> ModuleTracer<'module> {
@@ -8486,22 +8550,50 @@ index 4974cea96b..2be5f60621 100644
                      | crate::TypeInner::BindingArray { size, .. } => match size {
                          crate::ArraySize::Constant(_) | crate::ArraySize::Dynamic => None,
                          crate::ArraySize::Pending(handle) => self.module.overrides[handle].init,
+@@ -554,6 +555,8 @@ impl<'module> ModuleTracer<'module> {
+     ) -> FunctionTracer<'tracer> {
+         FunctionTracer {
+             function,
++            types: &self.module.types,
++            global_variables: &self.module.global_variables,
+             constants: &self.module.constants,
+             overrides: &self.module.overrides,
+             functions_pending: &mut self.functions_pending,
 diff --git a/naga/src/compact/statements.rs b/naga/src/compact/statements.rs
-index 4b9dd13c89..077fd437d2 100644
+index 4b9dd13c89..b41eeb480f 100644
 --- a/naga/src/compact/statements.rs
 +++ b/naga/src/compact/statements.rs
-@@ -19,7 +19,9 @@ impl FunctionTracer<'_> {
+@@ -12,14 +12,27 @@ impl FunctionTracer<'_> {
+             for stmt in last {
+                 use crate::Statement as St;
+                 match *stmt {
+-                    St::Emit(ref _range) => {
++                    St::Emit(ref range) => {
+                         // If we come across a statement that actually uses an
+                         // expression in this range, it'll get traced from
+                         // there. But since evaluating expressions has no
                          // effect, we don't need to assume that everything
                          // emitted is live.
-                     }
--                    St::Block(ref block) => worklist.push(block),
++                        // Atomic loads are different: the read itself is a
++                        // memory operation, even when its value is discarded.
++                        for expression in range.clone() {
++                            if let crate::Expression::Load { pointer } =
++                                self.function.expressions[expression]
++                            {
++                                if self.expression_points_to_atomic(pointer) {
++                                    self.expressions_used.insert(expression);
++                                }
++                            }
++                        }
++                    }
 +                    St::Block(ref block) | St::DiagnosticFilterBlock { ref block, .. } => {
 +                        worklist.push(block)
-+                    }
+                     }
+-                    St::Block(ref block) => worklist.push(block),
                      St::If {
                          condition,
                          ref accept,
-@@ -244,7 +246,9 @@ impl FunctionMap {
+@@ -244,7 +257,9 @@ impl FunctionMap {
                      St::Emit(ref mut range) => {
                          self.expressions.adjust_range(range, &function.expressions);
                      }
@@ -8738,7 +8830,7 @@ index f8408695e7..184b793c04 100644
          }
      }
 diff --git a/naga/src/front/wgsl/lower/mod.rs b/naga/src/front/wgsl/lower/mod.rs
-index e7fb73e875..6ed1ce2888 100644
+index e7fb73e875..926a177049 100644
 --- a/naga/src/front/wgsl/lower/mod.rs
 +++ b/naga/src/front/wgsl/lower/mod.rs
 @@ -3,15 +3,18 @@ use alloc::{
@@ -9736,25 +9828,8 @@ index e7fb73e875..6ed1ce2888 100644
 +                        self.expression_with_leaf_scalar(arg, ir::Scalar { kind, width }, ctx)?
 +                    } else {
 +                        ctx.concretize(unconverted)?
-+                    };
-+                    args.finish()?;
-+
-+                    let source_ty = resolve!(ctx, expr);
-+                    let numeric = |inner: &ir::TypeInner| match *inner {
-+                        ir::TypeInner::Scalar(scalar) | ir::TypeInner::Vector { scalar, .. } => {
-+                            scalar.kind.is_numeric()
-+                        }
-+                        _ => false,
                      };
-+                    if !numeric(source_ty.inner_with(&ctx.module.types))
-+                        || !numeric(&ctx.module.types[ty].inner)
-+                    {
-+                        return Err(Box::new(Error::BadTypeCast {
-+                            from_type: ctx.type_resolution_to_string(source_ty),
-+                            span: function_span,
-+                            to_type: ctx.type_to_string(ty),
-+                        }));
-+                    }
++                    args.finish()?;
  
 -                    (
 -                        ir::Expression::As {
@@ -9764,11 +9839,28 @@ index e7fb73e875..6ed1ce2888 100644
 -                        },
 -                        MustUse::Yes,
 -                    )
++                    let source_ty = resolve!(ctx, expr);
++                    let numeric = |inner: &ir::TypeInner| match *inner {
++                        ir::TypeInner::Scalar(scalar) | ir::TypeInner::Vector { scalar, .. } => {
++                            scalar.kind.is_numeric()
++                        }
++                        _ => false,
++                    };
++                    if !numeric(source_ty.inner_with(&ctx.module.types))
++                        || !numeric(&ctx.module.types[ty].inner)
++                    {
++                        return Err(Box::new(Error::BadTypeCast {
++                            from_type: ctx.type_resolution_to_string(source_ty),
++                            span: function_span,
++                            to_type: ctx.type_to_string(ty),
++                        }));
++                    }
++
 +                    (ir::Expression::Bitcast { expr, ty }, MustUse::Yes)
                  }
                  "coopLoad" | "coopLoadT" => {
                      let row_major = function_name.ends_with("T");
-@@ -3193,11 +3934,60 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3193,6 +3934,47 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
  
                      (ir::Expression::ArrayLength(expr), MustUse::Yes)
                  }
@@ -9816,20 +9908,7 @@ index e7fb73e875..6ed1ce2888 100644
                  "atomicLoad" => {
                      let mut args = ctx.prepare_args(arguments, 1, function_span);
                      let (pointer, _scalar) = self.atomic_pointer(args.next()?, ctx)?;
-                     args.finish()?;
- 
-+                    if is_statement {
-+                        let _ = ctx.interrupt_emitter(
-+                            ir::Expression::Load { pointer },
-+                            function_span,
-+                        )?;
-+                        return Ok(None);
-+                    }
-+
-                     (ir::Expression::Load { pointer }, MustUse::No)
-                 }
-                 "atomicStore" => {
-@@ -4023,6 +4813,29 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4023,6 +4805,29 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              lowered_arguments.push(lowered);
          }
  
@@ -9859,7 +9938,7 @@ index e7fb73e875..6ed1ce2888 100644
          let fun_overloads = fun.overloads();
          let rule = self.resolve_overloads(span, fun, fun_overloads, &lowered_arguments, ctx)?;
          self.apply_automatic_conversions_for_call(&rule, &mut lowered_arguments, ctx)?;
-@@ -4411,6 +5224,22 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4411,6 +5216,22 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
              Texture::SampleBias => {
                  let bias = self.expression_with_leaf_scalar(args.next()?, ir::Scalar::F32, ctx)?;
@@ -9882,7 +9961,7 @@ index e7fb73e875..6ed1ce2888 100644
                  level = ir::SampleLevel::Bias(bias);
                  depth_ref = None;
              }
-@@ -4525,7 +5354,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4525,7 +5346,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          let mode = if let Sg::BroadcastFirst = mode {
              ir::GatherMode::BroadcastFirst
          } else {
@@ -10885,10 +10964,10 @@ index ea3e43e3dd..381c0cf1d8 100644
              Ok(num) => Ok(Number::F32(num)),
              // can only be ParseHexfErrorKind::Inexact but we can't check since it's private
 diff --git a/naga/src/front/wgsl/tests.rs b/naga/src/front/wgsl/tests.rs
-index c94ea1d0ae..4e36411fde 100644
+index c94ea1d0ae..5790d17f71 100644
 --- a/naga/src/front/wgsl/tests.rs
 +++ b/naga/src/front/wgsl/tests.rs
-@@ -28,6 +28,135 @@ fn parse_types() {
+@@ -28,6 +28,153 @@ fn parse_types() {
      parse_str("var t: texture_storage_3d<r32float,read>;").unwrap();
  }
  
@@ -10921,6 +11000,24 @@ index c94ea1d0ae..4e36411fde 100644
 +         @fragment fn main() {
 +             let value = 1.0h;
 +             _ = dpdx(value);
++         }",
++    )
++    .unwrap();
++    assert!(crate::valid::Validator::new(
++        crate::valid::ValidationFlags::all(),
++        crate::valid::Capabilities::all(),
++    )
++    .validate(&module)
++    .is_err());
++}
++
++#[test]
++fn atomic_load_is_rejected_in_vertex_stage_even_when_result_is_discarded() {
++    let module = parse_str(
++        "@group(0) @binding(0) var<storage, read_write> a: atomic<i32>;
++         @vertex fn main() -> @builtin(position) vec4f {
++             atomicLoad(&a);
++             return vec4f();
 +         }",
 +    )
 +    .unwrap();
@@ -11024,7 +11121,7 @@ index c94ea1d0ae..4e36411fde 100644
  #[test]
  fn parse_type_inference() {
      parse_str(
-@@ -640,13 +769,13 @@ fn parse_storage_buffers() {
+@@ -640,13 +787,13 @@ fn parse_storage_buffers() {
          ",
      )
      .unwrap();
@@ -11040,7 +11137,7 @@ index c94ea1d0ae..4e36411fde 100644
      parse_str(
          "
          @group(0) @binding(0)
-@@ -801,52 +930,1433 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
+@@ -801,52 +948,1433 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
          );
      }
  
