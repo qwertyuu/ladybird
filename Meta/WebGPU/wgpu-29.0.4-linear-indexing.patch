@@ -12482,7 +12482,7 @@ index f63ebf3ae7..7fd440ae49 100644
      ///
      /// Naga IR does not have "phi" instructions. If you need to use
 diff --git a/naga/src/proc/constant_evaluator.rs b/naga/src/proc/constant_evaluator.rs
-index f14d7026f4..da9762f0b8 100644
+index f14d7026f4..e69da08cb0 100644
 --- a/naga/src/proc/constant_evaluator.rs
 +++ b/naga/src/proc/constant_evaluator.rs
 @@ -796,7 +796,7 @@ impl ExpressionKindTracker {
@@ -12569,10 +12569,10 @@ index f14d7026f4..da9762f0b8 100644
 +                    Float::Abstract([e]) if e.abs() < 1.0 => Ok(Float::Abstract([e.atanh()])),
 +                    Float::F32([e]) if e.abs() < 1.0 => {
 +                        Ok(Float::F32([(e as f64).atanh() as f32]))
-                     }
++                    }
 +                    Float::F16([e]) if e.abs() < f16::ONE => {
 +                        Ok(Float::F16([f16::from_f64(f64::from(e).atanh())]))
-+                    }
+                     }
 +                    _ => Err(ConstantEvaluatorError::InvalidMathArgValue("atanh".into())),
                  })
              }
@@ -12597,7 +12597,70 @@ index f14d7026f4..da9762f0b8 100644
                  })
              }
  
-@@ -1921,19 +1962,189 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1785,6 +1826,62 @@ impl<'a> ConstantEvaluator<'a> {
+                 self.packed_dot_product(arg, arg1.unwrap(), span, false)
+             }
+             crate::MathFunction::Cross => self.cross_product(arg, arg1.unwrap(), span),
++            crate::MathFunction::FaceForward => {
++                // https://www.w3.org/TR/WGSL/#faceforward-builtin
++                let e1 = self.extract_vec(arg, false)?;
++                let e2 = self.extract_vec(arg1.unwrap(), false)?;
++                let e3 = self.extract_vec(arg2.unwrap(), false)?;
++                if e1.len() != e2.len() || e2.len() != e3.len() {
++                    return Err(ConstantEvaluatorError::InvalidMathArg);
++                }
++
++                fn float_dot_checked<P>(a: &[P], b: &[P]) -> Result<P, ConstantEvaluatorError>
++                where
++                    P: num_traits::Float + iter::Sum + core::ops::Mul<Output = P>,
++                {
++                    let result = a
++                        .iter()
++                        .zip(b.iter())
++                        .map(|(&aa, &bb)| aa * bb)
++                        .sum::<P>();
++                    if result.is_finite() {
++                        Ok(result)
++                    } else {
++                        Err(ConstantEvaluatorError::Overflow(
++                            "in faceForward built-in".into(),
++                        ))
++                    }
++                }
++
++                let dot = match_literal_vector!(match (e2, e3) => Literal {
++                    Float => |e2, e3| { float_dot_checked(e2, e3)? },
++                })?;
++                let is_negative = match dot {
++                    Literal::AbstractFloat(value) | Literal::F64(value) => value < 0.0,
++                    Literal::F32(value) => value < 0.0,
++                    Literal::F16(value) => value < f16::ZERO,
++                    _ => return Err(ConstantEvaluatorError::InvalidMathArg),
++                };
++
++                fn face_forward<P>(
++                    values: &[P],
++                    keep_sign: bool,
++                ) -> ArrayVec<P, { crate::VectorSize::MAX }>
++                where
++                    P: Copy + core::ops::Neg<Output = P>,
++                {
++                    let mut result = ArrayVec::new();
++                    for &value in values {
++                        result.push(if keep_sign { value } else { -value });
++                    }
++                    result
++                }
++
++                let result = match_literal_vector!(match e1 => LiteralVector {
++                    Float => |e1| { face_forward(e1, is_negative) },
++                })?;
++                result.register_as_evaluated_expr(self, span)
++            }
+             crate::MathFunction::Dot => {
+                 // https://www.w3.org/TR/WGSL/#dot-builtin
+                 let e1 = self.extract_vec(arg, false)?;
+@@ -1921,19 +2018,189 @@ impl<'a> ConstantEvaluator<'a> {
                  result.register_as_evaluated_expr(self, span)
              }
  
@@ -12795,16 +12858,16 @@ index f14d7026f4..da9762f0b8 100644
              | crate::MathFunction::QuantizeToF16
              | crate::MathFunction::ExtractBits
              | crate::MathFunction::InsertBits
-@@ -1955,7 +2166,331 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1955,9 +2222,333 @@ impl<'a> ConstantEvaluator<'a> {
              | crate::MathFunction::Unpack4xU8 => Err(ConstantEvaluatorError::NotImplemented(
                  format!("{fun:?} built-in function"),
              )),
 +            crate::MathFunction::Frexp => self.eval_frexp(arg, span),
 +            crate::MathFunction::Ldexp => self.eval_ldexp(arg, arg1.unwrap(), span),
 +            crate::MathFunction::Modf => self.eval_modf(arg, span),
-+        }
-+    }
-+
+         }
+     }
+ 
 +    fn eval_modf(
 +        &mut self,
 +        arg: Handle<Expression>,
@@ -13094,7 +13157,7 @@ index f14d7026f4..da9762f0b8 100644
 +            };
 +            fractions.push(self.register_evaluated_expr(Expression::Literal(fraction), span)?);
 +            exponents.push(self.register_evaluated_expr(Expression::Literal(exponent), span)?);
-         }
++        }
 +        let fraction = if matches!(self.types[fract_ty].inner, TypeInner::Vector { .. }) {
 +            self.register_evaluated_expr(
 +                Expression::Compose {
@@ -13124,10 +13187,12 @@ index f14d7026f4..da9762f0b8 100644
 +            },
 +            span,
 +        )
-     }
- 
++    }
++
      /// Dot product of two packed vectors (`dot4I8Packed` and `dot4U8Packed`)
-@@ -2521,6 +3056,69 @@ impl<'a> ConstantEvaluator<'a> {
+     fn packed_dot_product(
+         &mut self,
+@@ -2521,6 +3112,69 @@ impl<'a> ConstantEvaluator<'a> {
          self.register_evaluated_expr(expr, span)
      }
  
@@ -13197,7 +13262,7 @@ index f14d7026f4..da9762f0b8 100644
      /// Convert the scalar leaves of  `expr` to `target`, handling arrays.
      ///
      /// `expr` must be a `Compose` expression whose type is a scalar, vector,
-@@ -2680,20 +3278,20 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2680,20 +3334,20 @@ impl<'a> ConstantEvaluator<'a> {
                              BinaryOperator::Add => a.wrapping_add(b),
                              BinaryOperator::Subtract => a.wrapping_sub(b),
                              BinaryOperator::Multiply => a.wrapping_mul(b),
@@ -13239,10 +13304,10 @@ index b4b32b8bd5..1be362502b 100644
                      size,
                      alignment: Alignment::ONE,
 diff --git a/naga/src/proc/overloads/mathfunction.rs b/naga/src/proc/overloads/mathfunction.rs
-index 82ab96930b..65fa46647d 100644
+index 82ab96930b..633c842208 100644
 --- a/naga/src/proc/overloads/mathfunction.rs
 +++ b/naga/src/proc/overloads/mathfunction.rs
-@@ -89,8 +89,8 @@ impl ir::MathFunction {
+@@ -89,17 +89,15 @@ impl ir::MathFunction {
  
              // One-off operations
              Mf::Dot => regular!(2, VECN of NUMERIC -> Scalar).into(),
@@ -13253,7 +13318,20 @@ index 82ab96930b..65fa46647d 100644
              Mf::Ldexp => ldexp().into(),
              Mf::Outer => outer().into(),
              Mf::Cross => regular!(2, VEC3 of FLOAT).into(),
-@@ -127,7 +127,7 @@ fn ldexp() -> List {
+-            Mf::Distance => {
+-                regular!(2, SCALAR|VECN of FLOAT_ABSTRACT_UNIMPLEMENTED -> Scalar).into()
+-            }
+-            Mf::Length => regular!(1, SCALAR|VECN of FLOAT_ABSTRACT_UNIMPLEMENTED -> Scalar).into(),
+-            Mf::Normalize => regular!(1, VECN of FLOAT_ABSTRACT_UNIMPLEMENTED).into(),
+-            Mf::FaceForward => regular!(3, VECN of FLOAT_ABSTRACT_UNIMPLEMENTED).into(),
++            Mf::Distance => regular!(2, SCALAR|VECN of FLOAT -> Scalar).into(),
++            Mf::Length => regular!(1, SCALAR|VECN of FLOAT -> Scalar).into(),
++            Mf::Normalize => regular!(1, VECN of FLOAT).into(),
++            Mf::FaceForward => regular!(3, VECN of FLOAT).into(),
+             Mf::Reflect => regular!(2, VECN of FLOAT_ABSTRACT_UNIMPLEMENTED).into(),
+             Mf::Refract => refract().into(),
+             Mf::Mix => mix().into(),
+@@ -127,7 +125,7 @@ fn ldexp() -> List {
  
      list(
          // The ldexp mantissa argument can be any floating-point type.
