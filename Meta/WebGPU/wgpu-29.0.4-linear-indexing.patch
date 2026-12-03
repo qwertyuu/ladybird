@@ -13848,7 +13848,7 @@ index 1d46980774..1b6e531350 100644
                  TypeResolution::Value(Ti::Scalar(crate::Scalar::BOOL))
              }
 diff --git a/naga/src/valid/analyzer.rs b/naga/src/valid/analyzer.rs
-index 30ab11aef9..b3d4f3af8f 100644
+index 30ab11aef9..1bda5a7c49 100644
 --- a/naga/src/valid/analyzer.rs
 +++ b/naga/src/valid/analyzer.rs
 @@ -5,20 +5,28 @@
@@ -14759,9 +14759,17 @@ index 30ab11aef9..b3d4f3af8f 100644
                      let mut requirements = UniformityRequirements::empty();
                      for expr in range.clone() {
                          let req = self.expressions[expr.index()].uniformity.requirements;
-@@ -896,21 +1514,28 @@ impl FunctionInfo {
+@@ -895,22 +1513,36 @@ impl FunctionInfo {
+                             .contains(ValidationFlags::CONTROL_FLOW_UNIFORMITY)
                              && !req.is_empty()
                          {
++                            let disruptor = disruptor.filter(|cause| {
++                                !matches!(cause, UniformityDisruptor::Discard)
++                                    || !req.intersects(
++                                        UniformityRequirements::DERIVATIVE
++                                            | UniformityRequirements::IMPLICIT_LEVEL,
++                                    )
++                            });
                              if let Some(cause) = disruptor {
 -                                let severity = DiagnosticFilterNode::search(
 -                                    self.diagnostic_filter_leaf,
@@ -14803,7 +14811,7 @@ index 30ab11aef9..b3d4f3af8f 100644
                              }
                          }
                          requirements |= req;
-@@ -923,7 +1548,27 @@ impl FunctionInfo {
+@@ -923,7 +1555,27 @@ impl FunctionInfo {
                          exit: ExitFlags::empty(),
                      }
                  }
@@ -14832,7 +14840,7 @@ index 30ab11aef9..b3d4f3af8f 100644
                  S::Kill => FunctionUniformity {
                      result: Uniformity::new(),
                      exit: if disruptor.is_some() {
-@@ -932,38 +1577,108 @@ impl FunctionInfo {
+@@ -932,38 +1584,108 @@ impl FunctionInfo {
                          ExitFlags::empty()
                      },
                  },
@@ -14955,7 +14963,7 @@ index 30ab11aef9..b3d4f3af8f 100644
                          },
                          exit: ExitFlags::empty(),
                      }
-@@ -975,6 +1690,22 @@ impl FunctionInfo {
+@@ -975,6 +1697,22 @@ impl FunctionInfo {
                      expression_arena,
                      diagnostic_filter_arena,
                  )?,
@@ -14978,7 +14986,7 @@ index 30ab11aef9..b3d4f3af8f 100644
                  S::If {
                      condition,
                      ref accept,
-@@ -983,6 +1714,7 @@ impl FunctionInfo {
+@@ -983,6 +1721,7 @@ impl FunctionInfo {
                      let condition_nur = self.add_ref(condition);
                      let branch_disruptor =
                          disruptor.or(condition_nur.map(UniformityDisruptor::Expression));
@@ -14986,7 +14994,7 @@ index 30ab11aef9..b3d4f3af8f 100644
                      let accept_uniformity = self.process_block(
                          accept,
                          other_functions,
-@@ -990,6 +1722,8 @@ impl FunctionInfo {
+@@ -990,6 +1729,8 @@ impl FunctionInfo {
                          expression_arena,
                          diagnostic_filter_arena,
                      )?;
@@ -14995,7 +15003,7 @@ index 30ab11aef9..b3d4f3af8f 100644
                      let reject_uniformity = self.process_block(
                          reject,
                          other_functions,
-@@ -997,6 +1731,26 @@ impl FunctionInfo {
+@@ -997,6 +1738,26 @@ impl FunctionInfo {
                          expression_arena,
                          diagnostic_filter_arena,
                      )?;
@@ -15022,7 +15030,7 @@ index 30ab11aef9..b3d4f3af8f 100644
                      accept_uniformity | reject_uniformity
                  }
                  S::Switch {
-@@ -1008,7 +1762,17 @@ impl FunctionInfo {
+@@ -1008,7 +1769,17 @@ impl FunctionInfo {
                          disruptor.or(selector_nur.map(UniformityDisruptor::Expression));
                      let mut uniformity = FunctionUniformity::new();
                      let mut case_disruptor = branch_disruptor;
@@ -15040,7 +15048,7 @@ index 30ab11aef9..b3d4f3af8f 100644
                          let case_uniformity = self.process_block(
                              &case.body,
                              other_functions,
-@@ -1022,7 +1786,34 @@ impl FunctionInfo {
+@@ -1022,7 +1793,34 @@ impl FunctionInfo {
                              branch_disruptor
                          };
                          uniformity = uniformity | case_uniformity;
@@ -15075,7 +15083,7 @@ index 30ab11aef9..b3d4f3af8f 100644
                      uniformity
                  }
                  S::Loop {
-@@ -1030,6 +1821,11 @@ impl FunctionInfo {
+@@ -1030,6 +1828,11 @@ impl FunctionInfo {
                      ref continuing,
                      break_if,
                  } => {
@@ -15087,7 +15095,7 @@ index 30ab11aef9..b3d4f3af8f 100644
                      let body_uniformity = self.process_block(
                          body,
                          other_functions,
-@@ -1038,21 +1834,118 @@ impl FunctionInfo {
+@@ -1038,21 +1841,118 @@ impl FunctionInfo {
                          diagnostic_filter_arena,
                      )?;
                      let continuing_disruptor = disruptor.or(body_uniformity.exit_disruptor());
@@ -15211,7 +15219,7 @@ index 30ab11aef9..b3d4f3af8f 100644
                          requirements: UniformityRequirements::empty(),
                      },
                      exit: if disruptor.is_some() {
-@@ -1066,7 +1959,85 @@ impl FunctionInfo {
+@@ -1066,7 +1966,85 @@ impl FunctionInfo {
                  // so we can ignore their non-uniformity.
                  S::Store { pointer, value } => {
                      let _ = self.add_ref_impl(pointer, GlobalUse::WRITE);
@@ -15297,7 +15305,7 @@ index 30ab11aef9..b3d4f3af8f 100644
                      FunctionUniformity::new()
                  }
                  S::ImageStore {
-@@ -1086,14 +2057,209 @@ impl FunctionInfo {
+@@ -1086,14 +2064,209 @@ impl FunctionInfo {
                  S::Call {
                      function,
                      ref arguments,
@@ -15512,7 +15520,7 @@ index 30ab11aef9..b3d4f3af8f 100644
                  }
                  S::Atomic {
                      pointer,
-@@ -1102,6 +2268,7 @@ impl FunctionInfo {
+@@ -1102,6 +2275,7 @@ impl FunctionInfo {
                      result: _,
                  } => {
                      let _ = self.add_ref_impl(pointer, GlobalUse::READ | GlobalUse::WRITE);
@@ -15520,7 +15528,7 @@ index 30ab11aef9..b3d4f3af8f 100644
                      let _ = self.add_ref(value);
                      if let crate::AtomicFunction::Exchange { compare: Some(cmp) } = *fun {
                          let _ = self.add_ref(cmp);
-@@ -1149,7 +2316,17 @@ impl FunctionInfo {
+@@ -1149,7 +2323,17 @@ impl FunctionInfo {
                      if let Some(predicate) = predicate {
                          let _ = self.add_ref(predicate);
                      }
@@ -15539,7 +15547,7 @@ index 30ab11aef9..b3d4f3af8f 100644
                  }
                  S::SubgroupCollectiveOperation {
                      op: _,
-@@ -1158,7 +2335,17 @@ impl FunctionInfo {
+@@ -1158,7 +2342,17 @@ impl FunctionInfo {
                      result: _,
                  } => {
                      let _ = self.add_ref(argument);
@@ -15558,7 +15566,7 @@ index 30ab11aef9..b3d4f3af8f 100644
                  }
                  S::SubgroupGather {
                      mode,
-@@ -1166,19 +2353,59 @@ impl FunctionInfo {
+@@ -1166,19 +2360,59 @@ impl FunctionInfo {
                      result: _,
                  } => {
                      let _ = self.add_ref(argument);
@@ -15622,7 +15630,7 @@ index 30ab11aef9..b3d4f3af8f 100644
                  }
                  S::CooperativeStore { target, ref data } => FunctionUniformity {
                      result: Uniformity {
-@@ -1206,13 +2433,98 @@ impl FunctionInfo {
+@@ -1206,13 +2440,98 @@ impl FunctionInfo {
                  }
              };
  
@@ -15721,7 +15729,7 @@ index 30ab11aef9..b3d4f3af8f 100644
  impl ModuleInfo {
      /// Populates `self.const_expression_types`
      pub(super) fn process_const_expression(
-@@ -1234,19 +2546,53 @@ impl ModuleInfo {
+@@ -1234,19 +2553,53 @@ impl ModuleInfo {
          module: &crate::Module,
          flags: ValidationFlags,
          capabilities: super::Capabilities,
@@ -15775,7 +15783,7 @@ index 30ab11aef9..b3d4f3af8f 100644
          let resolve_context =
              ResolveContext::with_locals(module, &fun.local_variables, &fun.arguments);
  
-@@ -1254,7 +2600,7 @@ impl ModuleInfo {
+@@ -1254,7 +2607,7 @@ impl ModuleInfo {
              if let Err(source) = info.process_expression(
                  handle,
                  &fun.expressions,
@@ -15784,7 +15792,7 @@ index 30ab11aef9..b3d4f3af8f 100644
                  &resolve_context,
                  capabilities,
              ) {
-@@ -1268,10 +2614,15 @@ impl ModuleInfo {
+@@ -1268,10 +2621,15 @@ impl ModuleInfo {
                  let _ = info.add_ref(init);
              }
          }
@@ -15801,7 +15809,7 @@ index 30ab11aef9..b3d4f3af8f 100644
              None,
              &fun.expressions,
              &module.diagnostic_filters,
-@@ -1321,7 +2672,7 @@ fn uniform_control_flow() {
+@@ -1321,7 +2679,7 @@ fn uniform_control_flow() {
              name: None,
              init: None,
              ty,
@@ -15810,7 +15818,7 @@ index 30ab11aef9..b3d4f3af8f 100644
              binding: None,
              memory_decorations: crate::MemoryDecorations::empty(),
          },
-@@ -1372,11 +2723,28 @@ fn uniform_control_flow() {
+@@ -1372,11 +2730,28 @@ fn uniform_control_flow() {
  
      let mut info = FunctionInfo {
          flags: ValidationFlags::all(),
@@ -15839,7 +15847,7 @@ index 30ab11aef9..b3d4f3af8f 100644
          expressions: vec![ExpressionInfo::new(); expressions.len()].into_boxed_slice(),
          sampling: crate::FastHashSet::default(),
          dual_source_blending: false,
-@@ -1563,7 +2931,7 @@ fn uniform_control_flow() {
+@@ -1563,7 +2938,7 @@ fn uniform_control_flow() {
                  non_uniform_result: Some(non_uniform_global_expr),
                  requirements: UniformityRequirements::empty(),
              },
