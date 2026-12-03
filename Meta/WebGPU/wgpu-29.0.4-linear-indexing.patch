@@ -12482,7 +12482,7 @@ index f63ebf3ae7..7fd440ae49 100644
      ///
      /// Naga IR does not have "phi" instructions. If you need to use
 diff --git a/naga/src/proc/constant_evaluator.rs b/naga/src/proc/constant_evaluator.rs
-index f14d7026f4..e69da08cb0 100644
+index f14d7026f4..baf97e9887 100644
 --- a/naga/src/proc/constant_evaluator.rs
 +++ b/naga/src/proc/constant_evaluator.rs
 @@ -796,7 +796,7 @@ impl ExpressionKindTracker {
@@ -12660,7 +12660,7 @@ index f14d7026f4..e69da08cb0 100644
              crate::MathFunction::Dot => {
                  // https://www.w3.org/TR/WGSL/#dot-builtin
                  let e1 = self.extract_vec(arg, false)?;
-@@ -1921,19 +2018,189 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1921,19 +2018,203 @@ impl<'a> ConstantEvaluator<'a> {
                  result.register_as_evaluated_expr(self, span)
              }
  
@@ -12738,19 +12738,33 @@ index f14d7026f4..e69da08cb0 100644
 +                self.register_evaluated_expr(Expression::Literal(result), span)
 +            }
 +            crate::MathFunction::Mix => {
-+                component_wise_float(self, span, [arg, arg1.unwrap(), arg2.unwrap()], |values| {
-+                    match values {
-+                        Float::Abstract([x, y, factor]) => {
-+                            Ok(Float::Abstract([x * (1.0 - factor) + y * factor]))
-+                        }
-+                        Float::F32([x, y, factor]) => {
-+                            Ok(Float::F32([x * (1.0 - factor) + y * factor]))
-+                        }
-+                        Float::F16([x, y, factor]) => {
-+                            Ok(Float::F16([x * (f16::one() - factor) + y * factor]))
-+                        }
++                let e1 = self.extract_vec(arg, true)?;
++                let e2 = self.extract_vec(arg1.unwrap(), true)?;
++                let factor = self.extract_vec(arg2.unwrap(), true)?;
++                if e1.len() != e2.len() || (factor.len() != 1 && factor.len() != e1.len()) {
++                    return Err(ConstantEvaluatorError::InvalidMathArg);
++                }
++
++                fn float_mix<P>(
++                    e1: &[P],
++                    e2: &[P],
++                    factor: &[P],
++                ) -> ArrayVec<P, { crate::VectorSize::MAX }>
++                where
++                    P: num_traits::Float,
++                {
++                    let mut result = ArrayVec::new();
++                    for (index, (&x, &y)) in e1.iter().zip(e2.iter()).enumerate() {
++                        let factor = factor[if factor.len() == 1 { 0 } else { index }];
++                        result.push(x * (P::one() - factor) + y * factor);
 +                    }
-+                })
++                    result
++                }
++
++                let result = match_literal_vector!(match (e1, e2, factor) => LiteralVector {
++                    Float => |e1, e2, factor| { float_mix(e1, e2, factor) },
++                })?;
++                result.register_as_evaluated_expr(self, span)
 +            }
 +            crate::MathFunction::SmoothStep => {
 +                component_wise_float(self, span, [arg, arg1.unwrap(), arg2.unwrap()], |values| {
@@ -12858,7 +12872,7 @@ index f14d7026f4..e69da08cb0 100644
              | crate::MathFunction::QuantizeToF16
              | crate::MathFunction::ExtractBits
              | crate::MathFunction::InsertBits
-@@ -1955,9 +2222,333 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1955,9 +2236,333 @@ impl<'a> ConstantEvaluator<'a> {
              | crate::MathFunction::Unpack4xU8 => Err(ConstantEvaluatorError::NotImplemented(
                  format!("{fun:?} built-in function"),
              )),
@@ -13192,7 +13206,7 @@ index f14d7026f4..e69da08cb0 100644
      /// Dot product of two packed vectors (`dot4I8Packed` and `dot4U8Packed`)
      fn packed_dot_product(
          &mut self,
-@@ -2521,6 +3112,69 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2521,6 +3126,69 @@ impl<'a> ConstantEvaluator<'a> {
          self.register_evaluated_expr(expr, span)
      }
  
@@ -13262,7 +13276,7 @@ index f14d7026f4..e69da08cb0 100644
      /// Convert the scalar leaves of  `expr` to `target`, handling arrays.
      ///
      /// `expr` must be a `Compose` expression whose type is a scalar, vector,
-@@ -2680,20 +3334,20 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2680,20 +3348,20 @@ impl<'a> ConstantEvaluator<'a> {
                              BinaryOperator::Add => a.wrapping_add(b),
                              BinaryOperator::Subtract => a.wrapping_sub(b),
                              BinaryOperator::Multiply => a.wrapping_mul(b),
