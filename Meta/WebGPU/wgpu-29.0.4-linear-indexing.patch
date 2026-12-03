@@ -8738,7 +8738,7 @@ index f8408695e7..184b793c04 100644
          }
      }
 diff --git a/naga/src/front/wgsl/lower/mod.rs b/naga/src/front/wgsl/lower/mod.rs
-index e7fb73e875..20a6372b0d 100644
+index e7fb73e875..926a177049 100644
 --- a/naga/src/front/wgsl/lower/mod.rs
 +++ b/naga/src/front/wgsl/lower/mod.rs
 @@ -3,15 +3,18 @@ use alloc::{
@@ -9816,7 +9816,37 @@ index e7fb73e875..20a6372b0d 100644
                  "atomicLoad" => {
                      let mut args = ctx.prepare_args(arguments, 1, function_span);
                      let (pointer, _scalar) = self.atomic_pointer(args.next()?, ctx)?;
-@@ -4411,6 +5193,22 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4023,6 +4805,29 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+             lowered_arguments.push(lowered);
+         }
+ 
++        // `frexp` and `modf` return predeclared structs. Unlike scalar and
++        // vector results, those cannot be concretized after overload
++        // resolution, so resolve their abstract-float overloads as `f32` in
++        // runtime expressions (WGSL `let` values must be concrete).
++        if ctx.is_runtime() && matches!(fun, ir::MathFunction::Frexp | ir::MathFunction::Modf) {
++            for argument in &mut lowered_arguments {
++                let has_abstract_float = match *resolve_inner!(ctx, *argument) {
++                    ir::TypeInner::Scalar(scalar) | ir::TypeInner::Vector { scalar, .. } => {
++                        scalar.kind == ir::ScalarKind::AbstractFloat
++                    }
++                    _ => false,
++                };
++                if has_abstract_float {
++                    *argument = ctx.try_automatic_conversion_for_leaf_scalar(
++                        *argument,
++                        ir::Scalar::F32,
++                        span,
++                    )?;
++                    ctx.grow_types(*argument)?;
++                }
++            }
++        }
++
+         let fun_overloads = fun.overloads();
+         let rule = self.resolve_overloads(span, fun, fun_overloads, &lowered_arguments, ctx)?;
+         self.apply_automatic_conversions_for_call(&rule, &mut lowered_arguments, ctx)?;
+@@ -4411,6 +5216,22 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
              Texture::SampleBias => {
                  let bias = self.expression_with_leaf_scalar(args.next()?, ir::Scalar::F32, ctx)?;
@@ -9839,7 +9869,7 @@ index e7fb73e875..20a6372b0d 100644
                  level = ir::SampleLevel::Bias(bias);
                  depth_ref = None;
              }
-@@ -4525,7 +5323,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4525,7 +5346,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          let mode = if let Sg::BroadcastFirst = mode {
              ir::GatherMode::BroadcastFirst
          } else {
@@ -31706,6 +31736,105 @@ index 4fff6ac0d0..af1d690e2f 100644
      return;
  }
  
+diff --git a/naga/tests/out/glsl/wgsl-math-functions.main.Fragment.glsl b/naga/tests/out/glsl/wgsl-math-functions.main.Fragment.glsl
+index 30e5338a7a..1faf08003d 100644
+--- a/naga/tests/out/glsl/wgsl-math-functions.main.Fragment.glsl
++++ b/naga/tests/out/glsl/wgsl-math-functions.main.Fragment.glsl
+@@ -55,6 +55,20 @@ _frexp_result_vec4_f32_ naga_frexp(vec4 arg) {
+ }
+ 
+ void main() {
++    int sign_a = 0;
++    int const_dot = 0;
++    uint first_leading_bit_abs = 0u;
++    int flb_a = 0;
++    int ftb_a = 0;
++    uint ftb_b = 0u;
++    uint ctz_a = 0u;
++    int ctz_b = 0;
++    uint ctz_c = 0u;
++    int ctz_d = 0;
++    int clz_a = 0;
++    uint clz_b = 0u;
++    int frexp_c = 0;
++    int frexp_d = 0;
+     vec4 v = vec4(0.0);
+     float a = degrees(1.0);
+     float b = radians(1.0);
+@@ -62,38 +76,54 @@ void main() {
+     vec4 d = radians(v);
+     vec4 e = clamp(v, vec4(0.0), vec4(1.0));
+     vec4 g = refract(v, v, 1.0);
++    sign_a = -1;
++    int sign_a_1 = sign_a;
+     ivec4 sign_b = ivec4(-1, -1, -1, -1);
+     vec4 sign_d = vec4(-1.0, -1.0, -1.0, -1.0);
+     vec4 sign_e = vec4(0.0, 0.0, 0.0, 0.0);
++    const_dot = 0;
++    int const_dot_1 = const_dot;
++    first_leading_bit_abs = 4294967295u;
++    uint first_leading_bit_abs_1 = first_leading_bit_abs;
++    flb_a = -1;
++    int flb_a_1 = flb_a;
+     ivec2 flb_b = ivec2(-1, -1);
+     uvec2 flb_c = uvec2(0u, 0u);
++    ftb_a = 0;
++    int ftb_a_1 = ftb_a;
++    ftb_b = 0u;
++    uint ftb_b_1 = ftb_b;
+     ivec2 ftb_c = ivec2(0, 0);
+     uvec2 ftb_d = uvec2(0u, 0u);
++    ctz_a = 32u;
++    uint ctz_a_1 = ctz_a;
++    ctz_b = 32;
++    int ctz_b_1 = ctz_b;
++    ctz_c = 0u;
++    uint ctz_c_1 = ctz_c;
++    ctz_d = 0;
++    int ctz_d_1 = ctz_d;
+     uvec2 ctz_e = uvec2(32u, 32u);
+     ivec2 ctz_f = ivec2(32, 32);
+     uvec2 ctz_g = uvec2(0u, 0u);
+     ivec2 ctz_h = ivec2(0, 0);
++    clz_a = 0;
++    int clz_a_1 = clz_a;
++    clz_b = 31u;
++    uint clz_b_1 = clz_b;
+     ivec2 clz_c = ivec2(0, 0);
+     uvec2 clz_d = uvec2(31u, 31u);
+-    float lde_a = ldexp(1.0, 2);
+-    vec2 lde_b = ldexp(vec2(1.0, 2.0), ivec2(3, 4));
+-    _modf_result_f32_ modf_a = naga_modf(1.5);
+-    float modf_b = naga_modf(1.5).fract_;
+-    float modf_c = naga_modf(1.5).whole;
+-    _modf_result_vec2_f32_ modf_d = naga_modf(vec2(1.5, 1.5));
+-    float modf_e = naga_modf(vec4(1.5, 1.5, 1.5, 1.5)).whole.x;
+-    float modf_f = naga_modf(vec2(1.5, 1.5)).fract_.y;
+-    _frexp_result_f32_ frexp_a = naga_frexp(1.5);
+-    float frexp_b = naga_frexp(1.5).fract_;
+-    int frexp_c = naga_frexp(1.5).exp_;
+-    int frexp_d = naga_frexp(vec4(1.5, 1.5, 1.5, 1.5)).exp_.x;
+-    float quantizeToF16_a = unpackHalf2x16(packHalf2x16(vec2(1.0))).x;
+-    vec2 _e123 = vec2(1.0, 1.0);
+-    vec2 quantizeToF16_b = unpackHalf2x16(packHalf2x16(_e123));
+-    vec3 _e128 = vec3(1.0, 1.0, 1.0);
+-    vec3 quantizeToF16_c = vec3(unpackHalf2x16(packHalf2x16(_e128.xy)), unpackHalf2x16(packHalf2x16(_e128.zz)).x);
+-    vec4 _e134 = vec4(1.0, 1.0, 1.0, 1.0);
+-    vec4 quantizeToF16_d = vec4(unpackHalf2x16(packHalf2x16(_e134.xy)), unpackHalf2x16(packHalf2x16(_e134.zw)));
++    vec2 lde_b = vec2(8.0, 32.0);
++    _modf_result_f32_ modf_a = _modf_result_f32_(0.5, 1.0);
++    _modf_result_vec2_f32_ modf_d = _modf_result_vec2_f32_(vec2(0.5, 0.5), vec2(1.0, 1.0));
++    _frexp_result_f32_ frexp_a = _frexp_result_f32_(0.75, 1);
++    frexp_c = 1;
++    int frexp_c_1 = frexp_c;
++    frexp_d = 1;
++    int frexp_d_1 = frexp_d;
++    vec2 quantizeToF16_b = vec2(1.0, 1.0);
++    vec3 quantizeToF16_c = vec3(1.0, 1.0, 1.0);
++    vec4 quantizeToF16_d = vec4(1.0, 1.0, 1.0, 1.0);
+     return;
+ }
+ 
 diff --git a/naga/tests/out/hlsl/wgsl-6772-unpack-expr-accesses.hlsl b/naga/tests/out/hlsl/wgsl-6772-unpack-expr-accesses.hlsl
 index be62edc89f..90e01f84ca 100644
 --- a/naga/tests/out/hlsl/wgsl-6772-unpack-expr-accesses.hlsl
@@ -33606,6 +33735,125 @@ index 0db61c5da9..2aaf4ad91c 100644
      return fragmentoutput;
  }
  
+diff --git a/naga/tests/out/hlsl/wgsl-math-functions.hlsl b/naga/tests/out/hlsl/wgsl-math-functions.hlsl
+index d53fa3129b..6df2541750 100644
+--- a/naga/tests/out/hlsl/wgsl-math-functions.hlsl
++++ b/naga/tests/out/hlsl/wgsl-math-functions.hlsl
+@@ -63,8 +63,44 @@ _frexp_result_vec4_f32_ naga_frexp(float4 arg) {
+     return result;
+ }
+ 
++_modf_result_f32_ Construct_modf_result_f32_(float arg0, float arg1) {
++    _modf_result_f32_ ret = (_modf_result_f32_)0;
++    ret.fract = arg0;
++    ret.whole = arg1;
++    return ret;
++}
++
++_modf_result_vec2_f32_ Construct_modf_result_vec2_f32_(float2 arg0, float2 arg1) {
++    _modf_result_vec2_f32_ ret = (_modf_result_vec2_f32_)0;
++    ret.fract = arg0;
++    ret.whole = arg1;
++    return ret;
++}
++
++_frexp_result_f32_ Construct_frexp_result_f32_(float arg0, int arg1) {
++    _frexp_result_f32_ ret = (_frexp_result_f32_)0;
++    ret.fract = arg0;
++    ret.exp_ = arg1;
++    return ret;
++}
++
+ void main()
+ {
++    int sign_a = (int)0;
++    int const_dot = (int)0;
++    uint first_leading_bit_abs = (uint)0;
++    int flb_a = (int)0;
++    int ftb_a = (int)0;
++    uint ftb_b = (uint)0;
++    uint ctz_a = (uint)0;
++    int ctz_b = (int)0;
++    uint ctz_c = (uint)0;
++    int ctz_d = (int)0;
++    int clz_a = (int)0;
++    uint clz_b = (uint)0;
++    int frexp_c = (int)0;
++    int frexp_d = (int)0;
++
+     float4 v = (0.0).xxxx;
+     float a = degrees(1.0);
+     float b = radians(1.0);
+@@ -72,34 +108,53 @@ void main()
+     float4 d = radians(v);
+     float4 e = saturate(v);
+     float4 g = refract(v, v, 1.0);
++    sign_a = int(-1);
++    int sign_a_1 = sign_a;
+     int4 sign_b = int4(int(-1), int(-1), int(-1), int(-1));
+     float4 sign_d = float4(-1.0, -1.0, -1.0, -1.0);
+     float4 sign_e = float4(0.0, 0.0, 0.0, 0.0);
++    const_dot = int(0);
++    int const_dot_1 = const_dot;
++    first_leading_bit_abs = 4294967295u;
++    uint first_leading_bit_abs_1 = first_leading_bit_abs;
++    flb_a = int(-1);
++    int flb_a_1 = flb_a;
+     int2 flb_b = int2(int(-1), int(-1));
+     uint2 flb_c = uint2(0u, 0u);
++    ftb_a = int(0);
++    int ftb_a_1 = ftb_a;
++    ftb_b = 0u;
++    uint ftb_b_1 = ftb_b;
+     int2 ftb_c = int2(int(0), int(0));
+     uint2 ftb_d = uint2(0u, 0u);
++    ctz_a = 32u;
++    uint ctz_a_1 = ctz_a;
++    ctz_b = int(32);
++    int ctz_b_1 = ctz_b;
++    ctz_c = 0u;
++    uint ctz_c_1 = ctz_c;
++    ctz_d = int(0);
++    int ctz_d_1 = ctz_d;
+     uint2 ctz_e = uint2(32u, 32u);
+     int2 ctz_f = int2(int(32), int(32));
+     uint2 ctz_g = uint2(0u, 0u);
+     int2 ctz_h = int2(int(0), int(0));
++    clz_a = int(0);
++    int clz_a_1 = clz_a;
++    clz_b = 31u;
++    uint clz_b_1 = clz_b;
+     int2 clz_c = int2(int(0), int(0));
+     uint2 clz_d = uint2(31u, 31u);
+-    float lde_a = ldexp(1.0, int(2));
+-    float2 lde_b = ldexp(float2(1.0, 2.0), int2(int(3), int(4)));
+-    _modf_result_f32_ modf_a = naga_modf(1.5);
+-    float modf_b = naga_modf(1.5).fract;
+-    float modf_c = naga_modf(1.5).whole;
+-    _modf_result_vec2_f32_ modf_d = naga_modf(float2(1.5, 1.5));
+-    float modf_e = naga_modf(float4(1.5, 1.5, 1.5, 1.5)).whole.x;
+-    float modf_f = naga_modf(float2(1.5, 1.5)).fract.y;
+-    _frexp_result_f32_ frexp_a = naga_frexp(1.5);
+-    float frexp_b = naga_frexp(1.5).fract;
+-    int frexp_c = naga_frexp(1.5).exp_;
+-    int frexp_d = naga_frexp(float4(1.5, 1.5, 1.5, 1.5)).exp_.x;
+-    float quantizeToF16_a = f16tof32(f32tof16(1.0));
+-    float2 quantizeToF16_b = f16tof32(f32tof16(float2(1.0, 1.0)));
+-    float3 quantizeToF16_c = f16tof32(f32tof16(float3(1.0, 1.0, 1.0)));
+-    float4 quantizeToF16_d = f16tof32(f32tof16(float4(1.0, 1.0, 1.0, 1.0)));
++    float2 lde_b = float2(8.0, 32.0);
++    _modf_result_f32_ modf_a = Construct_modf_result_f32_(0.5, 1.0);
++    _modf_result_vec2_f32_ modf_d = Construct_modf_result_vec2_f32_(float2(0.5, 0.5), float2(1.0, 1.0));
++    _frexp_result_f32_ frexp_a = Construct_frexp_result_f32_(0.75, int(1));
++    frexp_c = int(1);
++    int frexp_c_1 = frexp_c;
++    frexp_d = int(1);
++    int frexp_d_1 = frexp_d;
++    float2 quantizeToF16_b = float2(1.0, 1.0);
++    float3 quantizeToF16_c = float3(1.0, 1.0, 1.0);
++    float4 quantizeToF16_d = float4(1.0, 1.0, 1.0, 1.0);
+     return;
+ }
 diff --git a/naga/tests/out/ir/wgsl-access.compact.ron b/naga/tests/out/ir/wgsl-access.compact.ron
 index 1d60f9975f..66a8c6043b 100644
 --- a/naga/tests/out/ir/wgsl-access.compact.ron
@@ -36071,6 +36319,101 @@ index fb1639955d..736a6a35ea 100644
      return fragment_Output { _tmp.depth, _tmp.sample_mask, _tmp.color };
  }
  
+diff --git a/naga/tests/out/msl/wgsl-math-functions.metal b/naga/tests/out/msl/wgsl-math-functions.metal
+index c6ae05724b..905a8a0be8 100644
+--- a/naga/tests/out/msl/wgsl-math-functions.metal
++++ b/naga/tests/out/msl/wgsl-math-functions.metal
+@@ -57,6 +57,20 @@ _frexp_result_vec4_f32_ naga_frexp(metal::float4 arg) {
+ 
+ fragment void main_(
+ ) {
++    int sign_a = {};
++    int const_dot = {};
++    uint first_leading_bit_abs = {};
++    int flb_a = {};
++    int ftb_a = {};
++    uint ftb_b = {};
++    uint ctz_a = {};
++    int ctz_b = {};
++    uint ctz_c = {};
++    int ctz_d = {};
++    int clz_a = {};
++    uint clz_b = {};
++    int frexp_c = {};
++    int frexp_d = {};
+     metal::float4 v = metal::float4(0.0);
+     float a = ((1.0) * 57.295779513082322865);
+     float b = ((1.0) * 0.017453292519943295474);
+@@ -64,34 +78,53 @@ fragment void main_(
+     metal::float4 d = ((v) * 0.017453292519943295474);
+     metal::float4 e = metal::saturate(v);
+     metal::float4 g = metal::refract(v, v, 1.0);
++    sign_a = -1;
++    int sign_a_1 = sign_a;
+     metal::int4 sign_b = metal::int4(-1, -1, -1, -1);
+     metal::float4 sign_d = metal::float4(-1.0, -1.0, -1.0, -1.0);
+     metal::float4 sign_e = metal::float4(0.0, 0.0, 0.0, 0.0);
++    const_dot = 0;
++    int const_dot_1 = const_dot;
++    first_leading_bit_abs = 4294967295u;
++    uint first_leading_bit_abs_1 = first_leading_bit_abs;
++    flb_a = -1;
++    int flb_a_1 = flb_a;
+     metal::int2 flb_b = metal::int2(-1, -1);
+     metal::uint2 flb_c = metal::uint2(0u, 0u);
++    ftb_a = 0;
++    int ftb_a_1 = ftb_a;
++    ftb_b = 0u;
++    uint ftb_b_1 = ftb_b;
+     metal::int2 ftb_c = metal::int2(0, 0);
+     metal::uint2 ftb_d = metal::uint2(0u, 0u);
++    ctz_a = 32u;
++    uint ctz_a_1 = ctz_a;
++    ctz_b = 32;
++    int ctz_b_1 = ctz_b;
++    ctz_c = 0u;
++    uint ctz_c_1 = ctz_c;
++    ctz_d = 0;
++    int ctz_d_1 = ctz_d;
+     metal::uint2 ctz_e = metal::uint2(32u, 32u);
+     metal::int2 ctz_f = metal::int2(32, 32);
+     metal::uint2 ctz_g = metal::uint2(0u, 0u);
+     metal::int2 ctz_h = metal::int2(0, 0);
++    clz_a = 0;
++    int clz_a_1 = clz_a;
++    clz_b = 31u;
++    uint clz_b_1 = clz_b;
+     metal::int2 clz_c = metal::int2(0, 0);
+     metal::uint2 clz_d = metal::uint2(31u, 31u);
+-    float lde_a = metal::ldexp(1.0, 2);
+-    metal::float2 lde_b = metal::ldexp(metal::float2(1.0, 2.0), metal::int2(3, 4));
+-    _modf_result_f32_ modf_a = naga_modf(1.5);
+-    float modf_b = naga_modf(1.5).fract;
+-    float modf_c = naga_modf(1.5).whole;
+-    _modf_result_vec2_f32_ modf_d = naga_modf(metal::float2(1.5, 1.5));
+-    float modf_e = naga_modf(metal::float4(1.5, 1.5, 1.5, 1.5)).whole.x;
+-    float modf_f = naga_modf(metal::float2(1.5, 1.5)).fract.y;
+-    _frexp_result_f32_ frexp_a = naga_frexp(1.5);
+-    float frexp_b = naga_frexp(1.5).fract;
+-    int frexp_c = naga_frexp(1.5).exp;
+-    int frexp_d = naga_frexp(metal::float4(1.5, 1.5, 1.5, 1.5)).exp.x;
+-    float quantizeToF16_a = float(half(1.0));
+-    metal::float2 quantizeToF16_b = metal::float2(metal::half2(metal::float2(1.0, 1.0)));
+-    metal::float3 quantizeToF16_c = metal::float3(metal::half3(metal::float3(1.0, 1.0, 1.0)));
+-    metal::float4 quantizeToF16_d = metal::float4(metal::half4(metal::float4(1.0, 1.0, 1.0, 1.0)));
++    metal::float2 lde_b = metal::float2(8.0, 32.0);
++    _modf_result_f32_ modf_a = _modf_result_f32_ {0.5, 1.0};
++    _modf_result_vec2_f32_ modf_d = _modf_result_vec2_f32_ {metal::float2(0.5, 0.5), metal::float2(1.0, 1.0)};
++    _frexp_result_f32_ frexp_a = _frexp_result_f32_ {0.75, 1};
++    frexp_c = 1;
++    int frexp_c_1 = frexp_c;
++    frexp_d = 1;
++    int frexp_d_1 = frexp_d;
++    metal::float2 quantizeToF16_b = metal::float2(1.0, 1.0);
++    metal::float3 quantizeToF16_c = metal::float3(1.0, 1.0, 1.0);
++    metal::float4 quantizeToF16_d = metal::float4(1.0, 1.0, 1.0, 1.0);
+     return;
+ }
 diff --git a/naga/tests/out/spv/wgsl-6772-unpack-expr-accesses.spvasm b/naga/tests/out/spv/wgsl-6772-unpack-expr-accesses.spvasm
 index eb3edc3b36..ff5364cff2 100644
 --- a/naga/tests/out/spv/wgsl-6772-unpack-expr-accesses.spvasm
@@ -45940,6 +46283,185 @@ index b72f38e793..056403c658 100644
  OpReturn
  OpFunctionEnd
 \ No newline at end of file
+diff --git a/naga/tests/out/spv/wgsl-math-functions.spvasm b/naga/tests/out/spv/wgsl-math-functions.spvasm
+index 046ebeb47d..31faa36ee4 100644
+--- a/naga/tests/out/spv/wgsl-math-functions.spvasm
++++ b/naga/tests/out/spv/wgsl-math-functions.spvasm
+@@ -1,7 +1,7 @@
+ ; SPIR-V
+ ; Version: 1.1
+ ; Generator: rspirv
+-; Bound: 86
++; Bound: 106
+ OpCapability Shader
+ %1 = OpExtInstImport "GLSL.std.450"
+ OpMemoryModel Logical GLSL450
+@@ -23,8 +23,8 @@ OpMemberDecorate %15 1 Offset 16
+ %5 = OpTypeInt 32 1
+ %6 = OpTypeVector %5 4
+ %7 = OpTypeVector %5 2
+-%9 = OpTypeInt 32 0
+-%8 = OpTypeVector %9 2
++%8 = OpTypeInt 32 0
++%9 = OpTypeVector %8 2
+ %10 = OpTypeVector %3 2
+ %11 = OpTypeStruct %3 %3
+ %12 = OpTypeStruct %10 %10
+@@ -42,65 +42,99 @@ OpMemberDecorate %15 1 Offset 16
+ %26 = OpConstantComposite  %4  %25 %25 %25 %25
+ %27 = OpConstantComposite  %4  %21 %21 %21 %21
+ %28 = OpConstant  %5  0
+-%29 = OpConstant  %9  4294967295
++%29 = OpConstant  %8  4294967295
+ %30 = OpConstantComposite  %7  %23 %23
+-%31 = OpConstant  %9  0
+-%32 = OpConstantComposite  %8  %31 %31
++%31 = OpConstant  %8  0
++%32 = OpConstantComposite  %9  %31 %31
+ %33 = OpConstantComposite  %7  %28 %28
+-%34 = OpConstant  %9  32
++%34 = OpConstant  %8  32
+ %35 = OpConstant  %5  32
+-%36 = OpConstantComposite  %8  %34 %34
++%36 = OpConstantComposite  %9  %34 %34
+ %37 = OpConstantComposite  %7  %35 %35
+-%38 = OpConstant  %9  31
+-%39 = OpConstantComposite  %8  %38 %38
+-%40 = OpConstant  %5  2
+-%41 = OpConstant  %3  2
+-%42 = OpConstantComposite  %10  %20 %41
+-%43 = OpConstant  %5  3
+-%44 = OpConstant  %5  4
+-%45 = OpConstantComposite  %7  %43 %44
+-%46 = OpConstant  %3  1.5
+-%47 = OpConstantComposite  %10  %46 %46
+-%48 = OpConstantComposite  %4  %46 %46 %46 %46
+-%49 = OpConstantComposite  %10  %20 %20
+-%50 = OpConstantComposite  %16  %20 %20 %20
+-%51 = OpConstantComposite  %4  %20 %20 %20 %20
+-%58 = OpConstantComposite  %4  %20 %20 %20 %20
++%38 = OpConstant  %8  31
++%39 = OpConstantComposite  %9  %38 %38
++%40 = OpConstant  %3  4
++%41 = OpConstant  %3  8
++%42 = OpConstant  %3  32
++%43 = OpConstantComposite  %10  %41 %42
++%44 = OpConstant  %3  0.5
++%45 = OpConstantComposite  %11  %44 %20
++%46 = OpConstantComposite  %10  %44 %44
++%47 = OpConstantComposite  %10  %20 %20
++%48 = OpConstantComposite  %12  %46 %47
++%49 = OpConstant  %3  0.75
++%50 = OpConstant  %5  1
++%51 = OpConstantComposite  %14  %49 %50
++%52 = OpConstantComposite  %16  %20 %20 %20
++%53 = OpConstantComposite  %4  %20 %20 %20 %20
++%55 = OpTypePointer Function %5
++%56 = OpConstantNull  %5
++%58 = OpConstantNull  %5
++%60 = OpTypePointer Function %8
++%61 = OpConstantNull  %8
++%63 = OpConstantNull  %5
++%65 = OpConstantNull  %5
++%67 = OpConstantNull  %8
++%69 = OpConstantNull  %8
++%71 = OpConstantNull  %5
++%73 = OpConstantNull  %8
++%75 = OpConstantNull  %5
++%77 = OpConstantNull  %5
++%79 = OpConstantNull  %8
++%81 = OpConstantNull  %5
++%83 = OpConstantNull  %5
++%90 = OpConstantComposite  %4  %20 %20 %20 %20
+ %18 = OpFunction  %2  None %19
+ %17 = OpLabel
+-OpBranch %52
+-%52 = OpLabel
+-%53 = OpExtInst  %3  %1 Degrees %20
+-%54 = OpExtInst  %3  %1 Radians %20
+-%55 = OpExtInst  %4  %1 Degrees %22
+-%56 = OpExtInst  %4  %1 Radians %22
+-%57 = OpExtInst  %4  %1 FClamp %22 %22 %58
+-%59 = OpExtInst  %4  %1 Refract %22 %22 %20
+-%60 = OpExtInst  %3  %1 Ldexp %20 %40
+-%61 = OpExtInst  %10  %1 Ldexp %42 %45
+-%62 = OpExtInst  %11  %1 ModfStruct %46
+-%63 = OpExtInst  %11  %1 ModfStruct %46
+-%64 = OpCompositeExtract  %3  %63 0
+-%65 = OpExtInst  %11  %1 ModfStruct %46
+-%66 = OpCompositeExtract  %3  %65 1
+-%67 = OpExtInst  %12  %1 ModfStruct %47
+-%68 = OpExtInst  %13  %1 ModfStruct %48
+-%69 = OpCompositeExtract  %4  %68 1
+-%70 = OpCompositeExtract  %3  %69 0
+-%71 = OpExtInst  %12  %1 ModfStruct %47
+-%72 = OpCompositeExtract  %10  %71 0
+-%73 = OpCompositeExtract  %3  %72 1
+-%74 = OpExtInst  %14  %1 FrexpStruct %46
+-%75 = OpExtInst  %14  %1 FrexpStruct %46
+-%76 = OpCompositeExtract  %3  %75 0
+-%77 = OpExtInst  %14  %1 FrexpStruct %46
+-%78 = OpCompositeExtract  %5  %77 1
+-%79 = OpExtInst  %15  %1 FrexpStruct %48
+-%80 = OpCompositeExtract  %6  %79 1
+-%81 = OpCompositeExtract  %5  %80 0
+-%82 = OpQuantizeToF16  %3  %20
+-%83 = OpQuantizeToF16  %10  %49
+-%84 = OpQuantizeToF16  %16  %50
+-%85 = OpQuantizeToF16  %4  %51
++%80 = OpVariable  %55  Function %81
++%74 = OpVariable  %55  Function %75
++%68 = OpVariable  %60  Function %69
++%62 = OpVariable  %55  Function %63
++%54 = OpVariable  %55  Function %56
++%82 = OpVariable  %55  Function %83
++%76 = OpVariable  %55  Function %77
++%70 = OpVariable  %55  Function %71
++%64 = OpVariable  %55  Function %65
++%57 = OpVariable  %55  Function %58
++%78 = OpVariable  %60  Function %79
++%72 = OpVariable  %60  Function %73
++%66 = OpVariable  %60  Function %67
++%59 = OpVariable  %60  Function %61
++OpBranch %84
++%84 = OpLabel
++%85 = OpExtInst  %3  %1 Degrees %20
++%86 = OpExtInst  %3  %1 Radians %20
++%87 = OpExtInst  %4  %1 Degrees %22
++%88 = OpExtInst  %4  %1 Radians %22
++%89 = OpExtInst  %4  %1 FClamp %22 %22 %90
++%91 = OpExtInst  %4  %1 Refract %22 %22 %20
++OpStore %54 %23
++%92 = OpLoad  %5  %54
++OpStore %57 %28
++%93 = OpLoad  %5  %57
++OpStore %59 %29
++%94 = OpLoad  %8  %59
++OpStore %62 %23
++%95 = OpLoad  %5  %62
++OpStore %64 %28
++%96 = OpLoad  %5  %64
++OpStore %66 %31
++%97 = OpLoad  %8  %66
++OpStore %68 %34
++%98 = OpLoad  %8  %68
++OpStore %70 %35
++%99 = OpLoad  %5  %70
++OpStore %72 %31
++%100 = OpLoad  %8  %72
++OpStore %74 %28
++%101 = OpLoad  %5  %74
++OpStore %76 %28
++%102 = OpLoad  %5  %76
++OpStore %78 %38
++%103 = OpLoad  %8  %78
++OpStore %80 %50
++%104 = OpLoad  %5  %80
++OpStore %82 %50
++%105 = OpLoad  %5  %82
+ OpReturn
+ OpFunctionEnd
+\ No newline at end of file
 diff --git a/naga/tests/out/wgsl/glsl-246-collatz.comp.wgsl b/naga/tests/out/wgsl/glsl-246-collatz.comp.wgsl
 index f4d4fa6ccc..95d33af565 100644
 --- a/naga/tests/out/wgsl/glsl-246-collatz.comp.wgsl
@@ -47898,6 +48420,101 @@ index 28a29b9623..dbc1c61269 100644
      return;
  }
  
+diff --git a/naga/tests/out/wgsl/wgsl-math-functions.wgsl b/naga/tests/out/wgsl/wgsl-math-functions.wgsl
+index aaea11cb64..e644f9510b 100644
+--- a/naga/tests/out/wgsl/wgsl-math-functions.wgsl
++++ b/naga/tests/out/wgsl/wgsl-math-functions.wgsl
+@@ -1,5 +1,20 @@
+ @fragment 
+ fn main() {
++    var sign_a: i32;
++    var const_dot: i32;
++    var first_leading_bit_abs: u32;
++    var flb_a: i32;
++    var ftb_a: i32;
++    var ftb_b: u32;
++    var ctz_a: u32;
++    var ctz_b: i32;
++    var ctz_c: u32;
++    var ctz_d: i32;
++    var clz_a: i32;
++    var clz_b: u32;
++    var frexp_c: i32;
++    var frexp_d: i32;
++
+     let v = vec4(0f);
+     let a = degrees(1f);
+     let b = radians(1f);
+@@ -7,34 +22,53 @@ fn main() {
+     let d = radians(v);
+     let e = saturate(v);
+     let g = refract(v, v, 1f);
++    sign_a = -1i;
++    let sign_a_1 = sign_a;
+     let sign_b = vec4<i32>(-1i, -1i, -1i, -1i);
+     let sign_d = vec4<f32>(-1f, -1f, -1f, -1f);
+     let sign_e = vec4<f32>(0f, 0f, 0f, 0f);
++    const_dot = 0i;
++    let const_dot_1 = const_dot;
++    first_leading_bit_abs = 4294967295u;
++    let first_leading_bit_abs_1 = first_leading_bit_abs;
++    flb_a = -1i;
++    let flb_a_1 = flb_a;
+     let flb_b = vec2<i32>(-1i, -1i);
+     let flb_c = vec2<u32>(0u, 0u);
++    ftb_a = 0i;
++    let ftb_a_1 = ftb_a;
++    ftb_b = 0u;
++    let ftb_b_1 = ftb_b;
+     let ftb_c = vec2<i32>(0i, 0i);
+     let ftb_d = vec2<u32>(0u, 0u);
++    ctz_a = 32u;
++    let ctz_a_1 = ctz_a;
++    ctz_b = 32i;
++    let ctz_b_1 = ctz_b;
++    ctz_c = 0u;
++    let ctz_c_1 = ctz_c;
++    ctz_d = 0i;
++    let ctz_d_1 = ctz_d;
+     let ctz_e = vec2<u32>(32u, 32u);
+     let ctz_f = vec2<i32>(32i, 32i);
+     let ctz_g = vec2<u32>(0u, 0u);
+     let ctz_h = vec2<i32>(0i, 0i);
++    clz_a = 0i;
++    let clz_a_1 = clz_a;
++    clz_b = 31u;
++    let clz_b_1 = clz_b;
+     let clz_c = vec2<i32>(0i, 0i);
+     let clz_d = vec2<u32>(31u, 31u);
+-    let lde_a = ldexp(1f, 2i);
+-    let lde_b = ldexp(vec2<f32>(1f, 2f), vec2<i32>(3i, 4i));
+-    let modf_a = modf(1.5f);
+-    let modf_b = modf(1.5f).fract;
+-    let modf_c = modf(1.5f).whole;
+-    let modf_d = modf(vec2<f32>(1.5f, 1.5f));
+-    let modf_e = modf(vec4<f32>(1.5f, 1.5f, 1.5f, 1.5f)).whole.x;
+-    let modf_f = modf(vec2<f32>(1.5f, 1.5f)).fract.y;
+-    let frexp_a = frexp(1.5f);
+-    let frexp_b = frexp(1.5f).fract;
+-    let frexp_c = frexp(1.5f).exp;
+-    let frexp_d = frexp(vec4<f32>(1.5f, 1.5f, 1.5f, 1.5f)).exp.x;
+-    let quantizeToF16_a = quantizeToF16(1f);
+-    let quantizeToF16_b = quantizeToF16(vec2<f32>(1f, 1f));
+-    let quantizeToF16_c = quantizeToF16(vec3<f32>(1f, 1f, 1f));
+-    let quantizeToF16_d = quantizeToF16(vec4<f32>(1f, 1f, 1f, 1f));
++    let lde_b = vec2<f32>(8f, 32f);
++    let modf_a = _modf_result_f32_(0.5f, 1f);
++    let modf_d = _modf_result_vec2_f32_(vec2<f32>(0.5f, 0.5f), vec2<f32>(1f, 1f));
++    let frexp_a = _frexp_result_f32_(0.75f, 1i);
++    frexp_c = 1i;
++    let frexp_c_1 = frexp_c;
++    frexp_d = 1i;
++    let frexp_d_1 = frexp_d;
++    let quantizeToF16_b = vec2<f32>(1f, 1f);
++    let quantizeToF16_c = vec3<f32>(1f, 1f, 1f);
++    let quantizeToF16_d = vec4<f32>(1f, 1f, 1f, 1f);
+     return;
+ }
 diff --git a/wgpu-core/src/command/bind.rs b/wgpu-core/src/command/bind.rs
 index c073393455..deb8cfae66 100644
 --- a/wgpu-core/src/command/bind.rs
