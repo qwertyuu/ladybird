@@ -8738,7 +8738,7 @@ index f8408695e7..184b793c04 100644
          }
      }
 diff --git a/naga/src/front/wgsl/lower/mod.rs b/naga/src/front/wgsl/lower/mod.rs
-index e7fb73e875..926a177049 100644
+index e7fb73e875..6ed1ce2888 100644
 --- a/naga/src/front/wgsl/lower/mod.rs
 +++ b/naga/src/front/wgsl/lower/mod.rs
 @@ -3,15 +3,18 @@ use alloc::{
@@ -9736,24 +9736,16 @@ index e7fb73e875..926a177049 100644
 +                        self.expression_with_leaf_scalar(arg, ir::Scalar { kind, width }, ctx)?
 +                    } else {
 +                        ctx.concretize(unconverted)?
-                     };
++                    };
 +                    args.finish()?;
- 
--                    (
--                        ir::Expression::As {
--                            expr,
--                            kind: element_scalar.kind,
--                            convert: None,
--                        },
--                        MustUse::Yes,
--                    )
++
 +                    let source_ty = resolve!(ctx, expr);
 +                    let numeric = |inner: &ir::TypeInner| match *inner {
 +                        ir::TypeInner::Scalar(scalar) | ir::TypeInner::Vector { scalar, .. } => {
 +                            scalar.kind.is_numeric()
 +                        }
 +                        _ => false,
-+                    };
+                     };
 +                    if !numeric(source_ty.inner_with(&ctx.module.types))
 +                        || !numeric(&ctx.module.types[ty].inner)
 +                    {
@@ -9763,12 +9755,20 @@ index e7fb73e875..926a177049 100644
 +                            to_type: ctx.type_to_string(ty),
 +                        }));
 +                    }
-+
+ 
+-                    (
+-                        ir::Expression::As {
+-                            expr,
+-                            kind: element_scalar.kind,
+-                            convert: None,
+-                        },
+-                        MustUse::Yes,
+-                    )
 +                    (ir::Expression::Bitcast { expr, ty }, MustUse::Yes)
                  }
                  "coopLoad" | "coopLoadT" => {
                      let row_major = function_name.ends_with("T");
-@@ -3193,6 +3934,47 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3193,11 +3934,60 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
  
                      (ir::Expression::ArrayLength(expr), MustUse::Yes)
                  }
@@ -9816,7 +9816,20 @@ index e7fb73e875..926a177049 100644
                  "atomicLoad" => {
                      let mut args = ctx.prepare_args(arguments, 1, function_span);
                      let (pointer, _scalar) = self.atomic_pointer(args.next()?, ctx)?;
-@@ -4023,6 +4805,29 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+                     args.finish()?;
+ 
++                    if is_statement {
++                        let _ = ctx.interrupt_emitter(
++                            ir::Expression::Load { pointer },
++                            function_span,
++                        )?;
++                        return Ok(None);
++                    }
++
+                     (ir::Expression::Load { pointer }, MustUse::No)
+                 }
+                 "atomicStore" => {
+@@ -4023,6 +4813,29 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              lowered_arguments.push(lowered);
          }
  
@@ -9846,7 +9859,7 @@ index e7fb73e875..926a177049 100644
          let fun_overloads = fun.overloads();
          let rule = self.resolve_overloads(span, fun, fun_overloads, &lowered_arguments, ctx)?;
          self.apply_automatic_conversions_for_call(&rule, &mut lowered_arguments, ctx)?;
-@@ -4411,6 +5216,22 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4411,6 +5224,22 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
              Texture::SampleBias => {
                  let bias = self.expression_with_leaf_scalar(args.next()?, ir::Scalar::F32, ctx)?;
@@ -9869,7 +9882,7 @@ index e7fb73e875..926a177049 100644
                  level = ir::SampleLevel::Bias(bias);
                  depth_ref = None;
              }
-@@ -4525,7 +5346,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4525,7 +5354,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          let mode = if let Sg::BroadcastFirst = mode {
              ir::GatherMode::BroadcastFirst
          } else {
@@ -16052,7 +16065,7 @@ index 30ab11aef9..1bda5a7c49 100644
      );
      assert_eq!(info[non_uniform_global], GlobalUse::READ | GlobalUse::WRITE);
 diff --git a/naga/src/valid/expression.rs b/naga/src/valid/expression.rs
-index 3972ca1fb0..5a992dc6df 100644
+index 3972ca1fb0..22a2590c03 100644
 --- a/naga/src/valid/expression.rs
 +++ b/naga/src/valid/expression.rs
 @@ -9,7 +9,11 @@ use crate::{
@@ -16402,7 +16415,7 @@ index 3972ca1fb0..5a992dc6df 100644
                      }
                  }
  
-@@ -486,10 +705,14 @@ impl super::Validator {
+@@ -486,17 +705,25 @@ impl super::Validator {
              E::LocalVariable(_handle) => ShaderStages::all(),
              E::Load { pointer } => {
                  match resolver[pointer] {
@@ -16412,15 +16425,28 @@ index 3972ca1fb0..5a992dc6df 100644
 +                        if !self.types[base.index()]
                              .flags
 -                            .contains(TypeFlags::SIZED | TypeFlags::DATA) => {}
+-                    Ti::ValuePointer { .. } => {}
 +                            .contains(TypeFlags::SIZED | TypeFlags::DATA)
 +                        {
 +                            return Err(ExpressionError::InvalidPointerType(pointer));
 +                        }
++                        if matches!(module.types[base].inner, crate::TypeInner::Atomic(_)) {
++                            ShaderStages::all() & !ShaderStages::VERTEX
++                        } else {
++                            ShaderStages::all()
++                        }
 +                    }
-                     Ti::ValuePointer { .. } => {}
++                    Ti::ValuePointer { .. } => ShaderStages::all(),
                      ref other => {
                          log::debug!("Loading {other:?}");
-@@ -620,7 +843,7 @@ impl super::Validator {
+                         return Err(ExpressionError::InvalidPointerType(pointer));
+                     }
+                 }
+-                ShaderStages::all()
+             }
+             E::ImageSample {
+                 image,
+@@ -620,7 +847,7 @@ impl super::Validator {
                      match dim {
                          crate::ImageDimension::D2 | crate::ImageDimension::Cube => {}
                          crate::ImageDimension::D1 | crate::ImageDimension::D3 => {
@@ -16429,7 +16455,7 @@ index 3972ca1fb0..5a992dc6df 100644
                          }
                      };
                      let max_component = match class {
-@@ -699,7 +922,7 @@ impl super::Validator {
+@@ -699,7 +926,7 @@ impl super::Validator {
                                      ..
                                  }) => {}
                                  _ => {
@@ -16438,7 +16464,7 @@ index 3972ca1fb0..5a992dc6df 100644
                                  }
                              },
                              _ => match resolver[expr] {
-@@ -707,7 +930,7 @@ impl super::Validator {
+@@ -707,7 +934,7 @@ impl super::Validator {
                                      kind: Sk::Float, ..
                                  }) => {}
                                  _ => {
@@ -16447,7 +16473,7 @@ index 3972ca1fb0..5a992dc6df 100644
                                  }
                              },
                          }
-@@ -748,7 +971,9 @@ impl super::Validator {
+@@ -748,7 +975,9 @@ impl super::Validator {
                                      },
                              } if size as u32 == num_components => {}
                              _ => {
@@ -16458,7 +16484,7 @@ index 3972ca1fb0..5a992dc6df 100644
                              }
                          }
                          match resolver[y] {
-@@ -763,7 +988,9 @@ impl super::Validator {
+@@ -763,7 +992,9 @@ impl super::Validator {
                                      },
                              } if size as u32 == num_components => {}
                              _ => {
@@ -16469,7 +16495,7 @@ index 3972ca1fb0..5a992dc6df 100644
                              }
                          }
                          ShaderStages::all()
-@@ -846,7 +1073,7 @@ impl super::Validator {
+@@ -846,7 +1077,7 @@ impl super::Validator {
                                      _ => {
                                          return Err(ExpressionError::InvalidImageOtherIndexType(
                                              level,
@@ -16478,7 +16504,7 @@ index 3972ca1fb0..5a992dc6df 100644
                                      }
                                  }
                                  class.is_mipmapped()
-@@ -992,11 +1219,7 @@ impl super::Validator {
+@@ -992,11 +1223,7 @@ impl super::Validator {
                          }
                      }
                      Bo::LogicalAnd | Bo::LogicalOr => match *left_inner {
@@ -16491,7 +16517,7 @@ index 3972ca1fb0..5a992dc6df 100644
                          ref other => {
                              log::debug!("Op {op:?} left type {other:?}");
                              false
-@@ -1071,6 +1294,11 @@ impl super::Validator {
+@@ -1071,6 +1298,11 @@ impl super::Validator {
                  if matches!(op, Bo::ShiftLeft | Bo::ShiftRight) {
                      Self::validate_constant_shift_amounts(left_inner, right, module, function)?;
                  }
@@ -16503,7 +16529,7 @@ index 3972ca1fb0..5a992dc6df 100644
                  ShaderStages::all()
              }
              E::Select {
-@@ -1124,12 +1352,14 @@ impl super::Validator {
+@@ -1124,12 +1356,14 @@ impl super::Validator {
              E::Derivative { expr, .. } => {
                  match resolver[expr] {
                      Ti::Scalar(Sc {
@@ -16520,7 +16546,7 @@ index 3972ca1fb0..5a992dc6df 100644
                              },
                          ..
                      } => {}
-@@ -1236,6 +1466,12 @@ impl super::Validator {
+@@ -1236,6 +1470,12 @@ impl super::Validator {
                      return Err(ExpressionError::WrongArgumentCount(fun));
                  }
  
@@ -16533,7 +16559,7 @@ index 3972ca1fb0..5a992dc6df 100644
                  ShaderStages::all()
              }
              E::As {
-@@ -1259,6 +1495,37 @@ impl super::Validator {
+@@ -1259,6 +1499,37 @@ impl super::Validator {
                  }
                  ShaderStages::all()
              }
@@ -16571,7 +16597,7 @@ index 3972ca1fb0..5a992dc6df 100644
              E::CallResult(function) => mod_info.functions[function.index()].available_stages,
              E::AtomicResult { .. } => {
                  // These expressions are validated when we check the `Atomic` statement
-@@ -1297,6 +1564,108 @@ impl super::Validator {
+@@ -1297,6 +1568,108 @@ impl super::Validator {
                      return Err(ExpressionError::InvalidArrayType(expr));
                  }
              },
@@ -16680,7 +16706,7 @@ index 3972ca1fb0..5a992dc6df 100644
              E::RayQueryProceedResult => ShaderStages::all(),
              E::RayQueryGetIntersection {
                  query,
-@@ -1409,6 +1778,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
+@@ -1409,6 +1782,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
      let is_nan = match literal {
          crate::Literal::F64(v) => v.is_nan(),
          crate::Literal::F32(v) => v.is_nan(),
@@ -16688,7 +16714,7 @@ index 3972ca1fb0..5a992dc6df 100644
          _ => false,
      };
      if is_nan {
-@@ -1418,6 +1788,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
+@@ -1418,6 +1792,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
      let is_infinite = match literal {
          crate::Literal::F64(v) => v.is_infinite(),
          crate::Literal::F32(v) => v.is_infinite(),
@@ -16696,7 +16722,7 @@ index 3972ca1fb0..5a992dc6df 100644
          _ => false,
      };
      if is_infinite {
-@@ -1427,6 +1798,20 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
+@@ -1427,6 +1802,20 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
      Ok(())
  }
  
@@ -16718,7 +16744,7 @@ index 3972ca1fb0..5a992dc6df 100644
  /// Validate a module containing the given expression, expecting an error.
  fn validate_with_expression(
 diff --git a/naga/src/valid/function.rs b/naga/src/valid/function.rs
-index a03564c00d..0e8ea2c546 100644
+index a03564c00d..5cd236d476 100644
 --- a/naga/src/valid/function.rs
 +++ b/naga/src/valid/function.rs
 @@ -107,19 +107,25 @@ pub enum FunctionError {
@@ -16988,7 +17014,23 @@ index a03564c00d..0e8ea2c546 100644
                      }
                  },
                  S::Atomic {
-@@ -1290,7 +1380,7 @@ impl super::Validator {
+@@ -1266,6 +1356,7 @@ impl super::Validator {
+                     value,
+                     result,
+                 } => {
++                    stages &= !super::ShaderStages::VERTEX;
+                     self.validate_atomic(pointer, fun, value, result, span, context)?;
+                 }
+                 S::ImageAtomic {
+@@ -1275,6 +1366,7 @@ impl super::Validator {
+                     fun,
+                     value,
+                 } => {
++                    stages &= !super::ShaderStages::VERTEX;
+                     let var = match *context.get_expression(image) {
+                         crate::Expression::GlobalVariable(var_handle) => {
+                             &context.global_vars[var_handle]
+@@ -1290,7 +1382,7 @@ impl super::Validator {
                                      return Err(FunctionError::InvalidImageAtomic(
                                          ExpressionError::ExpectedGlobalVariable,
                                      )
@@ -16997,7 +17039,7 @@ index a03564c00d..0e8ea2c546 100644
                                  }
                              }
                          }
-@@ -1298,7 +1388,7 @@ impl super::Validator {
+@@ -1298,7 +1390,7 @@ impl super::Validator {
                              return Err(FunctionError::InvalidImageAtomic(
                                  ExpressionError::ExpectedGlobalVariable,
                              )
@@ -17006,7 +17048,7 @@ index a03564c00d..0e8ea2c546 100644
                          }
                      };
  
-@@ -1444,7 +1534,7 @@ impl super::Validator {
+@@ -1444,7 +1536,7 @@ impl super::Validator {
                              )
                              .with_span()
                              .with_handle(var.ty, context.types)
@@ -17015,7 +17057,7 @@ index a03564c00d..0e8ea2c546 100644
                          }
                      };
  
-@@ -1468,7 +1558,7 @@ impl super::Validator {
+@@ -1468,7 +1560,7 @@ impl super::Validator {
                          } => {}
                          _ => {
                              return Err(FunctionError::WorkgroupUniformLoadInvalidPointer(pointer)
@@ -17024,7 +17066,7 @@ index a03564c00d..0e8ea2c546 100644
                          }
                      }
                      self.emit_expression(result, context)?;
-@@ -1541,7 +1631,7 @@ impl super::Validator {
+@@ -1541,7 +1633,7 @@ impl super::Validator {
                                      return Err(FunctionError::InvalidAccelerationStructure(
                                          acceleration_structure,
                                      )
@@ -17033,7 +17075,7 @@ index a03564c00d..0e8ea2c546 100644
                                  }
                              }
                              let desc_ty_given = context
-@@ -1566,7 +1656,7 @@ impl super::Validator {
+@@ -1566,7 +1658,7 @@ impl super::Validator {
                                  }) => {}
                                  _ => {
                                      return Err(FunctionError::InvalidHitDistanceType(hit_t)
@@ -17042,7 +17084,7 @@ index a03564c00d..0e8ea2c546 100644
                                  }
                              }
                          }
-@@ -1709,7 +1799,7 @@ impl super::Validator {
+@@ -1709,7 +1801,7 @@ impl super::Validator {
                                  return Err(FunctionError::InvalidAccelerationStructure(
                                      acceleration_structure,
                                  )
@@ -17051,7 +17093,7 @@ index a03564c00d..0e8ea2c546 100644
                              }
                          }
  
-@@ -1724,14 +1814,14 @@ impl super::Validator {
+@@ -1724,14 +1816,14 @@ impl super::Validator {
                                          return Err(FunctionError::InvalidPayloadAddressSpace(
                                              space,
                                          )
@@ -17068,7 +17110,7 @@ index a03564c00d..0e8ea2c546 100644
                              }
                          };
  
-@@ -1812,8 +1902,17 @@ impl super::Validator {
+@@ -1812,8 +1904,17 @@ impl super::Validator {
          module: &crate::Module,
          mod_info: &ModuleInfo,
          entry_point: bool,
@@ -17088,7 +17130,7 @@ index a03564c00d..0e8ea2c546 100644
  
          let local_expr_kind = crate::proc::ExpressionKindTracker::from_arena(&fun.expressions);
  
-@@ -1831,17 +1930,6 @@ impl super::Validator {
+@@ -1831,17 +1932,6 @@ impl super::Validator {
          }
  
          for (index, argument) in fun.arguments.iter().enumerate() {
@@ -17106,7 +17148,7 @@ index a03564c00d..0e8ea2c546 100644
              // Check for the least informative error last.
              if !self.types[argument.ty.index()]
                  .flags
-@@ -1905,7 +1993,7 @@ impl super::Validator {
+@@ -1905,7 +1995,7 @@ impl super::Validator {
                      Ok(stages) => info.available_stages &= stages,
                      Err(source) => {
                          return Err(FunctionError::Expression { handle, source }
@@ -17115,7 +17157,7 @@ index a03564c00d..0e8ea2c546 100644
                      }
                  }
              }
-@@ -1927,6 +2015,22 @@ impl super::Validator {
+@@ -1927,6 +2017,22 @@ impl super::Validator {
                  }
              }
          }
@@ -17237,7 +17279,7 @@ index 93af8a69df..9e8d2d7ce5 100644
                  condition,
                  ref accept,
 diff --git a/naga/src/valid/interface.rs b/naga/src/valid/interface.rs
-index 98924cbc5c..878e3de29c 100644
+index 98924cbc5c..940c702cb9 100644
 --- a/naga/src/valid/interface.rs
 +++ b/naga/src/valid/interface.rs
 @@ -16,6 +16,10 @@ const MAX_WORKGROUP_SIZE: u32 = 0x4000;
@@ -17340,7 +17382,7 @@ index 98924cbc5c..878e3de29c 100644
      BadMeshOutputVariableField,
      #[error("Mesh shader entry point cannot have a return type")]
      UnexpectedMeshShaderEntryResult,
-@@ -181,15 +214,21 @@ pub enum EntryPointError {
+@@ -181,15 +214,23 @@ pub enum EntryPointError {
          "Mesh output type must be a user-defined struct with fields in alignment with the mesh shader spec"
      )]
      InvalidMeshOutputType,
@@ -17354,6 +17396,8 @@ index 98924cbc5c..878e3de29c 100644
      #[error("Task payload must be at least 4 bytes, but is {0} bytes")]
      TaskPayloadTooSmall(u32),
 -    #[error("Only the `ray_generation`, `closest_hit`, and `any_hit` shader stages can access a global variable in the `ray_payload` address space")]
++    #[error("Atomic built-in functions cannot be used in a vertex shader stage")]
++    AtomicInInvalidStage,
 +    #[error(
 +        "Only the `ray_generation`, `closest_hit`, and `any_hit` shader stages can access a global variable in the `ray_payload` address space"
 +    )]
@@ -17365,7 +17409,24 @@ index 98924cbc5c..878e3de29c 100644
      IncomingRayPayloadInInvalidStage(crate::ShaderStage),
  }
  
-@@ -389,6 +428,10 @@ impl VaryingContext<'_> {
+@@ -207,6 +248,16 @@ fn storage_usage(access: crate::StorageAccess) -> GlobalUse {
+     storage_usage
+ }
+ 
++fn storage_usage_for_stage(access: crate::StorageAccess, stage: crate::ShaderStage) -> GlobalUse {
++    if stage == crate::ShaderStage::Vertex
++        && access.intersects(crate::StorageAccess::STORE | crate::StorageAccess::ATOMIC)
++    {
++        GlobalUse::empty()
++    } else {
++        storage_usage(access)
++    }
++}
++
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ enum MeshOutputType {
+     None,
+@@ -389,6 +440,10 @@ impl VaryingContext<'_> {
                          self.stage.compute_like() && !self.output,
                          *ty_inner == Ti::Scalar(crate::Scalar::U32),
                      ),
@@ -17376,7 +17437,7 @@ index 98924cbc5c..878e3de29c 100644
                      Bi::GlobalInvocationId
                      | Bi::LocalInvocationId
                      | Bi::WorkGroupId
-@@ -987,11 +1030,24 @@ impl super::Validator {
+@@ -987,11 +1042,24 @@ impl super::Validator {
              },
              _ => var.ty,
          };
@@ -17402,7 +17463,7 @@ index 98924cbc5c..878e3de29c 100644
              }
              crate::AddressSpace::Storage { access } => {
                  if let Err((ty_handle, disalignment)) = type_info.storage_layout {
-@@ -1007,7 +1063,11 @@ impl super::Validator {
+@@ -1007,7 +1075,11 @@ impl super::Validator {
                      return Err(GlobalVariableError::StorageAddressSpaceWriteOnlyNotSupported);
                  }
                  (
@@ -17415,7 +17476,7 @@ index 98924cbc5c..878e3de29c 100644
                      true,
                  )
              }
-@@ -1022,11 +1082,15 @@ impl super::Validator {
+@@ -1022,11 +1094,15 @@ impl super::Validator {
                      }
                  }
                  (
@@ -17436,7 +17497,7 @@ index 98924cbc5c..878e3de29c 100644
                      true,
                  )
              }
-@@ -1068,7 +1132,14 @@ impl super::Validator {
+@@ -1068,7 +1144,14 @@ impl super::Validator {
                  TypeFlags::CONSTRUCTIBLE | TypeFlags::CREATION_RESOLVED,
                  false,
              ),
@@ -17452,7 +17513,7 @@ index 98924cbc5c..878e3de29c 100644
              crate::AddressSpace::TaskPayload => {
                  if !self.capabilities.contains(Capabilities::MESH_SHADER) {
                      return Err(GlobalVariableError::UnsupportedCapability(
-@@ -1294,8 +1365,8 @@ impl super::Validator {
+@@ -1294,8 +1377,8 @@ impl super::Validator {
              (_, _) => {}
          }
  
@@ -17463,7 +17524,57 @@ index 98924cbc5c..878e3de29c 100644
              .map_err(WithSpan::into_other)?;
  
          // Validate the task shader payload.
-@@ -1483,7 +1554,7 @@ impl super::Validator {
+@@ -1441,6 +1524,13 @@ impl super::Validator {
+                 continue;
+             }
+ 
++            if ep.stage == crate::ShaderStage::Vertex
++                && type_contains_atomic(&module.types, var.ty)
++            {
++                return Err(EntryPointError::AtomicInInvalidStage
++                    .with_span_handle(var_handle, &module.global_variables));
++            }
++
+             if var.space == crate::AddressSpace::TaskPayload {
+                 if ep.task_payload != Some(var_handle) {
+                     return Err(EntryPointError::WrongTaskPayloadUsed
+@@ -1456,24 +1546,31 @@ impl super::Validator {
+             let allowed_usage = match var.space {
+                 crate::AddressSpace::Function => unreachable!(),
+                 crate::AddressSpace::Uniform => GlobalUse::READ | GlobalUse::QUERY,
+-                crate::AddressSpace::Storage { access } => storage_usage(access),
++                crate::AddressSpace::Storage { access } => storage_usage_for_stage(access, ep.stage),
+                 crate::AddressSpace::Handle => match module.types[var.ty].inner {
+                     crate::TypeInner::BindingArray { base, .. } => match module.types[base].inner {
+                         crate::TypeInner::Image {
+                             class: crate::ImageClass::Storage { access, .. },
+                             ..
+-                        } => storage_usage(access),
++                        } => storage_usage_for_stage(access, ep.stage),
+                         _ => GlobalUse::READ | GlobalUse::QUERY,
+                     },
+                     crate::TypeInner::Image {
+                         class: crate::ImageClass::Storage { access, .. },
+                         ..
+-                    } => storage_usage(access),
++                    } => storage_usage_for_stage(access, ep.stage),
+                     _ => GlobalUse::READ | GlobalUse::QUERY,
+                 },
+-                crate::AddressSpace::Private | crate::AddressSpace::WorkGroup => {
++                crate::AddressSpace::Private => {
+                     GlobalUse::READ | GlobalUse::WRITE | GlobalUse::QUERY
+                 }
++                crate::AddressSpace::WorkGroup => {
++                    if ep.stage == crate::ShaderStage::Compute {
++                        GlobalUse::READ | GlobalUse::WRITE | GlobalUse::QUERY
++                    } else {
++                        GlobalUse::empty()
++                    }
++                }
+                 crate::AddressSpace::TaskPayload => {
+                     GlobalUse::READ
+                         | GlobalUse::QUERY
+@@ -1483,7 +1580,7 @@ impl super::Validator {
                              GlobalUse::empty()
                          }
                  }
