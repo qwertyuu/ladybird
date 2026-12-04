@@ -25,7 +25,7 @@ index 2426827ef4..890ea39b14 100644
  env_logger = { version = "0.11", git = "https://github.com/rust-cli/env_logger.git", rev = "d550741" }
  libtest-mimic = { version = "0.8", git = "https://github.com/cwfitzgerald/libtest-mimic.git", rev = "9979b3c" }
 diff --git a/cts_runner/fail.lst b/cts_runner/fail.lst
-index 112eba6a5a..04d3acda06 100644
+index 112eba6a5a..abb384335e 100644
 --- a/cts_runner/fail.lst
 +++ b/cts_runner/fail.lst
 @@ -16,18 +16,11 @@ webgpu:api,operation,rendering,3d_texture_slices:* // https://github.com/gfx-rs/
@@ -48,13 +48,13 @@ index 112eba6a5a..04d3acda06 100644
  webgpu:api,validation,createView:texture_state:* // 0%, https://github.com/gfx-rs/wgpu/issues/7881
  webgpu:api,validation,encoding,cmds,copyTextureToTexture:copy_ranges:* // ***, https://github.com/gfx-rs/wgpu/issues/8118
  webgpu:api,validation,encoding,cmds,debug:* // 92%, https://github.com/gfx-rs/wgpu/issues/8039
-@@ -38,29 +31,17 @@ webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoder
+@@ -38,29 +31,16 @@ webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoder
  webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoderType="render%20pass";state="destroyed";* // https://github.com/gfx-rs/wgpu/issues/7881
  webgpu:api,validation,encoding,cmds,setBindGroup:u32array_start_and_length:* // deno unwrap
  webgpu:api,validation,encoding,cmds,setImmediates:* // 0%, feature not implemented
 -webgpu:api,validation,encoding,createRenderBundleEncoder:* // 26%, empty attachments, format compatibility
  webgpu:api,validation,encoding,encoder_open_state:* // https://github.com/gfx-rs/wgpu/issues/7857
- webgpu:api,validation,encoding,queries,resolveQuerySet:* // 93%, https://github.com/gfx-rs/wgpu/issues/7881
+-webgpu:api,validation,encoding,queries,resolveQuerySet:* // 93%, https://github.com/gfx-rs/wgpu/issues/7881
 -webgpu:api,validation,encoding,render_bundle:* // 81%, readonly flag normalization mismatch
  webgpu:api,validation,image_copy,buffer_texture_copies:* // https://github.com/gfx-rs/wgpu/issues/7946
  webgpu:api,validation,layout_shader_compat:pipeline_layout_shader_exact_match:* // dx12, https://bugzilla.mozilla.org/show_bug.cgi?id=2017725
@@ -79,7 +79,7 @@ index 112eba6a5a..04d3acda06 100644
  webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_contained_in_stride:* // fails on metal in CI https://github.com/gfx-rs/wgpu/issues/8312
  webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_offset_alignment:* // fails on metal in CI
  webgpu:api,validation,resource_usages,texture,in_pass_encoder:subresources_and_binding_types_combination_for_color:* // 92%, https://github.com/gfx-rs/wgpu/issues/3126
-@@ -70,113 +51,3 @@ webgpu:api,validation,texture,destroy:submit_a_destroyed_texture_as_attachment:*
+@@ -70,113 +50,3 @@ webgpu:api,validation,texture,destroy:submit_a_destroyed_texture_as_attachment:*
  
  webgpu:shader,execution,expression,call,builtin,atan2:f16:* // dx12, fails with dxc, passes with fxc, https://github.com/gfx-rs/wgpu/issues/9179
  
@@ -194,7 +194,7 @@ index 112eba6a5a..04d3acda06 100644
 -webgpu:shader,validation,types,* // 95%, texture_external not supported (2 tests), atomic validation gaps (8 tests), pointer validation gaps (5 tests), 16-bit normalized storage texture formats (36 tests)
 -webgpu:shader,validation,uniformity,* // 21%, https://github.com/gfx-rs/wgpu/issues/4369
 diff --git a/cts_runner/test.lst b/cts_runner/test.lst
-index 331532250d..c0164a74d4 100644
+index 331532250d..865cee96c8 100644
 --- a/cts_runner/test.lst
 +++ b/cts_runner/test.lst
 @@ -58,6 +58,7 @@ webgpu:api,operation,vertex_state,correctness:setVertexBuffer_offset_and_attribu
@@ -239,15 +239,16 @@ index 331532250d..c0164a74d4 100644
  webgpu:api,validation,encoding,encoder_open_state:compute_pass_commands:*
  webgpu:api,validation,encoding,encoder_open_state:non_pass_commands:*
  //FAIL: webgpu:api,validation,encoding,encoder_open_state:render_bundle_commands:*
-@@ -181,6 +189,7 @@ webgpu:api,validation,encoding,programmable,pipeline_bind_group_compat:*
+@@ -181,6 +189,8 @@ webgpu:api,validation,encoding,programmable,pipeline_bind_group_compat:*
  webgpu:api,validation,encoding,queries,begin_end:nesting:*
  webgpu:api,validation,encoding,queries,begin_end:occlusion_query,*
  webgpu:api,validation,encoding,queries,general:occlusion_query,*
++webgpu:api,validation,encoding,queries,resolveQuerySet:*
 +webgpu:api,validation,encoding,render_bundle:*
  webgpu:api,validation,error_scope:*
  webgpu:api,validation,getBindGroupLayout:*
  webgpu:api,validation,image_copy,buffer_related:*
-@@ -218,6 +227,7 @@ webgpu:api,validation,image_copy,layout_related:required_bytes_in_copy:*
+@@ -218,6 +228,7 @@ webgpu:api,validation,image_copy,layout_related:required_bytes_in_copy:*
  webgpu:api,validation,image_copy,layout_related:rows_per_image_alignment:*
  webgpu:api,validation,image_copy,texture_related:*
  fails-if(dx12) webgpu:api,validation,layout_shader_compat:pipeline_layout_shader_exact_match:*
@@ -255,7 +256,7 @@ index 331532250d..c0164a74d4 100644
  webgpu:api,validation,query_set,destroy:*
  webgpu:api,validation,queue,buffer_mapped:copyBufferToBuffer:*
  webgpu:api,validation,queue,buffer_mapped:copyBufferToTexture:*
-@@ -228,6 +238,7 @@ fails-if(vulkan) webgpu:api,validation,queue,buffer_mapped:writeBuffer:*
+@@ -228,6 +239,7 @@ fails-if(vulkan) webgpu:api,validation,queue,buffer_mapped:writeBuffer:*
  webgpu:api,validation,queue,submit:command_buffer,*
  webgpu:api,validation,queue,writeBuffer:buffer_state:*
  webgpu:api,validation,queue,writeBuffer:buffer,device_mismatch:*
@@ -263,7 +264,7 @@ index 331532250d..c0164a74d4 100644
  webgpu:api,validation,queue,writeBuffer:usages:*
  webgpu:api,validation,queue,writeTexture:*
  webgpu:api,validation,render_pass,attachment_compatibility:render_pass_and_bundle,*
-@@ -235,11 +246,12 @@ webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle
+@@ -235,11 +247,12 @@ webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle
  webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle_and_pipeline,color_format:*
  webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle_and_pipeline,color_sparse:*
  webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle_and_pipeline,depth_format:*
@@ -277,7 +278,7 @@ index 331532250d..c0164a74d4 100644
  webgpu:api,validation,render_pass,render_pass_descriptor:depth_stencil_attachment,sample_counts_mismatch:*
  webgpu:api,validation,render_pass,render_pass_descriptor:occlusionQuerySet,query_set_type:*
  webgpu:api,validation,render_pass,render_pass_descriptor:resolveTarget,*
-@@ -251,6 +263,8 @@ webgpu:api,validation,render_pipeline,float32_blendable:*
+@@ -251,6 +264,8 @@ webgpu:api,validation,render_pipeline,float32_blendable:*
  webgpu:api,validation,render_pipeline,fragment_state:color_target_exists:*
  webgpu:api,validation,render_pipeline,fragment_state:dual_source_blending,*
  webgpu:api,validation,render_pipeline,fragment_state:limits,*
@@ -286,7 +287,7 @@ index 331532250d..c0164a74d4 100644
  webgpu:api,validation,render_pipeline,fragment_state:targets_blend:*
  webgpu:api,validation,render_pipeline,fragment_state:targets_format_filterable:*
  webgpu:api,validation,render_pipeline,fragment_state:targets_format_is_color_format:*
-@@ -264,11 +278,19 @@ fails-if(vulkan) webgpu:api,validation,render_pipeline,misc:external_texture:*
+@@ -264,11 +279,19 @@ fails-if(vulkan) webgpu:api,validation,render_pipeline,misc:external_texture:*
  webgpu:api,validation,render_pipeline,misc:no_attachment:*
  webgpu:api,validation,render_pipeline,misc:pipeline_layout,device_mismatch:*
  webgpu:api,validation,render_pipeline,misc:vertex_state_only:*
@@ -306,7 +307,7 @@ index 331532250d..c0164a74d4 100644
  fails-if(metal) webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_contained_in_stride:*
  fails-if(metal) webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_offset_alignment:*
  webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_shaderLocation_limit:*
-@@ -347,118 +369,8 @@ webgpu:shader,execution,shader_io,fragment_builtins:subgroup_invocation_id:*
+@@ -347,118 +370,8 @@ webgpu:shader,execution,shader_io,fragment_builtins:subgroup_invocation_id:*
  webgpu:shader,execution,shader_io,fragment_builtins:subgroup_size:*
  webgpu:shader,execution,statement,compound:*
  
@@ -1401,6 +1402,21 @@ index 11890c6e08..c45a310af9 100644
 +  #[webidl(default = 0)]
 +  pub immediate_size: u32,
  }
+diff --git a/deno_webgpu/query_set.rs b/deno_webgpu/query_set.rs
+index 5b5e7dd8f1..2e2827f57f 100644
+--- a/deno_webgpu/query_set.rs
++++ b/deno_webgpu/query_set.rs
+@@ -55,9 +55,7 @@ impl GPUQuerySet {
+   #[fast]
+   #[undefined]
+   fn destroy(&self) -> Result<(), JsErrorBox> {
+-    // TODO(https://github.com/gfx-rs/wgpu/issues/6495): Destroy the query
+-    // set. Until that is supported, it is okay to do nothing here, the
+-    // query set will be garbage collected and dropped eventually.
++    self.instance.query_set_destroy(self.id);
+     Ok(())
+   }
+ 
 diff --git a/deno_webgpu/queue.rs b/deno_webgpu/queue.rs
 index dee47927f4..eae52dd643 100644
 --- a/deno_webgpu/queue.rs
@@ -58792,7 +58808,7 @@ index 67ba4ba6db..a0d07100ee 100644
      Ok(())
  }
 diff --git a/wgpu-core/src/command/query.rs b/wgpu-core/src/command/query.rs
-index b9a69e9b7a..e666630611 100644
+index b9a69e9b7a..106d25e658 100644
 --- a/wgpu-core/src/command/query.rs
 +++ b/wgpu-core/src/command/query.rs
 @@ -1,8 +1,9 @@
@@ -58855,7 +58871,32 @@ index b9a69e9b7a..e666630611 100644
  #[derive(Debug)]
  pub(crate) struct QueryResetMap {
      map: FastHashMap<TrackerIndex, (Vec<bool>, Arc<QuerySet>)>,
-@@ -243,6 +286,7 @@ impl QuerySet {
+@@ -130,6 +173,8 @@ impl WebGpuError for QueryError {
+ pub enum QueryUseError {
+     #[error(transparent)]
+     Device(#[from] DeviceError),
++    #[error(transparent)]
++    DestroyedResource(#[from] DestroyedResourceError),
+     #[error("Query {query_index} is out of bounds for a query set of size {query_set_size}")]
+     OutOfBounds {
+         query_index: u32,
+@@ -157,6 +202,7 @@ impl WebGpuError for QueryUseError {
+     fn webgpu_error_type(&self) -> ErrorType {
+         match self {
+             Self::Device(e) => e.webgpu_error_type(),
++            Self::DestroyedResource(e) => e.webgpu_error_type(),
+             Self::OutOfBounds { .. }
+             | Self::UsedTwiceInsideRenderpass { .. }
+             | Self::AlreadyStarted { .. }
+@@ -210,6 +256,7 @@ impl QuerySet {
+         query_index: u32,
+         reset_state: Option<&mut QueryResetMap>,
+     ) -> Result<(), QueryUseError> {
++        self.check_destroyed()?;
+         // NOTE: Further code assumes the index is good, so do this first.
+         if query_index >= self.desc.count {
+             return Err(QueryUseError::OutOfBounds {
+@@ -243,6 +290,7 @@ impl QuerySet {
          raw_encoder: &mut dyn hal::DynCommandEncoder,
          query_index: u32,
          reset_state: Option<&mut QueryResetMap>,
@@ -58863,7 +58904,7 @@ index b9a69e9b7a..e666630611 100644
      ) -> Result<(), QueryUseError> {
          let needs_reset = reset_state.is_none();
          self.validate_query(SimplifiedQueryType::Timestamp, query_index, reset_state)?;
-@@ -255,6 +299,8 @@ impl QuerySet {
+@@ -255,6 +303,8 @@ impl QuerySet {
              raw_encoder.write_timestamp(self.raw(), query_index);
          }
  
@@ -58872,7 +58913,7 @@ index b9a69e9b7a..e666630611 100644
          Ok(())
      }
  }
-@@ -294,9 +340,11 @@ pub(super) fn validate_and_begin_occlusion_query(
+@@ -294,9 +344,11 @@ pub(super) fn validate_and_begin_occlusion_query(
  pub(super) fn end_occlusion_query(
      raw_encoder: &mut dyn hal::DynCommandEncoder,
      active_query: &mut Option<(Arc<QuerySet>, u32)>,
@@ -58884,7 +58925,7 @@ index b9a69e9b7a..e666630611 100644
          Ok(())
      } else {
          Err(QueryUseError::AlreadyStopped)
-@@ -345,9 +393,11 @@ pub(super) fn validate_and_begin_pipeline_statistics_query(
+@@ -345,9 +397,11 @@ pub(super) fn validate_and_begin_pipeline_statistics_query(
  pub(super) fn end_pipeline_statistics_query(
      raw_encoder: &mut dyn hal::DynCommandEncoder,
      active_query: &mut Option<(Arc<QuerySet>, u32)>,
@@ -58896,7 +58937,7 @@ index b9a69e9b7a..e666630611 100644
          Ok(())
      } else {
          Err(QueryUseError::AlreadyStopped)
-@@ -411,7 +461,12 @@ pub(super) fn write_timestamp(
+@@ -411,7 +465,12 @@ pub(super) fn write_timestamp(
  
      query_set.same_device(state.device)?;
  
@@ -58910,7 +58951,7 @@ index b9a69e9b7a..e666630611 100644
  
      state.tracker.query_sets.insert_single(query_set);
  
-@@ -419,7 +474,7 @@ pub(super) fn write_timestamp(
+@@ -419,7 +478,7 @@ pub(super) fn write_timestamp(
  }
  
  pub(super) fn resolve_query_set(
@@ -58919,7 +58960,15 @@ index b9a69e9b7a..e666630611 100644
      query_set: Arc<QuerySet>,
      start_query: u32,
      query_count: u32,
-@@ -482,7 +537,8 @@ pub(super) fn resolve_query_set(
+@@ -431,6 +490,7 @@ pub(super) fn resolve_query_set(
+     }
+ 
+     query_set.same_device(state.device)?;
++    query_set.check_destroyed()?;
+     dst_buffer.same_device(state.device)?;
+ 
+     dst_buffer.check_destroyed(state.snatch_guard)?;
+@@ -482,7 +542,8 @@ pub(super) fn resolve_query_set(
              bytes_used,
          })?;
  
@@ -58929,7 +58978,7 @@ index b9a69e9b7a..e666630611 100644
      state
          .buffer_memory_init_actions
          .extend(dst_buffer.initialization_status.read().create_action(
-@@ -491,23 +547,47 @@ pub(super) fn resolve_query_set(
+@@ -491,23 +552,47 @@ pub(super) fn resolve_query_set(
              MemoryInitKind::ImplicitlyInitialized,
          ));
  
@@ -58987,7 +59036,7 @@ index b9a69e9b7a..e666630611 100644
              &mut state.tracker.buffers,
              dst_buffer
                  .timestamp_normalization_bind_group
-@@ -519,7 +599,5 @@ pub(super) fn resolve_query_set(
+@@ -519,7 +604,5 @@ pub(super) fn resolve_query_set(
          );
      }
  
@@ -59448,7 +59497,7 @@ index a9208a76b9..7d4a8e2f0a 100644
          kind: init_kind,
      };
 diff --git a/wgpu-core/src/device/global.rs b/wgpu-core/src/device/global.rs
-index 4c76fa6d06..1d1578b38f 100644
+index 4c76fa6d06..afa06834b3 100644
 --- a/wgpu-core/src/device/global.rs
 +++ b/wgpu-core/src/device/global.rs
 @@ -998,6 +998,7 @@ impl Global {
@@ -59490,7 +59539,45 @@ index 4c76fa6d06..1d1578b38f 100644
              Ok(encoder) => (encoder, None),
              Err(e) => (command::RenderBundleEncoder::dummy(device_id), Some(e)),
          };
-@@ -2076,7 +2083,15 @@ impl Global {
+@@ -1308,6 +1315,21 @@ impl Global {
+         (id, Some(error))
+     }
+ 
++    pub fn query_set_destroy(&self, query_set_id: id::QuerySetId) {
++        profiling::scope!("QuerySet::destroy");
++        api_log!("QuerySet::destroy {query_set_id:?}");
++
++        let Ok(query_set) = self.hub.query_sets.get(query_set_id).get() else {
++            return;
++        };
++        if query_set.destroy() {
++            #[cfg(feature = "trace")]
++            if let Some(trace) = query_set.device.trace.lock().as_mut() {
++                trace.add(trace::Action::DestroyQuerySet(query_set.to_trace()));
++            }
++        }
++    }
++
+     pub fn query_set_drop(&self, query_set_id: id::QuerySetId) {
+         profiling::scope!("QuerySet::drop");
+         api_log!("QuerySet::drop {query_set_id:?}");
+@@ -1316,10 +1338,12 @@ impl Global {
+ 
+         let _query_set = hub.query_sets.remove(query_set_id);
+ 
+-        #[cfg(feature = "trace")]
+         if let Ok(query_set) = _query_set.get() {
+-            if let Some(trace) = query_set.device.trace.lock().as_mut() {
+-                trace.add(trace::Action::DestroyQuerySet(query_set.to_trace()));
++            if query_set.destroy() {
++                #[cfg(feature = "trace")]
++                if let Some(trace) = query_set.device.trace.lock().as_mut() {
++                    trace.add(trace::Action::DestroyQuerySet(query_set.to_trace()));
++                }
+             }
+         }
+     }
+@@ -2076,7 +2100,15 @@ impl Global {
          let hub = &self.hub;
  
          let map_result = match hub.buffers.get(buffer_id).get() {
@@ -59595,7 +59682,7 @@ index 30008354fe..c3545b0495 100644
                          if let Err(e) = baked.encoder.open_pass(hal_label(
                              Some("(wgpu internal) Transit"),
 diff --git a/wgpu-core/src/device/resource.rs b/wgpu-core/src/device/resource.rs
-index e6f0a929ae..95624bf05a 100644
+index e6f0a929ae..3b68d2f8e1 100644
 --- a/wgpu-core/src/device/resource.rs
 +++ b/wgpu-core/src/device/resource.rs
 @@ -1500,6 +1500,17 @@ impl Device {
@@ -59989,7 +60076,7 @@ index e6f0a929ae..95624bf05a 100644
          if desc.count > wgt::QUERY_SET_MAX_QUERIES {
              return Err(Error::TooManyQueries {
                  count: desc.count,
-@@ -4940,6 +5088,10 @@ impl Device {
+@@ -4940,6 +5088,11 @@ impl Device {
              label: desc.label.to_string(),
              tracking_data: TrackingData::new(self.tracker_indices.query_sets.clone()),
              desc: desc.map_label(|_| ()),
@@ -59997,6 +60084,7 @@ index e6f0a929ae..95624bf05a 100644
 +                rank::QUERY_SET_INITIALIZED_SLOTS,
 +                bit_vec::BitVec::from_elem(desc.count as usize, false),
 +            ),
++            destroyed: AtomicBool::new(false),
          };
  
          let query_set = Arc::new(query_set);
@@ -60358,10 +60446,18 @@ index a9d3ad0a8e..716df54f6e 100644
              last_stride: 0,
              mode: wgt::VertexStepMode::Vertex,
 diff --git a/wgpu-core/src/resource.rs b/wgpu-core/src/resource.rs
-index e609b9686a..3de4473577 100644
+index e609b9686a..41467383a4 100644
 --- a/wgpu-core/src/resource.rs
 +++ b/wgpu-core/src/resource.rs
-@@ -1610,6 +1610,8 @@ pub enum CreateTextureError {
+@@ -6,6 +6,7 @@ use core::{
+     num::NonZeroU64,
+     ops::Range,
+     ptr::NonNull,
++    sync::atomic::{AtomicBool, Ordering},
+ };
+ use smallvec::SmallVec;
+ use thiserror::Error;
+@@ -1610,6 +1611,8 @@ pub enum CreateTextureError {
      InvalidUsage(wgt::TextureUsages),
      #[error("Texture usage {0:?} is not compatible with texture usage {1:?}")]
      IncompatibleUsage(wgt::TextureUsages, wgt::TextureUsages),
@@ -60370,7 +60466,7 @@ index e609b9686a..3de4473577 100644
      #[error(transparent)]
      InvalidDimension(#[from] TextureDimensionError),
      #[error("Depth texture ({1:?}) can't be created as {0:?}")]
-@@ -1666,6 +1668,7 @@ impl WebGpuError for CreateTextureError {
+@@ -1666,6 +1669,7 @@ impl WebGpuError for CreateTextureError {
  
              Self::InvalidUsage(_)
              | Self::IncompatibleUsage(_, _)
@@ -60378,7 +60474,7 @@ index e609b9686a..3de4473577 100644
              | Self::InvalidDepthDimension(_, _)
              | Self::InvalidCompressedDimension(_, _)
              | Self::InvalidMipLevelCount { .. }
-@@ -2136,8 +2139,6 @@ impl WebGpuError for CreateSamplerError {
+@@ -2136,8 +2140,6 @@ impl WebGpuError for CreateSamplerError {
  pub enum CreateQuerySetError {
      #[error(transparent)]
      Device(#[from] DeviceError),
@@ -60387,7 +60483,7 @@ index e609b9686a..3de4473577 100644
      #[error("{count} is too many queries for a single QuerySet. QuerySets cannot be made more than {maximum} queries.")]
      TooManyQueries { count: u32, maximum: u32 },
      #[error(transparent)]
-@@ -2150,7 +2151,7 @@ impl WebGpuError for CreateQuerySetError {
+@@ -2150,7 +2152,7 @@ impl WebGpuError for CreateQuerySetError {
              Self::Device(e) => e.webgpu_error_type(),
              Self::MissingFeatures(e) => e.webgpu_error_type(),
  
@@ -60396,14 +60492,34 @@ index e609b9686a..3de4473577 100644
          }
      }
  }
-@@ -2165,6 +2166,7 @@ pub struct QuerySet {
+@@ -2165,6 +2167,8 @@ pub struct QuerySet {
      pub(crate) label: String,
      pub(crate) tracking_data: TrackingData,
      pub(crate) desc: wgt::QuerySetDescriptor<()>,
 +    pub(crate) initialized_slots: Mutex<bit_vec::BitVec>,
++    pub(crate) destroyed: AtomicBool,
  }
  
  impl Drop for QuerySet {
+@@ -2188,6 +2192,18 @@ impl QuerySet {
+     pub(crate) fn raw(&self) -> &dyn hal::DynQuerySet {
+         self.raw.as_ref()
+     }
++
++    pub(crate) fn destroy(&self) -> bool {
++        !self.destroyed.swap(true, Ordering::AcqRel)
++    }
++
++    pub(crate) fn check_destroyed(&self) -> Result<(), DestroyedResourceError> {
++        if self.destroyed.load(Ordering::Acquire) {
++            Err(DestroyedResourceError(self.error_ident()))
++        } else {
++            Ok(())
++        }
++    }
+ }
+ 
+ pub type BlasDescriptor<'a> = wgt::CreateBlasDescriptor<Label<'a>>;
 diff --git a/wgpu-core/src/validation.rs b/wgpu-core/src/validation.rs
 index ff467be6ea..58b61822a4 100644
 --- a/wgpu-core/src/validation.rs
@@ -61387,8 +61503,24 @@ index 673f017952..3c16bb6d71 100644
      }
  }
  
+diff --git a/wgpu/src/api/query_set.rs b/wgpu/src/api/query_set.rs
+index 70bd0fad26..33b3b796ed 100644
+--- a/wgpu/src/api/query_set.rs
++++ b/wgpu/src/api/query_set.rs
+@@ -33,6 +33,11 @@ static_assertions::assert_impl_all!(QuerySet: Send, Sync);
+ crate::cmp::impl_eq_ord_hash_proxy!(QuerySet => .inner);
+ 
+ impl QuerySet {
++    /// Destroy the associated native resources as soon as possible.
++    pub fn destroy(&self) {
++        self.inner.destroy();
++    }
++
+     #[cfg(custom)]
+     /// Returns custom implementation of QuerySet (if custom backend and is internally T)
+     pub fn as_custom<T: custom::QuerySetInterface>(&self) -> Option<&T> {
 diff --git a/wgpu/src/backend/webgpu.rs b/wgpu/src/backend/webgpu.rs
-index 4796bdb7e4..062214cf3f 100644
+index 4796bdb7e4..ef25c1e6bd 100644
 --- a/wgpu/src/backend/webgpu.rs
 +++ b/wgpu/src/backend/webgpu.rs
 @@ -547,6 +547,7 @@ fn map_vertex_format(format: wgt::VertexFormat) -> webgpu_sys::GpuVertexFormat {
@@ -61427,6 +61559,19 @@ index 4796bdb7e4..062214cf3f 100644
                      _ => None,
                  })
                  .for_each(|wlf| {
+@@ -2915,7 +2921,11 @@ impl Drop for WebTlas {
+     }
+ }
+ 
+-impl dispatch::QuerySetInterface for WebQuerySet {}
++impl dispatch::QuerySetInterface for WebQuerySet {
++    fn destroy(&self) {
++        self.inner.destroy();
++    }
++}
+ impl Drop for WebQuerySet {
+     fn drop(&mut self) {
+         // no-op
 diff --git a/wgpu/src/backend/webgpu/webgpu_sys/gen_GpuVertexFormat.rs b/wgpu/src/backend/webgpu/webgpu_sys/gen_GpuVertexFormat.rs
 index 167c67a606..3dae6ca060 100644
 --- a/wgpu/src/backend/webgpu/webgpu_sys/gen_GpuVertexFormat.rs
@@ -61438,7 +61583,7 @@ index 167c67a606..3dae6ca060 100644
 +    Snorm1010102 = "snorm10-10-10-2",
  }
 diff --git a/wgpu/src/backend/wgpu_core.rs b/wgpu/src/backend/wgpu_core.rs
-index 612a226712..4424a526b3 100644
+index 612a226712..4291486f0f 100644
 --- a/wgpu/src/backend/wgpu_core.rs
 +++ b/wgpu/src/backend/wgpu_core.rs
 @@ -902,6 +902,19 @@ impl dispatch::InstanceInterface for ContextWgpuCore {
@@ -61489,7 +61634,20 @@ index 612a226712..4424a526b3 100644
  
          CoreRenderBundleEncoder {
              context: self.context.clone(),
-@@ -3190,7 +3207,7 @@ impl dispatch::RenderPassInterface for CoreRenderPass {
+@@ -2367,7 +2384,11 @@ impl Drop for CoreTlas {
+     }
+ }
+ 
+-impl dispatch::QuerySetInterface for CoreQuerySet {}
++impl dispatch::QuerySetInterface for CoreQuerySet {
++    fn destroy(&self) {
++        self.context.0.query_set_destroy(self.id);
++    }
++}
+ 
+ impl Drop for CoreQuerySet {
+     fn drop(&mut self) {
+@@ -3190,7 +3211,7 @@ impl dispatch::RenderPassInterface for CoreRenderPass {
          if let Err(cause) = self.context.0.render_pass_set_vertex_buffer(
              &mut self.pass,
              slot,
@@ -61498,7 +61656,7 @@ index 612a226712..4424a526b3 100644
              offset,
              size,
          ) {
-@@ -3772,7 +3789,7 @@ impl dispatch::RenderBundleEncoderInterface for CoreRenderBundleEncoder {
+@@ -3772,7 +3793,7 @@ impl dispatch::RenderBundleEncoderInterface for CoreRenderBundleEncoder {
      ) {
          let buffer = buffer.as_core();
  
@@ -61507,6 +61665,31 @@ index 612a226712..4424a526b3 100644
      }
  
      fn set_immediates(&mut self, offset: u32, data: &[u8]) {
+diff --git a/wgpu/src/dispatch.rs b/wgpu/src/dispatch.rs
+index d2b2366ed0..1110221411 100644
+--- a/wgpu/src/dispatch.rs
++++ b/wgpu/src/dispatch.rs
+@@ -297,7 +297,9 @@ pub trait BlasInterface: CommonTraits {
+     fn ready_for_compaction(&self) -> bool;
+ }
+ pub trait TlasInterface: CommonTraits {}
+-pub trait QuerySetInterface: CommonTraits {}
++pub trait QuerySetInterface: CommonTraits {
++    fn destroy(&self);
++}
+ pub trait PipelineLayoutInterface: CommonTraits {}
+ pub trait RenderPipelineInterface: CommonTraits {
+     fn get_bind_group_layout(&self, index: u32) -> DispatchBindGroupLayout;
+diff --git a/wgpu/src/lib.rs b/wgpu/src/lib.rs
+index 346205026e..6adf3acc2a 100644
+--- a/wgpu/src/lib.rs
++++ b/wgpu/src/lib.rs
+@@ -1,3 +1,5 @@
++#![recursion_limit = "256"]
++
+ //! `wgpu` is a cross-platform, safe, pure-Rust graphics API. It runs natively on
+ //! Vulkan, Metal, D3D12, and OpenGL; and on top of WebGL2 and WebGPU on wasm.
+ //!
 diff --git a/xtask/src/cts.rs b/xtask/src/cts.rs
 index f24e78239d..30a715282d 100644
 --- a/xtask/src/cts.rs
