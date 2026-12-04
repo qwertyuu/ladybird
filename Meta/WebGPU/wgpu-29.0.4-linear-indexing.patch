@@ -2102,7 +2102,7 @@ index 5b5e7dd8f1..2e2827f57f 100644
    }
  
 diff --git a/deno_webgpu/queue.rs b/deno_webgpu/queue.rs
-index dee47927f4..162c212acf 100644
+index dee47927f4..b9836b55d1 100644
 --- a/deno_webgpu/queue.rs
 +++ b/deno_webgpu/queue.rs
 @@ -7,6 +7,7 @@ use std::time::Duration;
@@ -2113,7 +2113,7 @@ index dee47927f4..162c212acf 100644
  use deno_core::GarbageCollected;
  use deno_core::WebIDL;
  use deno_error::JsErrorBox;
-@@ -20,6 +21,111 @@ use crate::webidl::GPUExtent3D;
+@@ -20,6 +21,104 @@ use crate::webidl::GPUExtent3D;
  use crate::webidl::GPUOrigin3D;
  use crate::Instance;
  
@@ -2187,10 +2187,7 @@ index dee47927f4..162c212acf 100644
 +    .and_then(|offset| offset.checked_mul(element_size))
 +    .filter(|offset| *offset <= source.len())
 +    .ok_or_else(|| {
-+      JsErrorBox::new(
-+        "DOMExceptionOperationError",
-+        "setImmediates dataOffset is out of range",
-+      )
++    JsErrorBox::range_error("setImmediates dataOffset is out of range")
 +    })?;
 +  let end = match data_size {
 +    Some(size) => usize::try_from(size)
@@ -2201,16 +2198,12 @@ index dee47927f4..162c212acf 100644
 +  }
 +  .filter(|end| *end <= source.len())
 +  .ok_or_else(|| {
-+    JsErrorBox::new(
-+      "DOMExceptionOperationError",
-+      "setImmediates dataSize is out of range",
-+    )
++    JsErrorBox::range_error("setImmediates dataSize is out of range")
 +  })?;
 +
 +  let data = source[data_offset..end].to_vec();
 +  if data.len() % 4 != 0 {
-+    return Err(JsErrorBox::new(
-+      "DOMExceptionOperationError",
++    return Err(JsErrorBox::range_error(
 +      "setImmediates data size must be a multiple of 4 bytes",
 +    ));
 +  }
@@ -2225,7 +2218,7 @@ index dee47927f4..162c212acf 100644
  pub struct GPUQueue {
    pub instance: Instance,
    pub error_handler: super::error::ErrorHandler,
-@@ -87,9 +193,14 @@ impl GPUQueue {
+@@ -87,9 +186,14 @@ impl GPUQueue {
    #[async_method]
    async fn on_submitted_work_done(&self) -> Result<(), JsErrorBox> {
      let (sender, receiver) = oneshot::channel::<()>();
@@ -2241,7 +2234,7 @@ index dee47927f4..162c212acf 100644
      });
  
      self
-@@ -98,13 +209,21 @@ impl GPUQueue {
+@@ -98,13 +202,21 @@ impl GPUQueue {
  
      let done = Rc::new(RefCell::new(false));
      let done_ = done.clone();
@@ -2267,7 +2260,7 @@ index dee47927f4..162c212acf 100644
          }
          tokio::time::sleep(Duration::from_millis(10)).await;
        }
-@@ -120,45 +239,161 @@ impl GPUQueue {
+@@ -120,45 +232,161 @@ impl GPUQueue {
        Ok::<(), JsErrorBox>(())
      };
  
@@ -2439,7 +2432,7 @@ index dee47927f4..162c212acf 100644
      let destination = wgpu_types::TexelCopyTextureInfo {
        texture: destination.texture.id,
        mip_level: destination.mip_level,
-@@ -184,6 +419,7 @@ impl GPUQueue {
+@@ -184,6 +412,7 @@ impl GPUQueue {
        .err();
  
      self.error_handler.push_error(err);
