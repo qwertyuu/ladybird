@@ -25,10 +25,10 @@ index 2426827ef4..890ea39b14 100644
  env_logger = { version = "0.11", git = "https://github.com/rust-cli/env_logger.git", rev = "d550741" }
  libtest-mimic = { version = "0.8", git = "https://github.com/cwfitzgerald/libtest-mimic.git", rev = "9979b3c" }
 diff --git a/cts_runner/fail.lst b/cts_runner/fail.lst
-index 112eba6a5a..3415e2cbda 100644
+index 112eba6a5a..c013a27fa1 100644
 --- a/cts_runner/fail.lst
 +++ b/cts_runner/fail.lst
-@@ -16,19 +16,11 @@ webgpu:api,operation,rendering,3d_texture_slices:* // https://github.com/gfx-rs/
+@@ -16,51 +16,23 @@ webgpu:api,operation,rendering,3d_texture_slices:* // https://github.com/gfx-rs/
  
  webgpu:api,validation,buffer,create:new_usages,* // https://github.com/denoland/deno/issues/33846; possibly issues with wgpu extensions
  webgpu:api,validation,buffer,mapping:* // crash
@@ -37,10 +37,10 @@ index 112eba6a5a..3415e2cbda 100644
 -webgpu:api,validation,compute_pipeline:limits,workgroup_storage_size:* // 0%
 -webgpu:api,validation,compute_pipeline:overrides,workgroup_size,limits,workgroup_storage_size:* // 0%, missing workgroup storage size validation
 -webgpu:api,validation,compute_pipeline:overrides,workgroup_size,limits:* // 0%
+-webgpu:api,validation,createBindGroup:buffer,resource_state:* // 0%, https://github.com/gfx-rs/wgpu/issues/7881
 +webgpu:api,validation,capability_checks,limits,* // Remaining failures include maxColorAttachmentBytesPerSample cases using 4x rgba32uint.
- webgpu:api,validation,createBindGroup:buffer,resource_state:* // 0%, https://github.com/gfx-rs/wgpu/issues/7881
  webgpu:api,validation,createBindGroup:external_texture,* // 0%, no external external texture in deno
- webgpu:api,validation,createBindGroup:texture,resource_state:* // crash, https://github.com/gfx-rs/wgpu/issues/7881
+-webgpu:api,validation,createBindGroup:texture,resource_state:* // crash, https://github.com/gfx-rs/wgpu/issues/7881
  webgpu:api,validation,createBindGroupLayout:max_resources_per_stage,in_pipeline_layout:* // metal, https://github.com/gfx-rs/wgpu/issues/8173
 -webgpu:api,validation,createBindGroupLayout:visibility,VERTEX_shader_stage_buffer_type:* // 25%, writable storage buffers not allowed in VERTEX
 -webgpu:api,validation,createBindGroupLayout:visibility,VERTEX_shader_stage_storage_texture_access:* // 25%, write-access storage textures not allowed in VERTEX
@@ -49,8 +49,10 @@ index 112eba6a5a..3415e2cbda 100644
  webgpu:api,validation,encoding,cmds,copyTextureToTexture:copy_ranges:* // ***, https://github.com/gfx-rs/wgpu/issues/8118
  webgpu:api,validation,encoding,cmds,debug:* // 92%, https://github.com/gfx-rs/wgpu/issues/8039
  webgpu:api,validation,encoding,cmds,render,* // https://github.com/gfx-rs/wgpu/issues/7912
-@@ -38,29 +30,14 @@ webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoder
- webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoderType="render%20pass";state="destroyed";* // https://github.com/gfx-rs/wgpu/issues/7881
+ webgpu:api,validation,encoding,cmds,setBindGroup:dynamic_offsets_match_expectations_in_pass_encoder:* // deno unwrap
+-webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoderType="compute%20pass";state="destroyed";* // https://github.com/gfx-rs/wgpu/issues/7881
+-webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoderType="render%20bundle";state="destroyed";* // https://github.com/gfx-rs/wgpu/issues/7881
+-webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoderType="render%20pass";state="destroyed";* // https://github.com/gfx-rs/wgpu/issues/7881
  webgpu:api,validation,encoding,cmds,setBindGroup:u32array_start_and_length:* // deno unwrap
  webgpu:api,validation,encoding,cmds,setImmediates:* // 0%, feature not implemented
 -webgpu:api,validation,encoding,createRenderBundleEncoder:* // 26%, empty attachments, format compatibility
@@ -80,7 +82,7 @@ index 112eba6a5a..3415e2cbda 100644
  webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_contained_in_stride:* // fails on metal in CI https://github.com/gfx-rs/wgpu/issues/8312
  webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_offset_alignment:* // fails on metal in CI
  webgpu:api,validation,resource_usages,texture,in_pass_encoder:subresources_and_binding_types_combination_for_color:* // 92%, https://github.com/gfx-rs/wgpu/issues/3126
-@@ -70,113 +47,3 @@ webgpu:api,validation,texture,destroy:submit_a_destroyed_texture_as_attachment:*
+@@ -70,113 +42,3 @@ webgpu:api,validation,texture,destroy:submit_a_destroyed_texture_as_attachment:*
  
  webgpu:shader,execution,expression,call,builtin,atan2:f16:* // dx12, fails with dxc, passes with fxc, https://github.com/gfx-rs/wgpu/issues/9179
  
@@ -195,7 +197,7 @@ index 112eba6a5a..3415e2cbda 100644
 -webgpu:shader,validation,types,* // 95%, texture_external not supported (2 tests), atomic validation gaps (8 tests), pointer validation gaps (5 tests), 16-bit normalized storage texture formats (36 tests)
 -webgpu:shader,validation,uniformity,* // 21%, https://github.com/gfx-rs/wgpu/issues/4369
 diff --git a/cts_runner/test.lst b/cts_runner/test.lst
-index 331532250d..1d8be23a05 100644
+index 331532250d..1ad908a5bd 100644
 --- a/cts_runner/test.lst
 +++ b/cts_runner/test.lst
 @@ -58,6 +58,7 @@ webgpu:api,operation,vertex_state,correctness:setVertexBuffer_offset_and_attribu
@@ -222,7 +224,23 @@ index 331532250d..1d8be23a05 100644
  webgpu:api,validation,compute_pipeline:overrides,workgroup_size:*
  webgpu:api,validation,compute_pipeline:pipeline_layout,device_mismatch:*
  webgpu:api,validation,compute_pipeline:resource_compatibility:*
-@@ -114,6 +118,9 @@ webgpu:api,validation,createBindGroupLayout:maximum_binding_limit:*
+@@ -98,6 +102,7 @@ webgpu:api,validation,createBindGroup:buffer_offset_and_size_for_bind_groups_mat
+ webgpu:api,validation,createBindGroup:buffer,effective_buffer_binding_size:*
+ webgpu:api,validation,createBindGroup:buffer,resource_binding_size:*
+ webgpu:api,validation,createBindGroup:buffer,resource_offset:*
++webgpu:api,validation,createBindGroup:buffer,resource_state:*
+ webgpu:api,validation,createBindGroup:buffer,usage:*
+ webgpu:api,validation,createBindGroup:minBindingSize:*
+ webgpu:api,validation,createBindGroup:multisampled_validation:*
+@@ -106,6 +111,7 @@ webgpu:api,validation,createBindGroup:storage_texture,*
+ webgpu:api,validation,createBindGroup:texture_binding_must_have_correct_usage:*
+ webgpu:api,validation,createBindGroup:texture_must_have_correct_component_type:*
+ webgpu:api,validation,createBindGroup:texture_must_have_correct_dimension:*
++webgpu:api,validation,createBindGroup:texture,resource_state:*
+ webgpu:api,validation,createBindGroupLayout:duplicate_bindings:*
+ webgpu:api,validation,createBindGroupLayout:max_dynamic_buffers:*
+ webgpu:api,validation,createBindGroupLayout:max_resources_per_stage,in_bind_group_layout:*
+@@ -114,6 +120,9 @@ webgpu:api,validation,createBindGroupLayout:maximum_binding_limit:*
  webgpu:api,validation,createBindGroupLayout:multisampled_validation:*
  webgpu:api,validation,createBindGroupLayout:storage_texture,formats:*
  webgpu:api,validation,createBindGroupLayout:storage_texture,layout_dimension:*
@@ -232,7 +250,7 @@ index 331532250d..1d8be23a05 100644
  webgpu:api,validation,createPipelineLayout:*
  webgpu:api,validation,createSampler:*
  webgpu:api,validation,createTexture:*
-@@ -123,6 +130,7 @@ webgpu:api,validation,createView:cube_faces_square:*
+@@ -123,6 +132,7 @@ webgpu:api,validation,createView:cube_faces_square:*
  webgpu:api,validation,createView:dimension:*
  webgpu:api,validation,createView:format:*
  webgpu:api,validation,createView:mip_levels:*
@@ -240,15 +258,24 @@ index 331532250d..1d8be23a05 100644
  webgpu:api,validation,createView:texture_view_usage_with_view_format:*
  webgpu:api,validation,createView:texture_view_usage:*
  webgpu:api,validation,debugMarker:*
-@@ -171,6 +179,7 @@ webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoder
+@@ -165,12 +175,16 @@ webgpu:api,validation,encoding,cmds,render,state_tracking:vertex_buffers_inherit
+ webgpu:api,validation,encoding,cmds,setBindGroup:bind_group,device_mismatch:*
+ webgpu:api,validation,encoding,cmds,setBindGroup:buffer_dynamic_offsets:*
+ webgpu:api,validation,encoding,cmds,setBindGroup:dynamic_offsets_passed_but_not_expected:*
++webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoderType="compute%20pass";state="destroyed";*
+ webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoderType="compute%20pass";state="invalid";*
+ webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoderType="compute%20pass";state="valid";*
++webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoderType="render%20bundle";state="destroyed";*
+ webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoderType="render%20bundle";state="invalid";*
  webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoderType="render%20bundle";state="valid";*
++webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoderType="render%20pass";state="destroyed";*
  webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoderType="render%20pass";state="invalid";*
  webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoderType="render%20pass";state="valid";*
 +webgpu:api,validation,encoding,createRenderBundleEncoder:*
  webgpu:api,validation,encoding,encoder_open_state:compute_pass_commands:*
  webgpu:api,validation,encoding,encoder_open_state:non_pass_commands:*
  //FAIL: webgpu:api,validation,encoding,encoder_open_state:render_bundle_commands:*
-@@ -181,6 +190,8 @@ webgpu:api,validation,encoding,programmable,pipeline_bind_group_compat:*
+@@ -181,6 +195,8 @@ webgpu:api,validation,encoding,programmable,pipeline_bind_group_compat:*
  webgpu:api,validation,encoding,queries,begin_end:nesting:*
  webgpu:api,validation,encoding,queries,begin_end:occlusion_query,*
  webgpu:api,validation,encoding,queries,general:occlusion_query,*
@@ -257,7 +284,7 @@ index 331532250d..1d8be23a05 100644
  webgpu:api,validation,error_scope:*
  webgpu:api,validation,getBindGroupLayout:*
  webgpu:api,validation,image_copy,buffer_related:*
-@@ -218,6 +229,8 @@ webgpu:api,validation,image_copy,layout_related:required_bytes_in_copy:*
+@@ -218,6 +234,8 @@ webgpu:api,validation,image_copy,layout_related:required_bytes_in_copy:*
  webgpu:api,validation,image_copy,layout_related:rows_per_image_alignment:*
  webgpu:api,validation,image_copy,texture_related:*
  fails-if(dx12) webgpu:api,validation,layout_shader_compat:pipeline_layout_shader_exact_match:*
@@ -266,7 +293,7 @@ index 331532250d..1d8be23a05 100644
  webgpu:api,validation,query_set,destroy:*
  webgpu:api,validation,queue,buffer_mapped:copyBufferToBuffer:*
  webgpu:api,validation,queue,buffer_mapped:copyBufferToTexture:*
-@@ -225,9 +238,11 @@ webgpu:api,validation,queue,buffer_mapped:copyTextureToBuffer:*
+@@ -225,9 +243,11 @@ webgpu:api,validation,queue,buffer_mapped:copyTextureToBuffer:*
  webgpu:api,validation,queue,buffer_mapped:map_command_recording_order:*
  // `vulkan` failure: https://github.com/gfx-rs/wgpu/issues/????
  fails-if(vulkan) webgpu:api,validation,queue,buffer_mapped:writeBuffer:*
@@ -278,7 +305,7 @@ index 331532250d..1d8be23a05 100644
  webgpu:api,validation,queue,writeBuffer:usages:*
  webgpu:api,validation,queue,writeTexture:*
  webgpu:api,validation,render_pass,attachment_compatibility:render_pass_and_bundle,*
-@@ -235,11 +250,12 @@ webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle
+@@ -235,11 +255,12 @@ webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle
  webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle_and_pipeline,color_format:*
  webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle_and_pipeline,color_sparse:*
  webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle_and_pipeline,depth_format:*
@@ -292,7 +319,7 @@ index 331532250d..1d8be23a05 100644
  webgpu:api,validation,render_pass,render_pass_descriptor:depth_stencil_attachment,sample_counts_mismatch:*
  webgpu:api,validation,render_pass,render_pass_descriptor:occlusionQuerySet,query_set_type:*
  webgpu:api,validation,render_pass,render_pass_descriptor:resolveTarget,*
-@@ -251,6 +267,8 @@ webgpu:api,validation,render_pipeline,float32_blendable:*
+@@ -251,6 +272,8 @@ webgpu:api,validation,render_pipeline,float32_blendable:*
  webgpu:api,validation,render_pipeline,fragment_state:color_target_exists:*
  webgpu:api,validation,render_pipeline,fragment_state:dual_source_blending,*
  webgpu:api,validation,render_pipeline,fragment_state:limits,*
@@ -301,7 +328,7 @@ index 331532250d..1d8be23a05 100644
  webgpu:api,validation,render_pipeline,fragment_state:targets_blend:*
  webgpu:api,validation,render_pipeline,fragment_state:targets_format_filterable:*
  webgpu:api,validation,render_pipeline,fragment_state:targets_format_is_color_format:*
-@@ -264,11 +282,19 @@ fails-if(vulkan) webgpu:api,validation,render_pipeline,misc:external_texture:*
+@@ -264,11 +287,19 @@ fails-if(vulkan) webgpu:api,validation,render_pipeline,misc:external_texture:*
  webgpu:api,validation,render_pipeline,misc:no_attachment:*
  webgpu:api,validation,render_pipeline,misc:pipeline_layout,device_mismatch:*
  webgpu:api,validation,render_pipeline,misc:vertex_state_only:*
@@ -321,7 +348,7 @@ index 331532250d..1d8be23a05 100644
  fails-if(metal) webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_contained_in_stride:*
  fails-if(metal) webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_offset_alignment:*
  webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_shaderLocation_limit:*
-@@ -347,118 +373,8 @@ webgpu:shader,execution,shader_io,fragment_builtins:subgroup_invocation_id:*
+@@ -347,118 +378,8 @@ webgpu:shader,execution,shader_io,fragment_builtins:subgroup_invocation_id:*
  webgpu:shader,execution,shader_io,fragment_builtins:subgroup_size:*
  webgpu:shader,execution,statement,compound:*
  
@@ -2022,7 +2049,7 @@ index 24b4b11880..6080cf2376 100644
            default_view_id: Default::default(),
            label: "".to_string(),
 diff --git a/deno_webgpu/texture.rs b/deno_webgpu/texture.rs
-index a87a4c66cf..9f210917cc 100644
+index a87a4c66cf..8058f82cba 100644
 --- a/deno_webgpu/texture.rs
 +++ b/deno_webgpu/texture.rs
 @@ -43,6 +43,7 @@ pub(crate) struct GPUTextureDescriptor {
@@ -2033,7 +2060,23 @@ index a87a4c66cf..9f210917cc 100644
  
    pub id: wgpu_core::id::TextureId,
    pub default_view_id: OnceLock<wgpu_core::id::TextureViewId>,
-@@ -164,6 +165,34 @@ impl GPUTexture {
+@@ -65,15 +66,6 @@ impl GPUTexture {
+           .instance
+           .texture_create_view(self.id, &Default::default(), None);
+       if let Some(err) = err {
+-        use wgpu_types::error::WebGpuError;
+-        assert_ne!(
+-          err.webgpu_error_type(),
+-          wgpu_types::error::ErrorType::Validation,
+-          concat!(
+-            "getting default view for a texture ",
+-            "caused a validation error (!?)"
+-          )
+-        );
+         self.error_handler.push_error(Some(err));
+       }
+       id
+@@ -164,6 +156,34 @@ impl GPUTexture {
      &self,
      #[webidl] descriptor: GPUTextureViewDescriptor,
    ) -> Result<GPUTextureView, JsErrorBox> {
@@ -2068,7 +2111,7 @@ index a87a4c66cf..9f210917cc 100644
      let wgpu_descriptor = wgpu_core::resource::TextureViewDescriptor {
        label: crate::transform_label(descriptor.label.clone()),
        format: descriptor.format.map(Into::into),
-@@ -199,6 +228,7 @@ struct GPUTextureViewDescriptor {
+@@ -199,6 +219,7 @@ struct GPUTextureViewDescriptor {
    #[webidl(default = String::new())]
    label: String,
  
@@ -59715,7 +59758,7 @@ index 30008354fe..dc9c546ae1 100644
              profiling::scope!("textures");
              for texture in cmd_buf_data.trackers.textures.used_resources() {
 diff --git a/wgpu-core/src/device/resource.rs b/wgpu-core/src/device/resource.rs
-index e6f0a929ae..346264a71e 100644
+index e6f0a929ae..10b80e506c 100644
 --- a/wgpu-core/src/device/resource.rs
 +++ b/wgpu-core/src/device/resource.rs
 @@ -1500,6 +1500,17 @@ impl Device {
@@ -59887,7 +59930,169 @@ index e6f0a929ae..346264a71e 100644
              label: descriptor.label.to_string(),
          };
  
-@@ -3878,16 +3914,46 @@ impl Device {
+@@ -2851,8 +2887,9 @@ impl Device {
+         dynamic_binding_info: &mut Vec<binding_model::BindGroupDynamicBindingData>,
+         late_buffer_binding_sizes: &mut FastHashMap<u32, wgt::BufferSize>,
+         used: &mut BindGroupStates,
++        has_destroyed_resource: &mut bool,
+         snatch_guard: &'a SnatchGuard<'a>,
+-    ) -> Result<hal::BufferBinding<'a, dyn hal::DynBuffer>, CreateBindGroupError> {
++    ) -> Result<Option<hal::BufferBinding<'a, dyn hal::DynBuffer>>, CreateBindGroupError> {
+         use crate::binding_model::CreateBindGroupError as Error;
+ 
+         let (binding_ty, dynamic, min_size) = match decl.ty {
+@@ -2913,7 +2950,7 @@ impl Device {
+             // Requested zero size
+             Some(None) => return Err(CreateBindGroupError::BindingZeroSize(buffer.error_ident())),
+         };
+-        let (bb, bind_size) = buffer.binding(bb.offset, req_size, snatch_guard)?;
++        let bind_size = buffer.resolve_binding_size(bb.offset, req_size)?;
+ 
+         if matches!(binding_ty, wgt::BufferBindingType::Storage { .. })
+             && bind_size % u64::from(wgt::STORAGE_BINDING_SIZE_ALIGNMENT) != 0
+@@ -2978,7 +3015,15 @@ impl Device {
+             MemoryInitKind::NeedsInitializedMemory,
+         ));
+ 
+-        Ok(bb)
++        let raw_binding = buffer.raw(snatch_guard).map(|raw| {
++            // SAFETY: `resolve_binding_size` verified the offset and size are
++            // contained within this buffer.
++            hal::BufferBinding::new_unchecked(raw, bb.offset, req_size)
++        });
++        if raw_binding.is_none() {
++            *has_destroyed_resource = true;
++        }
++        Ok(raw_binding)
+     }
+ 
+     fn create_sampler_binding<'a>(
+@@ -3037,8 +3082,9 @@ impl Device {
+         view: &'a Arc<TextureView>,
+         used: &mut BindGroupStates,
+         used_texture_ranges: &mut Vec<TextureInitTrackerAction>,
++        has_destroyed_resource: &mut bool,
+         snatch_guard: &'a SnatchGuard<'a>,
+-    ) -> Result<hal::TextureBinding<'a, dyn hal::DynTextureView>, CreateBindGroupError> {
++    ) -> Result<Option<hal::TextureBinding<'a, dyn hal::DynTextureView>>, CreateBindGroupError> {
+         view.same_device(self)?;
+ 
+         let internal_use = self.texture_use_parameters(
+@@ -3064,10 +3110,15 @@ impl Device {
+             kind: MemoryInitKind::NeedsInitializedMemory,
+         });
+ 
+-        Ok(hal::TextureBinding {
+-            view: view.try_raw(snatch_guard)?,
+-            usage: internal_use,
+-        })
++        if view.parent.raw(snatch_guard).is_none() {
++            *has_destroyed_resource = true;
++            Ok(None)
++        } else {
++            Ok(Some(hal::TextureBinding {
++                view: view.try_raw(snatch_guard)?,
++                usage: internal_use,
++            }))
++        }
+     }
+ 
+     fn create_tlas_binding<'a>(
+@@ -3258,6 +3309,7 @@ impl Device {
+         let mut hal_textures = Vec::new();
+         let mut hal_tlas_s = Vec::new();
+         let mut hal_external_textures = Vec::new();
++        let mut has_destroyed_resource = false;
+         let snatch_guard = self.snatchable_lock.read();
+         for entry in desc.entries.iter() {
+             let binding = entry.binding;
+@@ -3276,11 +3328,14 @@ impl Device {
+                         &mut dynamic_binding_info,
+                         &mut late_buffer_binding_sizes,
+                         &mut used,
++                        &mut has_destroyed_resource,
+                         &snatch_guard,
+                     )?;
+ 
+                     let res_index = hal_buffers.len();
+-                    hal_buffers.push(bb);
++                    if let Some(bb) = bb {
++                        hal_buffers.push(bb);
++                    }
+                     (res_index, 1)
+                 }
+                 Br::BufferArray(ref bindings_array) => {
+@@ -3297,9 +3352,12 @@ impl Device {
+                             &mut dynamic_binding_info,
+                             &mut late_buffer_binding_sizes,
+                             &mut used,
++                            &mut has_destroyed_resource,
+                             &snatch_guard,
+                         )?;
+-                        hal_buffers.push(bb);
++                        if let Some(bb) = bb {
++                            hal_buffers.push(bb);
++                        }
+                     }
+                     (res_index, num_bindings)
+                 }
+@@ -3344,10 +3402,13 @@ impl Device {
+                             view,
+                             &mut used,
+                             &mut used_texture_ranges,
++                            &mut has_destroyed_resource,
+                             &snatch_guard,
+                         )?;
+                         let res_index = hal_textures.len();
+-                        hal_textures.push(tb);
++                        if let Some(tb) = tb {
++                            hal_textures.push(tb);
++                        }
+                         (res_index, 1)
+                     }
+                 },
+@@ -3363,10 +3424,13 @@ impl Device {
+                             view,
+                             &mut used,
+                             &mut used_texture_ranges,
++                            &mut has_destroyed_resource,
+                             &snatch_guard,
+                         )?;
+ 
+-                        hal_textures.push(tb);
++                        if let Some(tb) = tb {
++                            hal_textures.push(tb);
++                        }
+                     }
+ 
+                     (res_index, num_bindings)
+@@ -3437,8 +3501,14 @@ impl Device {
+             acceleration_structures: &hal_tlas_s,
+             external_textures: &hal_external_textures,
+         };
+-        let raw = unsafe { self.raw().create_bind_group(&hal_desc) }
+-            .map_err(|e| self.handle_hal_error(e))?;
++        let raw = if has_destroyed_resource {
++            None
++        } else {
++            Some(
++                unsafe { self.raw().create_bind_group(&hal_desc) }
++                    .map_err(|e| self.handle_hal_error(e))?,
++            )
++        };
+ 
+         // collect in the order of BGL iteration
+         let late_buffer_binding_infos = layout
+@@ -3454,7 +3524,7 @@ impl Device {
+             .collect();
+ 
+         let bind_group = BindGroup {
+-            raw: Snatchable::new(raw),
++            raw: raw.map_or_else(Snatchable::empty, Snatchable::new),
+             device: self.clone(),
+             layout,
+             label: desc.label.to_string(),
+@@ -3878,16 +3948,46 @@ impl Device {
              )?;
  
              if let Some(ref interface) = shader_module.interface {
@@ -59934,7 +60139,7 @@ index e6f0a929ae..346264a71e 100644
          let pipeline_layout = match binding_layout_source {
              validation::BindingLayoutSource::Provided(pipeline_layout) => pipeline_layout,
              validation::BindingLayoutSource::Derived(entries) => {
-@@ -3943,6 +4009,7 @@ impl Device {
+@@ -3943,6 +4043,7 @@ impl Device {
              layout: pipeline_layout,
              device: self.clone(),
              _shader_module: shader_module,
@@ -59942,7 +60147,7 @@ index e6f0a929ae..346264a71e 100644
              late_sized_buffer_groups,
              label: desc.label.to_string(),
              tracking_data: TrackingData::new(self.tracker_indices.compute_pipelines.clone()),
-@@ -4078,13 +4145,11 @@ impl Device {
+@@ -4078,13 +4179,11 @@ impl Device {
                      last_stride = last_stride.max(attribute_stride);
                  }
                  vertex_steps.push(pipeline::VertexStep {
@@ -59957,7 +60162,7 @@ index e6f0a929ae..346264a71e 100644
                  vertex_buffers.push(hal::VertexBufferLayout {
                      array_stride: vb_state.array_stride,
                      step_mode: vb_state.step_mode,
-@@ -4382,9 +4447,14 @@ impl Device {
+@@ -4382,9 +4481,14 @@ impl Device {
  
          let samples = {
              let sc = desc.multisample.count;
@@ -59973,7 +60178,7 @@ index e6f0a929ae..346264a71e 100644
              sc
          };
  
-@@ -4427,6 +4497,7 @@ impl Device {
+@@ -4427,6 +4531,7 @@ impl Device {
                                  &_vertex_entry_point_name,
                                  stage,
                                  io,
@@ -59981,7 +60186,7 @@ index e6f0a929ae..346264a71e 100644
                              )
                              .map_err(stage_err)?;
                          validated_stages |= stage_bit;
-@@ -4463,6 +4534,11 @@ impl Device {
+@@ -4463,6 +4568,11 @@ impl Device {
                          .map_err(stage_err)?;
  
                      if let Some(ref interface) = task_shader_module.interface {
@@ -59993,7 +60198,7 @@ index e6f0a929ae..346264a71e 100644
                          io = interface
                              .check_stage(
                                  &mut binding_layout_source,
-@@ -4470,6 +4546,7 @@ impl Device {
+@@ -4470,6 +4580,7 @@ impl Device {
                                  &_task_entry_point_name,
                                  stage,
                                  io,
@@ -60001,7 +60206,7 @@ index e6f0a929ae..346264a71e 100644
                              )
                              .map_err(stage_err)?;
                          validated_stages |= stage_bit;
-@@ -4504,6 +4581,11 @@ impl Device {
+@@ -4504,6 +4615,11 @@ impl Device {
                          .map_err(stage_err)?;
  
                      if let Some(ref interface) = mesh_shader_module.interface {
@@ -60013,7 +60218,7 @@ index e6f0a929ae..346264a71e 100644
                          io = interface
                              .check_stage(
                                  &mut binding_layout_source,
-@@ -4511,6 +4593,7 @@ impl Device {
+@@ -4511,6 +4627,7 @@ impl Device {
                                  &_mesh_entry_point_name,
                                  stage,
                                  io,
@@ -60021,7 +60226,7 @@ index e6f0a929ae..346264a71e 100644
                              )
                              .map_err(stage_err)?;
                          validated_stages |= stage_bit;
-@@ -4562,6 +4645,7 @@ impl Device {
+@@ -4562,6 +4679,7 @@ impl Device {
                              &fragment_entry_point_name,
                              stage,
                              io,
@@ -60029,7 +60234,7 @@ index e6f0a929ae..346264a71e 100644
                          )
                          .map_err(stage_err)?;
                      validated_stages |= stage_bit;
-@@ -4579,6 +4663,42 @@ impl Device {
+@@ -4579,6 +4697,42 @@ impl Device {
              None => None,
          };
  
@@ -60072,7 +60277,7 @@ index e6f0a929ae..346264a71e 100644
          if validated_stages.contains(wgt::ShaderStages::FRAGMENT) {
              for (i, output) in io.varyings.iter() {
                  match color_targets.get(*i as usize) {
-@@ -4594,6 +4714,30 @@ impl Device {
+@@ -4594,6 +4748,30 @@ impl Device {
                                  )
                              },
                          )?;
@@ -60103,7 +60308,7 @@ index e6f0a929ae..346264a71e 100644
                      }
                      _ => {
                          log::debug!(
-@@ -4606,6 +4750,20 @@ impl Device {
+@@ -4606,6 +4784,20 @@ impl Device {
                      }
                  }
              }
@@ -60124,7 +60329,7 @@ index e6f0a929ae..346264a71e 100644
          }
          let last_stage = match desc.fragment {
              Some(_) => wgt::ShaderStages::FRAGMENT,
-@@ -4622,6 +4780,19 @@ impl Device {
+@@ -4622,6 +4814,19 @@ impl Device {
              }
          };
  
@@ -60144,7 +60349,7 @@ index e6f0a929ae..346264a71e 100644
          // Multiview is only supported if the feature is enabled
          if let Some(mv_mask) = desc.multiview_mask {
              self.require_features(wgt::Features::MULTIVIEW)?;
-@@ -4854,7 +5025,7 @@ impl Device {
+@@ -4854,7 +5059,7 @@ impl Device {
          format_features
      }
  
@@ -60153,7 +60358,7 @@ index e6f0a929ae..346264a71e 100644
          &self,
          format: TextureFormat,
      ) -> Result<wgt::TextureFormatFeatures, MissingFeatures> {
-@@ -4918,10 +5089,6 @@ impl Device {
+@@ -4918,10 +5123,6 @@ impl Device {
              }
          }
  
@@ -60164,7 +60369,7 @@ index e6f0a929ae..346264a71e 100644
          if desc.count > wgt::QUERY_SET_MAX_QUERIES {
              return Err(Error::TooManyQueries {
                  count: desc.count,
-@@ -4940,6 +5107,11 @@ impl Device {
+@@ -4940,6 +5141,11 @@ impl Device {
              label: desc.label.to_string(),
              tracking_data: TrackingData::new(self.tracker_indices.query_sets.clone()),
              desc: desc.map_label(|_| ()),
