@@ -25,7 +25,7 @@ index 2426827ef4..890ea39b14 100644
  env_logger = { version = "0.11", git = "https://github.com/rust-cli/env_logger.git", rev = "d550741" }
  libtest-mimic = { version = "0.8", git = "https://github.com/cwfitzgerald/libtest-mimic.git", rev = "9979b3c" }
 diff --git a/cts_runner/fail.lst b/cts_runner/fail.lst
-index 112eba6a5a..582f1c0c17 100644
+index 112eba6a5a..48bc172b90 100644
 --- a/cts_runner/fail.lst
 +++ b/cts_runner/fail.lst
 @@ -16,18 +16,11 @@ webgpu:api,operation,rendering,3d_texture_slices:* // https://github.com/gfx-rs/
@@ -56,8 +56,20 @@ index 112eba6a5a..582f1c0c17 100644
  webgpu:api,validation,queue,buffer_mapped:* // ***, vulkan
  webgpu:api,validation,queue,destroyed,* // 71%, writeBuffer/writeTexture return value, destroyed query set
  webgpu:api,validation,queue,writeBuffer:ranges:* // 0%, missing OperationError for invalid ranges
+@@ -83,11 +75,6 @@ webgpu:shader,validation,expression,binary,bitwise_shift:invalid_types:* // 93%,
+ webgpu:shader,validation,expression,binary,comparison:* // 74%, https://github.com/gfx-rs/wgpu/issues/5474
+ webgpu:shader,validation,expression,binary,div_rem:* // 86%, https://github.com/gfx-rs/wgpu/issues/5474
+ webgpu:shader,validation,expression,binary,short_circuiting_and_or:* // 92%, https://github.com/gfx-rs/wgpu/issues/8440
+-webgpu:shader,validation,expression,call,builtin,abs:* // 98%, atomic type validation gap, https://github.com/gfx-rs/wgpu/issues/5474
+-webgpu:shader,validation,expression,call,builtin,acosh:* // 56%, missing domain validation [1,∞) in const eval
+-webgpu:shader,validation,expression,call,builtin,atomics:* // 86%, atomics in vertex shaders, invalid address spaces/access modes
+-webgpu:shader,validation,expression,call,builtin,bitcast:* // 57%, bitcast const-eval unimplemented; size validation missing; f16 vector validation incorrect
+-webgpu:shader,validation,expression,call,builtin,clamp:* // 71%, clamp low<=high constraint not checked for const/override parameters
+ webgpu:shader,validation,expression,call,builtin,countLeadingZeros:* // 98%, atomic type validation gap, https://github.com/gfx-rs/wgpu/issues/5474
+ webgpu:shader,validation,expression,call,builtin,countOneBits:* // 98%, atomic type validation gap, https://github.com/gfx-rs/wgpu/issues/5474
+ webgpu:shader,validation,expression,call,builtin,countTrailingZeros:* // 98%, atomic type validation gap, https://github.com/gfx-rs/wgpu/issues/5474
 diff --git a/cts_runner/test.lst b/cts_runner/test.lst
-index 331532250d..8aad7f03ed 100644
+index 331532250d..d2435d236b 100644
 --- a/cts_runner/test.lst
 +++ b/cts_runner/test.lst
 @@ -58,6 +58,7 @@ webgpu:api,operation,vertex_state,correctness:setVertexBuffer_offset_and_attribu
@@ -102,6 +114,28 @@ index 331532250d..8aad7f03ed 100644
  webgpu:api,validation,query_set,destroy:*
  webgpu:api,validation,queue,buffer_mapped:copyBufferToBuffer:*
  webgpu:api,validation,queue,buffer_mapped:copyBufferToTexture:*
+@@ -369,7 +377,9 @@ webgpu:shader,validation,expression,binary,parse:*
+ webgpu:shader,validation,expression,binary,short_circuiting_and_or:array_override:op="%26%26";a_val=1;b_val=1
+ webgpu:shader,validation,expression,binary,short_circuiting_and_or:invalid_types:*
+ webgpu:shader,validation,expression,binary,short_circuiting_and_or:scalar_vector:op="%26%26";lhs="bool";rhs="bool"
++webgpu:shader,validation,expression,call,builtin,abs:*
+ webgpu:shader,validation,expression,call,builtin,acos:*
++webgpu:shader,validation,expression,call,builtin,acosh:*
+ webgpu:shader,validation,expression,call,builtin,all:*
+ webgpu:shader,validation,expression,call,builtin,any:*
+ webgpu:shader,validation,expression,call,builtin,arrayLength:*
+@@ -378,8 +388,11 @@ webgpu:shader,validation,expression,call,builtin,asinh:*
+ webgpu:shader,validation,expression,call,builtin,atan:*
+ webgpu:shader,validation,expression,call,builtin,atan2:*
+ webgpu:shader,validation,expression,call,builtin,atanh:*
++webgpu:shader,validation,expression,call,builtin,atomics:*
+ webgpu:shader,validation,expression,call,builtin,barriers:*
++webgpu:shader,validation,expression,call,builtin,bitcast:*
+ webgpu:shader,validation,expression,call,builtin,ceil:*
++webgpu:shader,validation,expression,call,builtin,clamp:*
+ webgpu:shader,validation,expression,call,builtin,cos:*
+ webgpu:shader,validation,expression,call,builtin,cosh:*
+ webgpu:shader,validation,expression,call,builtin,degrees:*
 diff --git a/deno_webgpu/01_webgpu.js b/deno_webgpu/01_webgpu.js
 index 3e5f98a051..6e3c155c39 100644
 --- a/deno_webgpu/01_webgpu.js
