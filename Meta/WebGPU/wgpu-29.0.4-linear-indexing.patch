@@ -1404,7 +1404,7 @@ index bd7a969598..290b0d06a7 100644
    }
  }
 diff --git a/deno_webgpu/device.rs b/deno_webgpu/device.rs
-index 2e25c97f76..850260a784 100644
+index 2e25c97f76..b7f9312698 100644
 --- a/deno_webgpu/device.rs
 +++ b/deno_webgpu/device.rs
 @@ -8,6 +8,7 @@ use std::rc::Rc;
@@ -1415,20 +1415,22 @@ index 2e25c97f76..850260a784 100644
  use deno_core::webidl::WebIdlInterfaceConverter;
  use deno_core::GarbageCollected;
  use deno_error::JsErrorBox;
-@@ -58,6 +59,12 @@ pub struct GPUDevice {
+@@ -58,6 +59,14 @@ pub struct GPUDevice {
    pub error_handler: super::error::ErrorHandler,
    pub lost_promise: v8::Global<v8::Promise>,
  
-+  pub mapped_buffer_ranges:
-+    RefCell<Vec<std::rc::Weak<RefCell<Vec<(
-+      v8::Global<v8::ArrayBuffer>,
-+      std::ops::Range<u64>,
-+    )>>>>>,
++  pub mapped_buffer_ranges: RefCell<
++    Vec<
++      std::rc::Weak<
++        RefCell<Vec<(v8::Global<v8::ArrayBuffer>, std::ops::Range<u64>)>>,
++      >,
++    >,
++  >,
 +
    // Weak reference to the JS object so we can attach a finalizer.
    pub(crate) weak: std::sync::OnceLock<v8::Weak<v8::Object>>,
  }
-@@ -137,15 +144,23 @@ impl GPUDevice {
+@@ -137,15 +146,23 @@ impl GPUDevice {
  
    #[fast]
    #[undefined]
@@ -1454,7 +1456,7 @@ index 2e25c97f76..850260a784 100644
    fn create_buffer(
      &self,
      #[webidl] descriptor: super::buffer::GPUBufferDescriptor,
-@@ -166,6 +181,14 @@ impl GPUDevice {
+@@ -166,6 +183,14 @@ impl GPUDevice {
        ));
      }
  
@@ -1469,17 +1471,16 @@ index 2e25c97f76..850260a784 100644
      // Validation of the usage needs to happen on the device timeline, so
      // don't raise an error immediately if it isn't valid. wgpu will
      // reject `BufferUsages::empty()`.
-@@ -184,8 +207,18 @@ impl GPUDevice {
+@@ -184,8 +209,17 @@ impl GPUDevice {
          .instance
          .device_create_buffer(self.id, &wgpu_descriptor, None);
  
 +    let valid = err.is_none();
      self.error_handler.push_error(err);
  
-+    let mapped_js_buffers: Rc<RefCell<Vec<(
-+      v8::Global<v8::ArrayBuffer>,
-+      std::ops::Range<u64>,
-+    )>>> = Rc::new(RefCell::new(vec![]));
++    let mapped_js_buffers: Rc<
++      RefCell<Vec<(v8::Global<v8::ArrayBuffer>, std::ops::Range<u64>)>>,
++    > = Rc::new(RefCell::new(vec![]));
 +    self
 +      .mapped_buffer_ranges
 +      .borrow_mut()
@@ -1488,7 +1489,7 @@ index 2e25c97f76..850260a784 100644
      Ok(GPUBuffer {
        instance: self.instance.clone(),
        error_handler: self.error_handler.clone(),
-@@ -194,17 +227,20 @@ impl GPUDevice {
+@@ -194,17 +228,20 @@ impl GPUDevice {
        label: descriptor.label,
        size: descriptor.size,
        usage: descriptor.usage,
@@ -1510,7 +1511,7 @@ index 2e25c97f76..850260a784 100644
      })
    }
  
-@@ -214,6 +250,12 @@ impl GPUDevice {
+@@ -214,6 +251,12 @@ impl GPUDevice {
      &self,
      #[webidl] descriptor: super::texture::GPUTextureDescriptor,
    ) -> Result<GPUTexture, JsErrorBox> {
@@ -1523,7 +1524,7 @@ index 2e25c97f76..850260a784 100644
      let wgpu_descriptor = wgpu_core::resource::TextureDescriptor {
        label: crate::transform_label(descriptor.label.clone()),
        size: descriptor.size.into(),
-@@ -239,6 +281,7 @@ impl GPUDevice {
+@@ -239,6 +282,7 @@ impl GPUDevice {
      Ok(GPUTexture {
        instance: self.instance.clone(),
        error_handler: self.error_handler.clone(),
@@ -1531,7 +1532,7 @@ index 2e25c97f76..850260a784 100644
        id,
        default_view_id: Default::default(),
        label: descriptor.label,
-@@ -297,6 +340,12 @@ impl GPUDevice {
+@@ -297,6 +341,12 @@ impl GPUDevice {
      let mut entries = Vec::with_capacity(descriptor.entries.len());
  
      for entry in descriptor.entries {
@@ -1544,7 +1545,7 @@ index 2e25c97f76..850260a784 100644
        let n_entries = [
          entry.buffer.is_some(),
          entry.sampler.is_some(),
-@@ -364,7 +413,7 @@ impl GPUDevice {
+@@ -364,7 +414,7 @@ impl GPUDevice {
      Ok(GPUBindGroupLayout {
        instance: self.instance.clone(),
        id,
@@ -1553,7 +1554,7 @@ index 2e25c97f76..850260a784 100644
      })
    }
  
-@@ -387,7 +436,7 @@ impl GPUDevice {
+@@ -387,7 +437,7 @@ impl GPUDevice {
      let wgpu_descriptor = wgpu_core::binding_model::PipelineLayoutDescriptor {
        label: crate::transform_label(descriptor.label.clone()),
        bind_group_layouts: Cow::Owned(bind_group_layouts),
@@ -1562,7 +1563,7 @@ index 2e25c97f76..850260a784 100644
      };
  
      let (id, err) = self.instance.device_create_pipeline_layout(
-@@ -479,7 +528,7 @@ impl GPUDevice {
+@@ -479,7 +529,7 @@ impl GPUDevice {
        runtime_checks: wgpu_types::ShaderRuntimeChecks::default(),
      };
  
@@ -1571,7 +1572,7 @@ index 2e25c97f76..850260a784 100644
        self.id,
        &wgpu_descriptor,
        wgpu_core::pipeline::ShaderModuleSource::Wgsl(Cow::Borrowed(
-@@ -488,8 +537,12 @@ impl GPUDevice {
+@@ -488,8 +538,12 @@ impl GPUDevice {
        None,
      );
  
@@ -1586,7 +1587,7 @@ index 2e25c97f76..850260a784 100644
      let compilation_info = make_cppgc_object(scope, compilation_info);
      let compilation_info = v8::Global::new(scope, compilation_info);
      self.error_handler.push_error(err);
-@@ -518,10 +571,11 @@ impl GPUDevice {
+@@ -518,10 +572,11 @@ impl GPUDevice {
    fn create_render_pipeline(
      &self,
      #[webidl] descriptor: super::render_pipeline::GPURenderPipelineDescriptor,
@@ -1600,7 +1601,18 @@ index 2e25c97f76..850260a784 100644
    }
  
    #[async_method(fake)]
-@@ -563,6 +617,14 @@ impl GPUDevice {
+@@ -537,7 +592,9 @@ impl GPUDevice {
+     let promise = resolver.get_promise(scope);
+ 
+     let (pipeline, err) = self.new_compute_pipeline(descriptor);
+-    if let Some(err) = err {
++    if let Some(err) =
++      err.filter(|_| self.error_handler.is_lost.get().is_none())
++    {
+       let err = make_pipeline_error(
+         scope,
+         GPUPipelineErrorReason::Validation,
+@@ -563,8 +620,18 @@ impl GPUDevice {
      let resolver = v8::PromiseResolver::new(scope).unwrap();
      let promise = resolver.get_promise(scope);
  
@@ -1613,9 +1625,14 @@ index 2e25c97f76..850260a784 100644
 +    }
 +
      let (pipeline, err) = self.new_render_pipeline(descriptor);
-     if let Some(err) = err {
+-    if let Some(err) = err {
++    if let Some(err) =
++      err.filter(|_| self.error_handler.is_lost.get().is_none())
++    {
        let err = make_pipeline_error(
-@@ -614,7 +676,7 @@ impl GPUDevice {
+         scope,
+         GPUPipelineErrorReason::Validation,
+@@ -614,7 +681,7 @@ impl GPUDevice {
        instance: self.instance.clone(),
        error_handler: self.error_handler.clone(),
        id,
@@ -1624,7 +1641,7 @@ index 2e25c97f76..850260a784 100644
        #[cfg(target_vendor = "apple")]
        weak: std::sync::OnceLock::new(),
      };
-@@ -651,7 +713,16 @@ impl GPUDevice {
+@@ -651,7 +718,16 @@ impl GPUDevice {
      &self,
      #[webidl]
      descriptor: super::render_bundle::GPURenderBundleEncoderDescriptor,
@@ -1642,7 +1659,7 @@ index 2e25c97f76..850260a784 100644
      let wgpu_descriptor = wgpu_core::command::RenderBundleEncoderDescriptor {
        label: crate::transform_label(descriptor.label.clone()),
        color_formats: Cow::Owned(
-@@ -672,24 +743,19 @@ impl GPUDevice {
+@@ -672,24 +748,20 @@ impl GPUDevice {
        multiview: None,
      };
  
@@ -1665,6 +1682,7 @@ index 2e25c97f76..850260a784 100644
 -    GPURenderBundleEncoder {
 +    Ok(GPURenderBundleEncoder {
        instance: self.instance.clone(),
++      device_id: self.id,
        error_handler: self.error_handler.clone(),
        encoder: RefCell::new(Some(encoder)),
        label: descriptor.label,
@@ -1673,7 +1691,7 @@ index 2e25c97f76..850260a784 100644
    }
  
    #[required(1)]
-@@ -697,7 +763,20 @@ impl GPUDevice {
+@@ -697,7 +769,20 @@ impl GPUDevice {
    fn create_query_set(
      &self,
      #[webidl] descriptor: crate::query_set::GPUQuerySetDescriptor,
@@ -1695,7 +1713,7 @@ index 2e25c97f76..850260a784 100644
      let wgpu_descriptor = wgpu_core::resource::QuerySetDescriptor {
        label: crate::transform_label(descriptor.label.clone()),
        ty: descriptor.r#type.clone().into(),
-@@ -711,13 +790,13 @@ impl GPUDevice {
+@@ -711,13 +796,13 @@ impl GPUDevice {
  
      self.error_handler.push_error(err);
  
@@ -1711,7 +1729,7 @@ index 2e25c97f76..850260a784 100644
    }
  
    #[getter]
-@@ -784,6 +863,38 @@ impl GPUDevice {
+@@ -784,6 +869,38 @@ impl GPUDevice {
  }
  
  impl GPUDevice {
@@ -2129,10 +2147,18 @@ index dee47927f4..8dcf303a5a 100644
  }
  
 diff --git a/deno_webgpu/render_bundle.rs b/deno_webgpu/render_bundle.rs
-index 964d72413f..7692d7eeb1 100644
+index 964d72413f..bd504867b6 100644
 --- a/deno_webgpu/render_bundle.rs
 +++ b/deno_webgpu/render_bundle.rs
-@@ -63,6 +63,41 @@ impl GPURenderBundleEncoder {
+@@ -32,6 +32,7 @@ fn c_string_truncated_at_first_nul<T: Into<Vec<u8>>>(
+ 
+ pub struct GPURenderBundleEncoder {
+   pub instance: Instance,
++  pub device_id: wgpu_core::id::DeviceId,
+   pub error_handler: super::error::ErrorHandler,
+ 
+   pub encoder: RefCell<Option<wgpu_core::command::RenderBundleEncoder>>,
+@@ -63,6 +64,41 @@ impl GPURenderBundleEncoder {
      // TODO(@crowlKats): no-op, needs wpgu to implement changing the label
    }
  
@@ -2174,7 +2200,26 @@ index 964d72413f..7692d7eeb1 100644
    #[cppgc]
    fn finish(
      &self,
-@@ -182,15 +217,27 @@ impl GPURenderBundleEncoder {
+@@ -72,8 +108,17 @@ impl GPURenderBundleEncoder {
+       label: crate::transform_label(descriptor.label.clone()),
+     };
+ 
++    let encoder = self.encoder.borrow_mut().take().unwrap_or_else(|| {
++      self
++        .error_handler
++        .push_error(Some(crate::error::GPUError::Validation(
++          "RenderBundleEncoder has already been finished".to_string(),
++        )));
++      wgpu_core::command::RenderBundleEncoder::dummy(self.device_id)
++    });
++
+     let (id, err) = self.instance.render_bundle_encoder_finish(
+-      self.encoder.borrow_mut().take().unwrap(),
++      encoder,
+       &wgpu_descriptor,
+       None,
+     );
+@@ -182,15 +227,27 @@ impl GPURenderBundleEncoder {
          },
        )? as usize;
  
@@ -2210,7 +2255,7 @@ index 964d72413f..7692d7eeb1 100644
  
        // SAFETY: wgpu FFI call
        unsafe {
-@@ -275,7 +322,7 @@ impl GPURenderBundleEncoder {
+@@ -275,7 +332,7 @@ impl GPURenderBundleEncoder {
    fn set_vertex_buffer(
      &self,
      #[webidl(options(enforce_range = true))] slot: u32,
@@ -2219,7 +2264,7 @@ index 964d72413f..7692d7eeb1 100644
      #[webidl(default = 0, options(enforce_range = true))] offset: u64,
      #[webidl(options(enforce_range = true))] size: Option<u64>,
    ) -> Result<(), JsErrorBox> {
-@@ -287,7 +334,7 @@ impl GPURenderBundleEncoder {
+@@ -287,7 +344,7 @@ impl GPURenderBundleEncoder {
      wgpu_core::command::bundle_ffi::wgpu_render_bundle_set_vertex_buffer(
        encoder,
        slot,
