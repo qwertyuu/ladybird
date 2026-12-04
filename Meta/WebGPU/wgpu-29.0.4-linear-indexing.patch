@@ -25,10 +25,10 @@ index 2426827ef4..890ea39b14 100644
  env_logger = { version = "0.11", git = "https://github.com/rust-cli/env_logger.git", rev = "d550741" }
  libtest-mimic = { version = "0.8", git = "https://github.com/cwfitzgerald/libtest-mimic.git", rev = "9979b3c" }
 diff --git a/cts_runner/fail.lst b/cts_runner/fail.lst
-index 112eba6a5a..3466c5e83f 100644
+index 112eba6a5a..c8729ca6d7 100644
 --- a/cts_runner/fail.lst
 +++ b/cts_runner/fail.lst
-@@ -16,167 +16,28 @@ webgpu:api,operation,rendering,3d_texture_slices:* // https://github.com/gfx-rs/
+@@ -16,167 +16,27 @@ webgpu:api,operation,rendering,3d_texture_slices:* // https://github.com/gfx-rs/
  
  webgpu:api,validation,buffer,create:new_usages,* // https://github.com/denoland/deno/issues/33846; possibly issues with wgpu extensions
  webgpu:api,validation,buffer,mapping:* // crash
@@ -81,7 +81,7 @@ index 112eba6a5a..3466c5e83f 100644
 +webgpu:api,validation,render_pipeline,multisample_state:* // first_format_blendable_and_has_alpha assumes 4x support for formats where only 1x is guaranteed
  webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_contained_in_stride:* // fails on metal in CI https://github.com/gfx-rs/wgpu/issues/8312
  webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_offset_alignment:* // fails on metal in CI
- webgpu:api,validation,resource_usages,texture,in_pass_encoder:subresources_and_binding_types_combination_for_color:* // 92%, https://github.com/gfx-rs/wgpu/issues/3126
+-webgpu:api,validation,resource_usages,texture,in_pass_encoder:subresources_and_binding_types_combination_for_color:* // 92%, https://github.com/gfx-rs/wgpu/issues/3126
  webgpu:api,validation,resource_usages,texture,in_render_common:subresources,depth_stencil_attachment_and_bind_group:* // 69%, https://github.com/gfx-rs/wgpu/issues/8705
  webgpu:api,validation,state,device_lost,destroy:* // crash
 -webgpu:api,validation,texture,destroy:submit_a_destroyed_texture_as_attachment:* // 44%, https://github.com/gfx-rs/wgpu/issues/8714
@@ -199,7 +199,7 @@ index 112eba6a5a..3466c5e83f 100644
 -webgpu:shader,validation,types,* // 95%, texture_external not supported (2 tests), atomic validation gaps (8 tests), pointer validation gaps (5 tests), 16-bit normalized storage texture formats (36 tests)
 -webgpu:shader,validation,uniformity,* // 21%, https://github.com/gfx-rs/wgpu/issues/4369
 diff --git a/cts_runner/test.lst b/cts_runner/test.lst
-index 331532250d..de41f0e6f2 100644
+index 331532250d..db7512e287 100644
 --- a/cts_runner/test.lst
 +++ b/cts_runner/test.lst
 @@ -58,6 +58,7 @@ webgpu:api,operation,vertex_state,correctness:setVertexBuffer_offset_and_attribu
@@ -350,6 +350,15 @@ index 331532250d..de41f0e6f2 100644
  fails-if(metal) webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_contained_in_stride:*
  fails-if(metal) webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_offset_alignment:*
  webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_shaderLocation_limit:*
+@@ -284,7 +315,7 @@ webgpu:api,validation,resource_usages,texture,in_pass_encoder:replaced_binding:*
+ webgpu:api,validation,resource_usages,texture,in_pass_encoder:scope,*
+ webgpu:api,validation,resource_usages,texture,in_pass_encoder:shader_stages_and_visibility,*
+ webgpu:api,validation,resource_usages,texture,in_pass_encoder:subresources_and_binding_types_combination_for_aspect:*
+-webgpu:api,validation,resource_usages,texture,in_pass_encoder:subresources_and_binding_types_combination_for_color:compute=false;type0="render-target";type1="render-target"
++webgpu:api,validation,resource_usages,texture,in_pass_encoder:subresources_and_binding_types_combination_for_color:*
+ webgpu:api,validation,resource_usages,texture,in_pass_encoder:unused_bindings_in_pipeline:*
+ webgpu:api,validation,resource_usages,texture,in_render_common:subresources,color_attachment_and_bind_group:*
+ webgpu:api,validation,resource_usages,texture,in_render_common:subresources,color_attachments:*
 @@ -297,6 +328,7 @@ webgpu:api,validation,shader_module,*
  webgpu:api,validation,texture,bgra8unorm_storage:*
  webgpu:api,validation,texture,destroy:base:*
@@ -58404,7 +58413,7 @@ index d26dae86a3..88c9296f3d 100644
  
      pub fn wgpu_render_bundle_set_index_buffer(
 diff --git a/wgpu-core/src/command/compute.rs b/wgpu-core/src/command/compute.rs
-index 7ae15dd535..c227c43302 100644
+index 7ae15dd535..3c556221ee 100644
 --- a/wgpu-core/src/command/compute.rs
 +++ b/wgpu-core/src/command/compute.rs
 @@ -17,7 +17,10 @@ use crate::{
@@ -58428,7 +58437,35 @@ index 7ae15dd535..c227c43302 100644
      #[error(transparent)]
      BindingSizeTooSmall(#[from] LateMinBufferBindingSizeMismatch),
  }
-@@ -508,6 +513,31 @@ impl Global {
+@@ -319,7 +324,17 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
+         indirect_buffer: Option<&Arc<Buffer>>,
+         track_indirect_buffer: bool,
+     ) -> Result<(), ComputePassErrorInner> {
+-        for bind_group in self.pass.binder.list_active() {
++        let active_bind_groups: Vec<_> = self.pass.binder.list_active().collect();
++        for (index, bind_group) in active_bind_groups.iter().enumerate() {
++            for other_bind_group in active_bind_groups.iter().skip(index + 1) {
++                bind_group
++                    .used
++                    .views
++                    .validate_writable_aliases_with(&other_bind_group.used.views)?;
++            }
++        }
++
++        for bind_group in &active_bind_groups {
+             unsafe { self.pass.scope.merge_bind_group(&bind_group.used)? };
+         }
+ 
+@@ -338,7 +353,7 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
+         // dropping `UsageScope`s is significant (even with the pool), we
+         // add and then remove usage from a single usage scope.
+ 
+-        for bind_group in self.pass.binder.list_active() {
++        for bind_group in &active_bind_groups {
+             self.intermediate_trackers
+                 .set_and_remove_from_usage_scope_sparse(&mut self.pass.scope, &bind_group.used);
+         }
+@@ -508,6 +523,31 @@ impl Global {
      }
  }
  
@@ -58460,7 +58497,7 @@ index 7ae15dd535..c227c43302 100644
  pub(super) fn encode_compute_pass(
      parent_state: &mut EncodingState<InnerCommandEncoder>,
      mut base: BasePass<ArcComputeCommand, Infallible>,
-@@ -546,6 +576,8 @@ pub(super) fn encode_compute_pass(
+@@ -546,6 +586,8 @@ pub(super) fn encode_compute_pass(
                  indirect_draw_validation_resources: parent_state.indirect_draw_validation_resources,
                  snatch_guard: parent_state.snatch_guard,
                  debug_scope_depth: &mut debug_scope_depth,
@@ -58469,7 +58506,7 @@ index 7ae15dd535..c227c43302 100644
              },
              binder: Binder::new(),
              temp_offsets: Vec::new(),
-@@ -582,6 +614,8 @@ pub(super) fn encode_compute_pass(
+@@ -582,6 +624,8 @@ pub(super) fn encode_compute_pass(
          if let Some(tw) = timestamp_writes.take() {
              tw.query_set.same_device(device).map_pass_err(pass_scope)?;
  
@@ -58478,7 +58515,7 @@ index 7ae15dd535..c227c43302 100644
              let query_set = state
                  .pass
                  .base
-@@ -726,8 +760,12 @@ pub(super) fn encode_compute_pass(
+@@ -726,8 +770,12 @@ pub(super) fn encode_compute_pass(
              }
              ArcComputeCommand::EndPipelineStatisticsQuery => {
                  let scope = PassErrorScope::EndPipelineStatisticsQuery;
@@ -58493,7 +58530,7 @@ index 7ae15dd535..c227c43302 100644
              }
          }
      }
-@@ -781,7 +819,7 @@ pub(super) fn encode_compute_pass(
+@@ -781,7 +829,7 @@ pub(super) fn encode_compute_pass(
      // Close the command encoder, and swap it with the previous.
      parent_state
          .raw_encoder
@@ -58502,7 +58539,7 @@ index 7ae15dd535..c227c43302 100644
          .map_pass_err(pass_scope)?;
  
      Ok(())
-@@ -855,12 +893,50 @@ fn dispatch(state: &mut State, groups: [u32; 3]) -> Result<(), ComputePassErrorI
+@@ -855,12 +903,50 @@ fn dispatch(state: &mut State, groups: [u32; 3]) -> Result<(), ComputePassErrorI
          ));
      }
  
@@ -58553,7 +58590,7 @@ index 7ae15dd535..c227c43302 100644
  fn dispatch_indirect(
      state: &mut State,
      device: &Arc<Device>,
-@@ -910,6 +986,7 @@ fn dispatch_indirect(
+@@ -910,6 +996,7 @@ fn dispatch_indirect(
              &state.pass.base.device.limits,
              offset,
              buffer.size,
@@ -58561,7 +58598,7 @@ index 7ae15dd535..c227c43302 100644
          );
  
          unsafe {
-@@ -924,7 +1001,7 @@ fn dispatch_indirect(
+@@ -924,7 +1011,7 @@ fn dispatch_indirect(
              state.pass.base.raw_encoder.set_immediates(
                  params.pipeline_layout,
                  0,
@@ -60823,6 +60860,85 @@ index e609b9686a..41467383a4 100644
  }
  
  pub type BlasDescriptor<'a> = wgt::CreateBlasDescriptor<Label<'a>>;
+diff --git a/wgpu-core/src/track/texture.rs b/wgpu-core/src/track/texture.rs
+index 8738caea5c..afdde8ba9f 100644
+--- a/wgpu-core/src/track/texture.rs
++++ b/wgpu-core/src/track/texture.rs
+@@ -167,6 +167,66 @@ impl TextureViewBindGroupState {
+     pub fn insert_single(&mut self, view: Arc<TextureView>, usage: TextureUses) {
+         self.views.push((view, usage));
+     }
++
++    /// Reject overlapping writable storage texture bindings. The usage tracker
++    /// intentionally combines identical usage bits, so it cannot detect two
++    /// independent writable bindings to the same texture subresource.
++    fn validate_writable_aliases(&self) -> Result<(), ResourceUsageCompatibilityError> {
++        self.validate_writable_aliases_with(self)
++    }
++
++    pub(crate) fn validate_writable_aliases_with(
++        &self,
++        other: &Self,
++    ) -> Result<(), ResourceUsageCompatibilityError> {
++        const WRITABLE: TextureUses =
++            TextureUses::STORAGE_WRITE_ONLY.union(TextureUses::STORAGE_READ_WRITE);
++
++        for (index, (view, usage)) in self.views.iter().enumerate() {
++            if !usage.intersects(WRITABLE) {
++                continue;
++            }
++
++            let candidates = if core::ptr::eq(self, other) {
++                &self.views[index + 1..]
++            } else {
++                &other.views[..]
++            };
++            for (other_view, other_usage) in candidates {
++                if !other_usage.intersects(WRITABLE)
++                    || !Arc::ptr_eq(&view.parent, &other_view.parent)
++                {
++                    continue;
++                }
++
++                let mip_start = view.selector.mips.start.max(other_view.selector.mips.start);
++                let mip_end = view.selector.mips.end.min(other_view.selector.mips.end);
++                let layer_start = view
++                    .selector
++                    .layers
++                    .start
++                    .max(other_view.selector.layers.start);
++                let layer_end = view
++                    .selector
++                    .layers
++                    .end
++                    .min(other_view.selector.layers.end);
++                if mip_start < mip_end && layer_start < layer_end {
++                    return Err(ResourceUsageCompatibilityError::from_texture(
++                        &view.parent,
++                        TextureSelector {
++                            mips: mip_start..mip_end,
++                            layers: layer_start..layer_end,
++                        },
++                        *usage,
++                        *other_usage,
++                    ));
++                }
++            }
++        }
++
++        Ok(())
++    }
+ }
+ 
+ /// Container for corresponding simple and complex texture states.
+@@ -365,6 +425,7 @@ impl TextureUsageScope {
+         &mut self,
+         bind_group: &TextureViewBindGroupState,
+     ) -> Result<(), ResourceUsageCompatibilityError> {
++        bind_group.validate_writable_aliases()?;
+         for (view, usage) in bind_group.views.iter() {
+             unsafe { self.merge_single(&view.parent, Some(view.selector.clone()), *usage)? };
+         }
 diff --git a/wgpu-core/src/validation.rs b/wgpu-core/src/validation.rs
 index ff467be6ea..c787c5b77d 100644
 --- a/wgpu-core/src/validation.rs
