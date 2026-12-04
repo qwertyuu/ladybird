@@ -58991,28 +58991,31 @@ index c073393455..deb8cfae66 100644
          self.pipeline_layout = None;
          self.manager = compat::BoundBindGroupLayouts::new();
 diff --git a/wgpu-core/src/command/bundle.rs b/wgpu-core/src/command/bundle.rs
-index d26dae86a3..3fe23a9fe0 100644
+index d26dae86a3..fbb2979532 100644
 --- a/wgpu-core/src/command/bundle.rs
 +++ b/wgpu-core/src/command/bundle.rs
-@@ -99,12 +99,15 @@ use wgt::error::{ErrorType, WebGpuError};
+@@ -99,12 +99,16 @@ use wgt::error::{ErrorType, WebGpuError};
  #[cfg(feature = "trace")]
  use crate::command::ArcReferences;
  use crate::{
 -    binding_model::{BindError, BindGroup, PipelineLayout},
 +    binding_model::{BindError, BindGroup, ImmediateUploadError, PipelineLayout},
      command::{
-         bind::Binder, BasePass, BindGroupStateChange, ColorAttachmentError, DrawError,
-         IdReferences, MapPassErr, PassErrorScope, RenderCommand, RenderCommandError, StateChange,
-     },
--    device::{AttachmentData, Device, DeviceError, MissingDownlevelFlags, RenderPassContext},
+-        bind::Binder, BasePass, BindGroupStateChange, ColorAttachmentError, DrawError,
+-        IdReferences, MapPassErr, PassErrorScope, RenderCommand, RenderCommandError, StateChange,
++        bind::Binder, BasePass, BindGroupStateChange, ColorAttachmentError, DebugGroupError,
++        DrawError, IdReferences, MapPassErr, PassErrorScope, RenderCommand, RenderCommandError,
++        StateChange,
++    },
 +    device::{
 +        AttachmentData, Device, DeviceError, MissingDownlevelFlags, MissingFeatures,
 +        RenderPassContext,
-+    },
+     },
+-    device::{AttachmentData, Device, DeviceError, MissingDownlevelFlags, RenderPassContext},
      hub::Hub,
      id,
      init_tracker::{BufferInitTrackerAction, MemoryInitKind, TextureInitTrackerAction},
-@@ -170,47 +173,70 @@ impl RenderBundleEncoder {
+@@ -170,47 +174,70 @@ impl RenderBundleEncoder {
      pub fn new(
          desc: &RenderBundleEncoderDescriptor,
          parent_id: id::DeviceId,
@@ -59105,15 +59108,17 @@ index d26dae86a3..3fe23a9fe0 100644
                          return Err(CreateRenderBundleError::InvalidSampleCount(sc));
                      }
                      sc
-@@ -286,6 +312,7 @@ impl RenderBundleEncoder {
+@@ -286,7 +313,9 @@ impl RenderBundleEncoder {
              texture_memory_init_actions: Vec::new(),
              next_dynamic_offset: 0,
              binder: Binder::new(),
 +            immediate_slots_set: naga::valid::ImmediateSlots::default(),
          };
++        let mut debug_scope_depth = 0u32;
  
          let indices = &state.device.tracker_indices;
-@@ -351,6 +378,10 @@ impl RenderBundleEncoder {
+         state.trackers.buffers.set_size(indices.buffers.size());
+@@ -351,6 +380,10 @@ impl RenderBundleEncoder {
                      set_vertex_buffer(&mut state, &buffer_guard, slot, buffer, offset, size)
                          .map_pass_err(scope)?;
                  }
@@ -59124,7 +59129,49 @@ index d26dae86a3..3fe23a9fe0 100644
                  &RenderCommand::SetImmediate {
                      offset,
                      size_bytes,
-@@ -694,18 +725,41 @@ fn set_vertex_buffer(
+@@ -435,10 +468,26 @@ impl RenderBundleEncoder {
+                 } => {
+                     unreachable!("unexpected (multi-)draw indirect with count {count}, vertex_or_index_limits {vertex_or_index_limit:?}, instance_limit {instance_limit:?} found in a render bundle");
+                 }
+-                &RenderCommand::MultiDrawIndirectCount { .. }
+-                | &RenderCommand::PushDebugGroup { color: _, len: _ }
+-                | &RenderCommand::InsertDebugMarker { color: _, len: _ }
+-                | &RenderCommand::PopDebugGroup => {
++                &RenderCommand::PushDebugGroup { color, len } => {
++                    debug_scope_depth += 1;
++                    state
++                        .commands
++                        .push(ArcRenderCommand::PushDebugGroup { color, len });
++                }
++                &RenderCommand::InsertDebugMarker { color, len } => {
++                    state
++                        .commands
++                        .push(ArcRenderCommand::InsertDebugMarker { color, len });
++                }
++                &RenderCommand::PopDebugGroup => {
++                    if debug_scope_depth == 0 {
++                        return Err(DebugGroupError::InvalidPop
++                            .map_pass_err(PassErrorScope::PopDebugGroup));
++                    }
++                    debug_scope_depth -= 1;
++                    state.commands.push(ArcRenderCommand::PopDebugGroup);
++                }
++                &RenderCommand::MultiDrawIndirectCount { .. } => {
+                     unimplemented!("not supported by a render bundle")
+                 }
+                 // Must check the TIMESTAMP_QUERY_INSIDE_PASSES feature
+@@ -457,6 +506,10 @@ impl RenderBundleEncoder {
+             }
+         }
+ 
++        if debug_scope_depth != 0 {
++            return Err(DebugGroupError::MissingPop.map_pass_err(scope));
++        }
++
+         let State {
+             trackers,
+             flat_dynamic_offsets,
+@@ -694,18 +747,41 @@ fn set_vertex_buffer(
      Ok(())
  }
  
@@ -59171,7 +59218,7 @@ index d26dae86a3..3fe23a9fe0 100644
  
      state.commands.push(ArcRenderCommand::SetImmediate {
          offset,
-@@ -835,9 +889,29 @@ fn multi_draw_indirect(
+@@ -835,9 +911,29 @@ fn multi_draw_indirect(
      buffer.same_device(&state.device)?;
      buffer.check_usage(wgt::BufferUsages::INDIRECT)?;
  
@@ -59201,7 +59248,7 @@ index d26dae86a3..3fe23a9fe0 100644
      state
          .buffer_memory_init_actions
          .extend(buffer.initialization_status.read().create_action(
-@@ -885,6 +959,14 @@ pub enum CreateRenderBundleError {
+@@ -885,6 +981,14 @@ pub enum CreateRenderBundleError {
      ColorAttachment(#[from] ColorAttachmentError),
      #[error("Invalid number of samples {0}")]
      InvalidSampleCount(u32),
@@ -59216,7 +59263,7 @@ index d26dae86a3..3fe23a9fe0 100644
  }
  
  impl WebGpuError for CreateRenderBundleError {
-@@ -892,6 +974,10 @@ impl WebGpuError for CreateRenderBundleError {
+@@ -892,6 +996,10 @@ impl WebGpuError for CreateRenderBundleError {
          match self {
              Self::ColorAttachment(e) => e.webgpu_error_type(),
              Self::InvalidSampleCount(_) => ErrorType::Validation,
@@ -59227,7 +59274,7 @@ index d26dae86a3..3fe23a9fe0 100644
          }
      }
  }
-@@ -944,6 +1030,21 @@ unsafe impl Send for RenderBundle {}
+@@ -944,6 +1052,21 @@ unsafe impl Send for RenderBundle {}
  unsafe impl Sync for RenderBundle {}
  
  impl RenderBundle {
@@ -59249,9 +59296,11 @@ index d26dae86a3..3fe23a9fe0 100644
      #[cfg(feature = "trace")]
      pub(crate) fn to_base_pass(&self) -> BasePass<RenderCommand<ArcReferences>, Infallible> {
          self.base.clone()
-@@ -967,6 +1068,22 @@ impl RenderBundle {
+@@ -966,7 +1089,24 @@ impl RenderBundle {
+         snatch_guard: &SnatchGuard,
      ) -> Result<(), ExecutionError> {
          let mut offsets = self.base.dynamic_offsets.as_slice();
++        let mut string_offset = 0usize;
          let mut pipeline_layout = None::<Arc<PipelineLayout>>;
 +        let mut immediates = Vec::<u32>::new();
 +        let mut immediates_dirty = false;
@@ -59272,7 +59321,7 @@ index d26dae86a3..3fe23a9fe0 100644
          if !self.discard_hal_labels {
              if let Some(ref label) = self.base.label {
                  unsafe { raw.begin_debug_marker(label) };
-@@ -996,6 +1113,7 @@ impl RenderBundle {
+@@ -996,6 +1136,7 @@ impl RenderBundle {
                      unsafe { raw.set_render_pipeline(pipeline.raw()) };
  
                      pipeline_layout = Some(pipeline.layout.clone());
@@ -59280,7 +59329,7 @@ index d26dae86a3..3fe23a9fe0 100644
                  }
                  Cmd::SetIndexBuffer {
                      buffer,
-@@ -1026,30 +1144,17 @@ impl RenderBundle {
+@@ -1026,30 +1167,17 @@ impl RenderBundle {
                      size_bytes,
                      values_offset,
                  } => {
@@ -59319,7 +59368,7 @@ index d26dae86a3..3fe23a9fe0 100644
                  }
                  Cmd::Draw {
                      vertex_count,
-@@ -1057,6 +1162,7 @@ impl RenderBundle {
+@@ -1057,6 +1185,7 @@ impl RenderBundle {
                      first_vertex,
                      first_instance,
                  } => {
@@ -59327,7 +59376,7 @@ index d26dae86a3..3fe23a9fe0 100644
                      unsafe {
                          raw.draw(
                              *first_vertex,
-@@ -1073,6 +1179,7 @@ impl RenderBundle {
+@@ -1073,6 +1202,7 @@ impl RenderBundle {
                      base_vertex,
                      first_instance,
                  } => {
@@ -59335,7 +59384,7 @@ index d26dae86a3..3fe23a9fe0 100644
                      unsafe {
                          raw.draw_indexed(
                              *first_index,
-@@ -1088,6 +1195,7 @@ impl RenderBundle {
+@@ -1088,6 +1218,7 @@ impl RenderBundle {
                      group_count_y,
                      group_count_z,
                  } => unsafe {
@@ -59343,7 +59392,7 @@ index d26dae86a3..3fe23a9fe0 100644
                      raw.draw_mesh_tasks(*group_count_x, *group_count_y, *group_count_z);
                  },
                  Cmd::DrawIndirect {
-@@ -1099,6 +1207,7 @@ impl RenderBundle {
+@@ -1099,6 +1230,7 @@ impl RenderBundle {
                      vertex_or_index_limit,
                      instance_limit,
                  } => {
@@ -59351,7 +59400,42 @@ index d26dae86a3..3fe23a9fe0 100644
                      let (buffer, offset) = if self.device.indirect_validation.is_some() {
                          let (dst_resource_index, offset) = indirect_draw_validation_batcher.add(
                              indirect_draw_validation_resources,
-@@ -1144,7 +1253,8 @@ impl RenderBundle {
+@@ -1130,8 +1262,32 @@ impl RenderBundle {
+                 Cmd::DrawIndirect { .. } | Cmd::MultiDrawIndirectCount { .. } => {
+                     return Err(ExecutionError::Unimplemented("multi-draw-indirect"))
+                 }
+-                Cmd::PushDebugGroup { .. } | Cmd::InsertDebugMarker { .. } | Cmd::PopDebugGroup => {
+-                    return Err(ExecutionError::Unimplemented("debug-markers"))
++                Cmd::PushDebugGroup { len, .. } => {
++                    if !self.discard_hal_labels {
++                        let end = string_offset + len;
++                        let label = core::str::from_utf8(
++                            &self.base.string_data[string_offset..end],
++                        )
++                        .expect("debug group labels are valid UTF-8");
++                        unsafe { raw.begin_debug_marker(label) };
++                    }
++                    string_offset += len;
++                }
++                Cmd::InsertDebugMarker { len, .. } => {
++                    if !self.discard_hal_labels {
++                        let end = string_offset + len;
++                        let label = core::str::from_utf8(
++                            &self.base.string_data[string_offset..end],
++                        )
++                        .expect("debug marker labels are valid UTF-8");
++                        unsafe { raw.insert_debug_marker(label) };
++                    }
++                    string_offset += len;
++                }
++                Cmd::PopDebugGroup => {
++                    if !self.discard_hal_labels {
++                        unsafe { raw.end_debug_marker() };
++                    }
+                 }
+                 Cmd::WriteTimestamp { .. }
+                 | Cmd::BeginOcclusionQuery { .. }
+@@ -1144,7 +1300,8 @@ impl RenderBundle {
                  | Cmd::SetBlendConstant(_)
                  | Cmd::SetStencilReference(_)
                  | Cmd::SetViewport { .. }
@@ -59361,7 +59445,7 @@ index d26dae86a3..3fe23a9fe0 100644
              }
          }
  
-@@ -1346,6 +1456,7 @@ struct State {
+@@ -1346,6 +1503,7 @@ struct State {
      texture_memory_init_actions: Vec<TextureInitTrackerAction>,
      next_dynamic_offset: usize,
      binder: Binder,
@@ -59369,7 +59453,7 @@ index d26dae86a3..3fe23a9fe0 100644
  }
  
  impl State {
-@@ -1406,6 +1517,27 @@ impl State {
+@@ -1406,6 +1564,27 @@ impl State {
              self.binder
                  .check_compatibility(pipeline.pipeline.as_ref())?;
              self.binder.check_late_buffer_bindings()?;
@@ -59397,7 +59481,24 @@ index d26dae86a3..3fe23a9fe0 100644
  
              if family == DrawCommandFamily::DrawIndexed {
                  let pipeline = &pipeline.pipeline;
-@@ -1585,16 +1717,23 @@ pub mod bundle_ffi {
+@@ -1476,6 +1655,8 @@ pub enum RenderBundleErrorInner {
+     Bind(#[from] BindError),
+     #[error(transparent)]
+     InvalidResource(#[from] InvalidResourceError),
++    #[error(transparent)]
++    DebugGroup(#[from] DebugGroupError),
+ }
+ 
+ impl<T> From<T> for RenderBundleErrorInner
+@@ -1506,6 +1687,7 @@ impl WebGpuError for RenderBundleError {
+             RenderBundleErrorInner::MissingDownlevelFlags(e) => e.webgpu_error_type(),
+             RenderBundleErrorInner::Bind(e) => e.webgpu_error_type(),
+             RenderBundleErrorInner::InvalidResource(e) => e.webgpu_error_type(),
++            RenderBundleErrorInner::DebugGroup(e) => e.webgpu_error_type(),
+         }
+     }
+ }
+@@ -1585,16 +1767,23 @@ pub mod bundle_ffi {
      pub fn wgpu_render_bundle_set_vertex_buffer(
          bundle: &mut RenderBundleEncoder,
          slot: u32,
@@ -59428,7 +59529,7 @@ index d26dae86a3..3fe23a9fe0 100644
      }
  
      pub fn wgpu_render_bundle_set_index_buffer(
-@@ -1617,16 +1756,6 @@ pub mod bundle_ffi {
+@@ -1617,16 +1806,6 @@ pub mod bundle_ffi {
          size_bytes: u32,
          data: *const u8,
      ) {
@@ -59445,6 +59546,51 @@ index d26dae86a3..3fe23a9fe0 100644
          let data_slice = unsafe { slice::from_raw_parts(data, size_bytes as usize) };
          let value_offset = pass.base.immediates_data.len().try_into().expect(
              "Ran out of immediate data space. Don't set 4gb of immediates per RenderBundle.",
+@@ -1712,14 +1891,20 @@ pub mod bundle_ffi {
+     /// This function is unsafe as there is no guarantee that the given `label`
+     /// is a valid null-terminated string.
+     pub unsafe fn wgpu_render_bundle_push_debug_group(
+-        _bundle: &mut RenderBundleEncoder,
+-        _label: RawString,
++        bundle: &mut RenderBundleEncoder,
++        label: RawString,
+     ) {
+-        //TODO
++        let label = unsafe { core::ffi::CStr::from_ptr(label) }.to_string_lossy();
++        let bytes = label.as_bytes();
++        bundle.base.string_data.extend_from_slice(bytes);
++        bundle.base.commands.push(RenderCommand::PushDebugGroup {
++            color: 0,
++            len: bytes.len(),
++        });
+     }
+ 
+-    pub fn wgpu_render_bundle_pop_debug_group(_bundle: &mut RenderBundleEncoder) {
+-        //TODO
++    pub fn wgpu_render_bundle_pop_debug_group(bundle: &mut RenderBundleEncoder) {
++        bundle.base.commands.push(RenderCommand::PopDebugGroup);
+     }
+ 
+     /// # Safety
+@@ -1727,9 +1912,15 @@ pub mod bundle_ffi {
+     /// This function is unsafe as there is no guarantee that the given `label`
+     /// is a valid null-terminated string.
+     pub unsafe fn wgpu_render_bundle_insert_debug_marker(
+-        _bundle: &mut RenderBundleEncoder,
+-        _label: RawString,
++        bundle: &mut RenderBundleEncoder,
++        label: RawString,
+     ) {
+-        //TODO
++        let label = unsafe { core::ffi::CStr::from_ptr(label) }.to_string_lossy();
++        let bytes = label.as_bytes();
++        bundle.base.string_data.extend_from_slice(bytes);
++        bundle.base.commands.push(RenderCommand::InsertDebugMarker {
++            color: 0,
++            len: bytes.len(),
++        });
+     }
+ }
 diff --git a/wgpu-core/src/command/compute.rs b/wgpu-core/src/command/compute.rs
 index 7ae15dd535..83dc070c44 100644
 --- a/wgpu-core/src/command/compute.rs
