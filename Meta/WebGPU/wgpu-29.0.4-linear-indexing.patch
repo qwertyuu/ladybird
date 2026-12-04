@@ -25,7 +25,7 @@ index 2426827ef4..890ea39b14 100644
  env_logger = { version = "0.11", git = "https://github.com/rust-cli/env_logger.git", rev = "d550741" }
  libtest-mimic = { version = "0.8", git = "https://github.com/cwfitzgerald/libtest-mimic.git", rev = "9979b3c" }
 diff --git a/cts_runner/fail.lst b/cts_runner/fail.lst
-index 112eba6a5a..bba115cc5b 100644
+index 112eba6a5a..4762524533 100644
 --- a/cts_runner/fail.lst
 +++ b/cts_runner/fail.lst
 @@ -16,18 +16,11 @@ webgpu:api,operation,rendering,3d_texture_slices:* // https://github.com/gfx-rs/
@@ -48,7 +48,11 @@ index 112eba6a5a..bba115cc5b 100644
  webgpu:api,validation,createView:texture_state:* // 0%, https://github.com/gfx-rs/wgpu/issues/7881
  webgpu:api,validation,encoding,cmds,copyTextureToTexture:copy_ranges:* // ***, https://github.com/gfx-rs/wgpu/issues/8118
  webgpu:api,validation,encoding,cmds,debug:* // 92%, https://github.com/gfx-rs/wgpu/issues/8039
-@@ -45,20 +38,14 @@ webgpu:api,validation,encoding,render_bundle:* // 81%, readonly flag normalizati
+@@ -41,24 +34,15 @@ webgpu:api,validation,encoding,cmds,setImmediates:* // 0%, feature not implement
+ webgpu:api,validation,encoding,createRenderBundleEncoder:* // 26%, empty attachments, format compatibility
+ webgpu:api,validation,encoding,encoder_open_state:* // https://github.com/gfx-rs/wgpu/issues/7857
+ webgpu:api,validation,encoding,queries,resolveQuerySet:* // 93%, https://github.com/gfx-rs/wgpu/issues/7881
+-webgpu:api,validation,encoding,render_bundle:* // 81%, readonly flag normalization mismatch
  webgpu:api,validation,image_copy,buffer_texture_copies:* // https://github.com/gfx-rs/wgpu/issues/7946
  webgpu:api,validation,layout_shader_compat:pipeline_layout_shader_exact_match:* // dx12, https://bugzilla.mozilla.org/show_bug.cgi?id=2017725
  webgpu:api,validation,non_filterable_texture:non_filterable_texture_with_filtering_sampler:* // 80%, depth textures with filtering samplers
@@ -56,9 +60,9 @@ index 112eba6a5a..bba115cc5b 100644
  webgpu:api,validation,queue,buffer_mapped:* // ***, vulkan
  webgpu:api,validation,queue,destroyed,* // 71%, writeBuffer/writeTexture return value, destroyed query set
 -webgpu:api,validation,queue,writeBuffer:ranges:* // 0%, missing OperationError for invalid ranges
- webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle_and_pipeline,depth_stencil_read_only_write_state:* // fails on dx12
+-webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle_and_pipeline,depth_stencil_read_only_write_state:* // fails on dx12
 -webgpu:api,validation,render_pass,render_pass_descriptor:depth_stencil_attachment,loadOp_storeOp_match_depthReadOnly_stencilReadOnly:* // 33%, missing validation: depth/stencil load/store ops provided for missing texture format aspects
- webgpu:api,validation,render_pipeline,fragment_state:dual_source_blending,color_target_count:*
+-webgpu:api,validation,render_pipeline,fragment_state:dual_source_blending,color_target_count:*
 -webgpu:api,validation,render_pipeline,fragment_state:pipeline_output_targets,blend:* // 95%, blend factors reading source alpha require vec4
 -webgpu:api,validation,render_pipeline,fragment_state:pipeline_output_targets:* // 3%, color target without shader output requires writeMask=0
  webgpu:api,validation,render_pipeline,inter_stage:* // 15%, inter-stage type validation gaps and interpolation default handling
@@ -69,7 +73,7 @@ index 112eba6a5a..bba115cc5b 100644
  webgpu:api,validation,render_pipeline,vertex_state:max_vertex_attribute_limit:* // 0%, empty vertex buffers not counted, GPUInternalError no message
  webgpu:api,validation,render_pipeline,vertex_state:max_vertex_buffer_limit:* // 0%, empty vertex buffers not counted toward limit
  webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_contained_in_stride:* // fails on metal in CI https://github.com/gfx-rs/wgpu/issues/8312
-@@ -70,113 +57,3 @@ webgpu:api,validation,texture,destroy:submit_a_destroyed_texture_as_attachment:*
+@@ -70,113 +54,3 @@ webgpu:api,validation,texture,destroy:submit_a_destroyed_texture_as_attachment:*
  
  webgpu:shader,execution,expression,call,builtin,atan2:f16:* // dx12, fails with dxc, passes with fxc, https://github.com/gfx-rs/wgpu/issues/9179
  
@@ -184,7 +188,7 @@ index 112eba6a5a..bba115cc5b 100644
 -webgpu:shader,validation,types,* // 95%, texture_external not supported (2 tests), atomic validation gaps (8 tests), pointer validation gaps (5 tests), 16-bit normalized storage texture formats (36 tests)
 -webgpu:shader,validation,uniformity,* // 21%, https://github.com/gfx-rs/wgpu/issues/4369
 diff --git a/cts_runner/test.lst b/cts_runner/test.lst
-index 331532250d..4edbd54beb 100644
+index 331532250d..e024c31a6d 100644
 --- a/cts_runner/test.lst
 +++ b/cts_runner/test.lst
 @@ -58,6 +58,7 @@ webgpu:api,operation,vertex_state,correctness:setVertexBuffer_offset_and_attribu
@@ -221,7 +225,15 @@ index 331532250d..4edbd54beb 100644
  webgpu:api,validation,createPipelineLayout:*
  webgpu:api,validation,createSampler:*
  webgpu:api,validation,createTexture:*
-@@ -218,6 +225,7 @@ webgpu:api,validation,image_copy,layout_related:required_bytes_in_copy:*
+@@ -181,6 +188,7 @@ webgpu:api,validation,encoding,programmable,pipeline_bind_group_compat:*
+ webgpu:api,validation,encoding,queries,begin_end:nesting:*
+ webgpu:api,validation,encoding,queries,begin_end:occlusion_query,*
+ webgpu:api,validation,encoding,queries,general:occlusion_query,*
++webgpu:api,validation,encoding,render_bundle:*
+ webgpu:api,validation,error_scope:*
+ webgpu:api,validation,getBindGroupLayout:*
+ webgpu:api,validation,image_copy,buffer_related:*
+@@ -218,6 +226,7 @@ webgpu:api,validation,image_copy,layout_related:required_bytes_in_copy:*
  webgpu:api,validation,image_copy,layout_related:rows_per_image_alignment:*
  webgpu:api,validation,image_copy,texture_related:*
  fails-if(dx12) webgpu:api,validation,layout_shader_compat:pipeline_layout_shader_exact_match:*
@@ -229,7 +241,7 @@ index 331532250d..4edbd54beb 100644
  webgpu:api,validation,query_set,destroy:*
  webgpu:api,validation,queue,buffer_mapped:copyBufferToBuffer:*
  webgpu:api,validation,queue,buffer_mapped:copyBufferToTexture:*
-@@ -228,6 +236,7 @@ fails-if(vulkan) webgpu:api,validation,queue,buffer_mapped:writeBuffer:*
+@@ -228,6 +237,7 @@ fails-if(vulkan) webgpu:api,validation,queue,buffer_mapped:writeBuffer:*
  webgpu:api,validation,queue,submit:command_buffer,*
  webgpu:api,validation,queue,writeBuffer:buffer_state:*
  webgpu:api,validation,queue,writeBuffer:buffer,device_mismatch:*
@@ -237,7 +249,13 @@ index 331532250d..4edbd54beb 100644
  webgpu:api,validation,queue,writeBuffer:usages:*
  webgpu:api,validation,queue,writeTexture:*
  webgpu:api,validation,render_pass,attachment_compatibility:render_pass_and_bundle,*
-@@ -240,6 +249,7 @@ webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle
+@@ -235,11 +245,12 @@ webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle
+ webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle_and_pipeline,color_format:*
+ webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle_and_pipeline,color_sparse:*
+ webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle_and_pipeline,depth_format:*
+-fails-if(dx12) webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle_and_pipeline,depth_stencil_read_only_write_state:*
++webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle_and_pipeline,depth_stencil_read_only_write_state:*
+ webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle_and_pipeline,sample_count:*
  webgpu:api,validation,render_pass,render_pass_descriptor:attachments,*
  webgpu:api,validation,render_pass,render_pass_descriptor:color_attachments,*
  webgpu:api,validation,render_pass,render_pass_descriptor:depth_stencil_attachment,depth_clear_value:*
@@ -245,7 +263,7 @@ index 331532250d..4edbd54beb 100644
  webgpu:api,validation,render_pass,render_pass_descriptor:depth_stencil_attachment,sample_counts_mismatch:*
  webgpu:api,validation,render_pass,render_pass_descriptor:occlusionQuerySet,query_set_type:*
  webgpu:api,validation,render_pass,render_pass_descriptor:resolveTarget,*
-@@ -251,6 +261,8 @@ webgpu:api,validation,render_pipeline,float32_blendable:*
+@@ -251,6 +262,8 @@ webgpu:api,validation,render_pipeline,float32_blendable:*
  webgpu:api,validation,render_pipeline,fragment_state:color_target_exists:*
  webgpu:api,validation,render_pipeline,fragment_state:dual_source_blending,*
  webgpu:api,validation,render_pipeline,fragment_state:limits,*
@@ -254,7 +272,7 @@ index 331532250d..4edbd54beb 100644
  webgpu:api,validation,render_pipeline,fragment_state:targets_blend:*
  webgpu:api,validation,render_pipeline,fragment_state:targets_format_filterable:*
  webgpu:api,validation,render_pipeline,fragment_state:targets_format_is_color_format:*
-@@ -264,6 +276,7 @@ fails-if(vulkan) webgpu:api,validation,render_pipeline,misc:external_texture:*
+@@ -264,6 +277,7 @@ fails-if(vulkan) webgpu:api,validation,render_pipeline,misc:external_texture:*
  webgpu:api,validation,render_pipeline,misc:no_attachment:*
  webgpu:api,validation,render_pipeline,misc:pipeline_layout,device_mismatch:*
  webgpu:api,validation,render_pipeline,misc:vertex_state_only:*
@@ -262,7 +280,7 @@ index 331532250d..4edbd54beb 100644
  webgpu:api,validation,render_pipeline,primitive_state:*
  webgpu:api,validation,render_pipeline,resource_compatibility:*
  webgpu:api,validation,render_pipeline,shader_module:*
-@@ -347,118 +360,8 @@ webgpu:shader,execution,shader_io,fragment_builtins:subgroup_invocation_id:*
+@@ -347,118 +361,8 @@ webgpu:shader,execution,shader_io,fragment_builtins:subgroup_invocation_id:*
  webgpu:shader,execution,shader_io,fragment_builtins:subgroup_size:*
  webgpu:shader,execution,statement,compound:*
  
