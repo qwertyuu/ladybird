@@ -9283,7 +9283,7 @@ index f8408695e7..184b793c04 100644
          }
      }
 diff --git a/naga/src/front/wgsl/lower/mod.rs b/naga/src/front/wgsl/lower/mod.rs
-index e7fb73e875..09bebb3e15 100644
+index e7fb73e875..454ad1ecda 100644
 --- a/naga/src/front/wgsl/lower/mod.rs
 +++ b/naga/src/front/wgsl/lower/mod.rs
 @@ -3,15 +3,18 @@ use alloc::{
@@ -10529,6 +10529,20 @@ index e7fb73e875..09bebb3e15 100644
              match mode {
                  Sg::BroadcastFirst => unreachable!(),
                  Sg::Broadcast => ir::GatherMode::Broadcast(index),
+@@ -4816,7 +5676,12 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+                     blend_src,
+                     per_primitive,
+                 };
+-                binding.apply_default_interpolation(&ctx.module.types[ty].inner);
++                // WGSL requires integer user-defined varyings to explicitly
++                // request `@interpolate(flat)`. Only floating-point varyings
++                // receive the implicit perspective/center defaults here.
++                if ctx.module.types[ty].inner.scalar_kind() == Some(ir::ScalarKind::Float) {
++                    binding.apply_default_interpolation(&ctx.module.types[ty].inner);
++                }
+                 Some(binding)
+             }
+             None => None,
 diff --git a/naga/src/front/wgsl/lower/template_list.rs b/naga/src/front/wgsl/lower/template_list.rs
 index 3ad1eeaf9d..d4d9e09c30 100644
 --- a/naga/src/front/wgsl/lower/template_list.rs
@@ -10925,7 +10939,7 @@ index e11d1815c5..35542f548b 100644
  
  #[test]
 diff --git a/naga/src/front/wgsl/parse/mod.rs b/naga/src/front/wgsl/parse/mod.rs
-index 7da8f4db14..69088331c5 100644
+index 7da8f4db14..687c77d408 100644
 --- a/naga/src/front/wgsl/parse/mod.rs
 +++ b/naga/src/front/wgsl/parse/mod.rs
 @@ -83,6 +83,59 @@ struct ExpressionContext<'input, 'temp, 'out> {
@@ -11009,7 +11023,18 @@ index 7da8f4db14..69088331c5 100644
              accumulator = self.expressions.append(
                  ast::Expression::Binary { op, left, right },
                  lexer.span_from(start),
-@@ -432,11 +496,13 @@ impl Parser {
+@@ -201,7 +265,9 @@ impl<'a> BindingParser<'a> {
+                 let (raw, span) = lexer.next_ident_with_span()?;
+                 self.interpolation
+                     .set(conv::map_interpolation(raw, span)?, name_span)?;
+-                if lexer.next_if(Token::Separator(',')) {
++                if lexer.next_if(Token::Separator(','))
++                    && !matches!(lexer.peek().0, Token::Paren(')'))
++                {
+                     let (raw, span) = lexer.next_ident_with_span()?;
+                     self.sampling
+                         .set(conv::map_sampling(raw, span)?, name_span)?;
+@@ -432,11 +498,13 @@ impl Parser {
          }
  
          let expr = match token {
@@ -11025,7 +11050,7 @@ index 7da8f4db14..69088331c5 100644
              }
              (Token::Word("true"), _) => ast::Expression::Literal(ast::Literal::Bool(true)),
              (Token::Word("false"), _) => ast::Expression::Literal(ast::Literal::Bool(false)),
-@@ -507,7 +573,7 @@ impl Parser {
+@@ -507,7 +575,7 @@ impl Parser {
                  return Err(Box::new(Error::Unexpected(
                      other.1,
                      ExpectedToken::PrimaryExpression,
@@ -11034,7 +11059,7 @@ index 7da8f4db14..69088331c5 100644
              }
          };
  
-@@ -655,15 +721,20 @@ impl Parser {
+@@ -655,15 +723,20 @@ impl Parser {
                      this.component_or_swizzle_specifier(span, lexer, ctx, expr)?
                  }
                  (Token::Word(word), span) => {
@@ -11063,7 +11088,7 @@ index 7da8f4db14..69088331c5 100644
                  }
                  (_, span) => {
                      return Err(Box::new(Error::Unexpected(span, expected_token)));
-@@ -1036,13 +1107,24 @@ impl Parser {
+@@ -1036,13 +1109,24 @@ impl Parser {
                  block.stmts.push(ast::Statement {
                      kind: ast::StatementKind::Phony(expr),
                      span,
@@ -11088,7 +11113,7 @@ index 7da8f4db14..69088331c5 100644
          let (op, value) = match lexer.next() {
              (Token::Operation('='), _) => {
                  let value = self.expression(lexer, ctx)?;
-@@ -1075,20 +1157,22 @@ impl Parser {
+@@ -1075,20 +1159,22 @@ impl Parser {
                      _ => unreachable!(),
                  };
  
@@ -11113,7 +11138,7 @@ index 7da8f4db14..69088331c5 100644
          });
          Ok(())
      }
-@@ -1120,12 +1204,30 @@ impl Parser {
+@@ -1120,12 +1206,30 @@ impl Parser {
          let arguments = self.arguments(lexer, context)?;
          let span = lexer.span_with_start(name_span);
  
@@ -11144,7 +11169,7 @@ index 7da8f4db14..69088331c5 100644
          });
  
          self.pop_rule_span(lexer);
-@@ -1236,6 +1338,7 @@ impl Parser {
+@@ -1236,6 +1340,7 @@ impl Parser {
          block.stmts.push(ast::Statement {
              kind: ast::StatementKind::LocalDecl(local_decl),
              span,
@@ -11152,7 +11177,7 @@ index 7da8f4db14..69088331c5 100644
          });
  
          Ok(())
-@@ -1251,6 +1354,22 @@ impl Parser {
+@@ -1251,6 +1356,22 @@ impl Parser {
          self.track_recursion(|this| {
              this.push_rule_span(Rule::Statement, lexer);
  
@@ -11175,7 +11200,7 @@ index 7da8f4db14..69088331c5 100644
              // We peek here instead of eagerly getting the next token since
              // `Parser::block` expects its first token to be `{`.
              //
-@@ -1258,10 +1377,14 @@ impl Parser {
+@@ -1258,10 +1379,14 @@ impl Parser {
              // `statement` is the only exception where there are multiple choices.
              match lexer.peek() {
                  (token, _) if is_start_of_compound_statement(token) => {
@@ -11191,7 +11216,7 @@ index 7da8f4db14..69088331c5 100644
                      });
                      this.pop_rule_span(lexer);
                      return Ok(());
-@@ -1271,6 +1394,12 @@ impl Parser {
+@@ -1271,6 +1396,12 @@ impl Parser {
  
              let kind = match lexer.next() {
                  (Token::Separator(';'), _) => {
@@ -11204,7 +11229,7 @@ index 7da8f4db14..69088331c5 100644
                      this.pop_rule_span(lexer);
                      return Ok(());
                  }
-@@ -1322,6 +1451,7 @@ impl Parser {
+@@ -1322,6 +1453,7 @@ impl Parser {
                          reject.stmts.push(ast::Statement {
                              kind: sub_stmt,
                              span,
@@ -11212,7 +11237,7 @@ index 7da8f4db14..69088331c5 100644
                          })
                      }
  
-@@ -1333,6 +1463,21 @@ impl Parser {
+@@ -1333,6 +1465,21 @@ impl Parser {
                  }
                  (Token::Word("switch"), _) => {
                      let selector = this.expression(lexer, ctx)?;
@@ -11234,7 +11259,7 @@ index 7da8f4db14..69088331c5 100644
                      let brace_span = lexer.expect_span(Token::Paren('{'))?;
                      let brace_nesting_level =
                          Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
-@@ -1387,12 +1532,16 @@ impl Parser {
+@@ -1387,12 +1534,16 @@ impl Parser {
                                  return Err(Box::new(Error::Unexpected(
                                      span,
                                      ExpectedToken::SwitchItem,
@@ -11253,7 +11278,7 @@ index 7da8f4db14..69088331c5 100644
                  }
                  (Token::Word("loop"), _) => this.r#loop(lexer, ctx, brace_nesting_level)?,
                  (Token::Word("while"), _) => {
-@@ -1404,6 +1553,7 @@ impl Parser {
+@@ -1404,6 +1555,7 @@ impl Parser {
                      reject.stmts.push(ast::Statement {
                          kind: ast::StatementKind::Break,
                          span,
@@ -11261,7 +11286,7 @@ index 7da8f4db14..69088331c5 100644
                      });
  
                      body.stmts.push(ast::Statement {
-@@ -1413,12 +1563,14 @@ impl Parser {
+@@ -1413,12 +1565,14 @@ impl Parser {
                              reject,
                          },
                          span,
@@ -11276,7 +11301,7 @@ index 7da8f4db14..69088331c5 100644
                      });
  
                      ast::StatementKind::Loop {
-@@ -1455,6 +1607,7 @@ impl Parser {
+@@ -1455,6 +1609,7 @@ impl Parser {
                          reject.stmts.push(ast::Statement {
                              kind: ast::StatementKind::Break,
                              span,
@@ -11284,7 +11309,7 @@ index 7da8f4db14..69088331c5 100644
                          });
                          body.stmts.push(ast::Statement {
                              kind: ast::StatementKind::If {
-@@ -1463,6 +1616,7 @@ impl Parser {
+@@ -1463,6 +1618,7 @@ impl Parser {
                                  reject,
                              },
                              span,
@@ -11292,7 +11317,7 @@ index 7da8f4db14..69088331c5 100644
                          });
                      };
  
-@@ -1483,6 +1637,7 @@ impl Parser {
+@@ -1483,6 +1639,7 @@ impl Parser {
                      body.stmts.push(ast::Statement {
                          kind: ast::StatementKind::Block(block),
                          span,
@@ -11300,7 +11325,7 @@ index 7da8f4db14..69088331c5 100644
                      });
  
                      ctx.local_table.pop_scope();
-@@ -1527,6 +1682,12 @@ impl Parser {
+@@ -1527,6 +1684,12 @@ impl Parser {
                      ast::StatementKind::ConstAssert(condition)
                  }
                  token => {
@@ -11313,7 +11338,7 @@ index 7da8f4db14..69088331c5 100644
                      this.variable_or_value_or_func_call_or_variable_updating_statement(
                          lexer,
                          ctx,
-@@ -1540,8 +1701,26 @@ impl Parser {
+@@ -1540,8 +1703,26 @@ impl Parser {
                  }
              };
  
@@ -11341,7 +11366,7 @@ index 7da8f4db14..69088331c5 100644
  
              Ok(())
          })
-@@ -1557,6 +1736,21 @@ impl Parser {
+@@ -1557,6 +1738,21 @@ impl Parser {
          let mut continuing = ast::Block::default();
          let mut break_if = None;
  
@@ -11363,7 +11388,7 @@ index 7da8f4db14..69088331c5 100644
          let brace_span = lexer.expect_span(Token::Paren('{'))?;
          let brace_nesting_level = Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
  
-@@ -1567,6 +1761,22 @@ impl Parser {
+@@ -1567,6 +1763,22 @@ impl Parser {
                  // Branch for the `continuing` block, this must be
                  // the last thing in the loop body
  
@@ -11386,7 +11411,7 @@ index 7da8f4db14..69088331c5 100644
                  // Expect a opening brace to start the continuing block
                  let brace_span = lexer.expect_span(Token::Paren('{'))?;
                  let brace_nesting_level =
-@@ -1656,15 +1866,6 @@ impl Parser {
+@@ -1656,15 +1868,6 @@ impl Parser {
          }
          self.pop_rule_span(lexer);
  
@@ -11402,7 +11427,7 @@ index 7da8f4db14..69088331c5 100644
          let brace_span = lexer.expect_span(Token::Paren('{'))?;
          let brace_nesting_level = Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
          let mut block = ast::Block::default();
-@@ -1675,7 +1876,13 @@ impl Parser {
+@@ -1675,7 +1878,13 @@ impl Parser {
          ctx.local_table.pop_scope();
  
          let span = self.pop_rule_span(lexer);
@@ -11417,7 +11442,7 @@ index 7da8f4db14..69088331c5 100644
      }
  
      fn varying_binding<'a>(
-@@ -1997,7 +2204,7 @@ impl Parser {
+@@ -1997,7 +2206,7 @@ impl Parser {
                                  return Err(Box::new(Error::Unexpected(
                                      other.1,
                                      ExpectedToken::WorkgroupSizeSeparator,
@@ -11426,7 +11451,7 @@ index 7da8f4db14..69088331c5 100644
                              }
                          }
                      }
-@@ -2038,7 +2245,7 @@ impl Parser {
+@@ -2038,7 +2247,7 @@ impl Parser {
                  });
              }
              (Some(_), None) => {
@@ -11435,7 +11460,7 @@ index 7da8f4db14..69088331c5 100644
              }
              (None, Some(_)) => return Err(Box::new(Error::MissingAttribute("group", attrib_span))),
              (None, None) => {}
-@@ -2120,6 +2327,9 @@ impl Parser {
+@@ -2120,6 +2329,9 @@ impl Parser {
              }
              (Token::Word("var"), _) => {
                  ensure_no_diag_attrs("`var`s".into(), diagnostic_filters)?;
@@ -11445,7 +11470,7 @@ index 7da8f4db14..69088331c5 100644
  
                  let mut var = self.variable_decl(lexer, &mut ctx)?;
                  var.binding = binding.take();
-@@ -2141,6 +2351,15 @@ impl Parser {
+@@ -2141,6 +2353,15 @@ impl Parser {
                      out,
                      &mut dependencies,
                  )?;
@@ -11461,7 +11486,7 @@ index 7da8f4db14..69088331c5 100644
                  Some(ast::GlobalDeclKind::Fn(ast::Function {
                      entry_point: if let Some(stage) = stage.value {
                          if stage.compute_like() && workgroup_size.value.is_none() {
-@@ -2194,7 +2413,7 @@ impl Parser {
+@@ -2194,7 +2415,7 @@ impl Parser {
                  return Err(Box::new(Error::Unexpected(
                      other.1,
                      ExpectedToken::GlobalItem,
@@ -11470,7 +11495,7 @@ index 7da8f4db14..69088331c5 100644
              }
          };
  
-@@ -2254,10 +2473,9 @@ impl Parser {
+@@ -2254,10 +2475,9 @@ impl Parser {
                              let extension = match kind {
                                  EnableExtension::Implemented(kind) => kind,
                                  EnableExtension::Unimplemented(kind) => {
@@ -11484,7 +11509,7 @@ index 7da8f4db14..69088331c5 100644
                                  }
                              };
                              // Check if the required capability is supported
-@@ -2275,11 +2493,10 @@ impl Parser {
+@@ -2275,11 +2495,10 @@ impl Parser {
                      DirectiveKind::Requires => {
                          self.directive_ident_list(&mut lexer, |ident, span| {
                              match LanguageExtension::from_ident(ident) {
