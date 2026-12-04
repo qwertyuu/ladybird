@@ -25,13 +25,16 @@ index 2426827ef4..890ea39b14 100644
  env_logger = { version = "0.11", git = "https://github.com/rust-cli/env_logger.git", rev = "d550741" }
  libtest-mimic = { version = "0.8", git = "https://github.com/cwfitzgerald/libtest-mimic.git", rev = "9979b3c" }
 diff --git a/cts_runner/fail.lst b/cts_runner/fail.lst
-index 112eba6a5a..6beefa16a3 100644
+index 112eba6a5a..474f6498f9 100644
 --- a/cts_runner/fail.lst
 +++ b/cts_runner/fail.lst
-@@ -15,168 +15,17 @@
- webgpu:api,operation,rendering,3d_texture_slices:* // https://github.com/gfx-rs/wgpu/issues/9455
+@@ -12,171 +12,9 @@
+ // The `cts_runner` integration test `lst_files_are_sorted` verifies that test selectors
+ // appear in this file in order -- including ones in comments.
  
- webgpu:api,validation,buffer,create:new_usages,* // https://github.com/denoland/deno/issues/33846; possibly issues with wgpu extensions
+-webgpu:api,operation,rendering,3d_texture_slices:* // https://github.com/gfx-rs/wgpu/issues/9455
+-
+-webgpu:api,validation,buffer,create:new_usages,* // https://github.com/denoland/deno/issues/33846; possibly issues with wgpu extensions
 -webgpu:api,validation,buffer,mapping:* // crash
 -webgpu:api,validation,capability_checks,features,* // 21%, TypeError not thrown for missing features (needs deno_webgpu fix)
 -webgpu:api,validation,capability_checks,limits,* // 60%, workgroup storage size validation unimplemented; interstage vars counting; bind group timing on dx12
@@ -39,8 +42,7 @@ index 112eba6a5a..6beefa16a3 100644
 -webgpu:api,validation,compute_pipeline:overrides,workgroup_size,limits,workgroup_storage_size:* // 0%, missing workgroup storage size validation
 -webgpu:api,validation,compute_pipeline:overrides,workgroup_size,limits:* // 0%
 -webgpu:api,validation,createBindGroup:buffer,resource_state:* // 0%, https://github.com/gfx-rs/wgpu/issues/7881
-+webgpu:api,validation,capability_checks,limits,* // Remaining failures include maxColorAttachmentBytesPerSample cases using 4x rgba32uint.
- webgpu:api,validation,createBindGroup:external_texture,* // 0%, no external external texture in deno
+-webgpu:api,validation,createBindGroup:external_texture,* // 0%, no external external texture in deno
 -webgpu:api,validation,createBindGroup:texture,resource_state:* // crash, https://github.com/gfx-rs/wgpu/issues/7881
 -webgpu:api,validation,createBindGroupLayout:max_resources_per_stage,in_pipeline_layout:* // metal, https://github.com/gfx-rs/wgpu/issues/8173
 -webgpu:api,validation,createBindGroupLayout:visibility,VERTEX_shader_stage_buffer_type:* // 25%, writable storage buffers not allowed in VERTEX
@@ -48,8 +50,8 @@ index 112eba6a5a..6beefa16a3 100644
 -webgpu:api,validation,createBindGroupLayout:visibility:* // 25%, missing per-stage storage limits
 -webgpu:api,validation,createView:texture_state:* // 0%, https://github.com/gfx-rs/wgpu/issues/7881
 -webgpu:api,validation,encoding,cmds,copyTextureToTexture:copy_ranges:* // ***, https://github.com/gfx-rs/wgpu/issues/8118
- webgpu:api,validation,encoding,cmds,debug:* // 92%, https://github.com/gfx-rs/wgpu/issues/8039
- webgpu:api,validation,encoding,cmds,render,* // https://github.com/gfx-rs/wgpu/issues/7912
+-webgpu:api,validation,encoding,cmds,debug:* // 92%, https://github.com/gfx-rs/wgpu/issues/8039
+-webgpu:api,validation,encoding,cmds,render,* // https://github.com/gfx-rs/wgpu/issues/7912
 -webgpu:api,validation,encoding,cmds,setBindGroup:dynamic_offsets_match_expectations_in_pass_encoder:* // deno unwrap
 -webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoderType="compute%20pass";state="destroyed";* // https://github.com/gfx-rs/wgpu/issues/7881
 -webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoderType="render%20bundle";state="destroyed";* // https://github.com/gfx-rs/wgpu/issues/7881
@@ -57,7 +59,7 @@ index 112eba6a5a..6beefa16a3 100644
 -webgpu:api,validation,encoding,cmds,setBindGroup:u32array_start_and_length:* // deno unwrap
 -webgpu:api,validation,encoding,cmds,setImmediates:* // 0%, feature not implemented
 -webgpu:api,validation,encoding,createRenderBundleEncoder:* // 26%, empty attachments, format compatibility
- webgpu:api,validation,encoding,encoder_open_state:* // https://github.com/gfx-rs/wgpu/issues/7857
+-webgpu:api,validation,encoding,encoder_open_state:* // https://github.com/gfx-rs/wgpu/issues/7857
 -webgpu:api,validation,encoding,queries,resolveQuerySet:* // 93%, https://github.com/gfx-rs/wgpu/issues/7881
 -webgpu:api,validation,encoding,render_bundle:* // 81%, readonly flag normalization mismatch
 -webgpu:api,validation,image_copy,buffer_texture_copies:* // https://github.com/gfx-rs/wgpu/issues/7946
@@ -72,18 +74,19 @@ index 112eba6a5a..6beefa16a3 100644
 -webgpu:api,validation,render_pipeline,fragment_state:dual_source_blending,color_target_count:*
 -webgpu:api,validation,render_pipeline,fragment_state:pipeline_output_targets,blend:* // 95%, blend factors reading source alpha require vec4
 -webgpu:api,validation,render_pipeline,fragment_state:pipeline_output_targets:* // 3%, color target without shader output requires writeMask=0
- webgpu:api,validation,render_pipeline,inter_stage:* // 15%, inter-stage type validation gaps and interpolation default handling
- webgpu:api,validation,render_pipeline,misc:external_texture:* // 0%, no external texture in deno
- webgpu:api,validation,render_pipeline,misc:storage_texture,format:* // 8%, similar to compute pipeline issue
+-webgpu:api,validation,render_pipeline,inter_stage:* // 15%, inter-stage type validation gaps and interpolation default handling
+-webgpu:api,validation,render_pipeline,misc:external_texture:* // 0%, no external texture in deno
+-webgpu:api,validation,render_pipeline,misc:storage_texture,format:* // 8%, similar to compute pipeline issue
 -webgpu:api,validation,render_pipeline,multisample_state:* // 60%, https://github.com/gfx-rs/wgpu/issues/8779
 -webgpu:api,validation,render_pipeline,overrides:* // 17%, missing validation: invalid pipeline constant identifiers silently ignored
 -webgpu:api,validation,render_pipeline,vertex_state:max_vertex_attribute_limit:* // 0%, empty vertex buffers not counted, GPUInternalError no message
 -webgpu:api,validation,render_pipeline,vertex_state:max_vertex_buffer_limit:* // 0%, empty vertex buffers not counted toward limit
-+webgpu:api,validation,render_pipeline,multisample_state:* // first_format_blendable_and_has_alpha assumes 4x support for formats where only 1x is guaranteed
++webgpu:api,validation,capability_checks,limits,* // Remaining failures include maxColorAttachmentBytesPerSample cases using 4x rgba32uint.
++webgpu:api,validation,render_pipeline,misc:external_texture:* // SPIR-V backend lacks external texture lowering; CTS expects pipeline creation to succeed.
  webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_contained_in_stride:* // fails on metal in CI https://github.com/gfx-rs/wgpu/issues/8312
  webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_offset_alignment:* // fails on metal in CI
 -webgpu:api,validation,resource_usages,texture,in_pass_encoder:subresources_and_binding_types_combination_for_color:* // 92%, https://github.com/gfx-rs/wgpu/issues/3126
- webgpu:api,validation,resource_usages,texture,in_render_common:subresources,depth_stencil_attachment_and_bind_group:* // 69%, https://github.com/gfx-rs/wgpu/issues/8705
+-webgpu:api,validation,resource_usages,texture,in_render_common:subresources,depth_stencil_attachment_and_bind_group:* // 69%, https://github.com/gfx-rs/wgpu/issues/8705
 -webgpu:api,validation,state,device_lost,destroy:* // crash
 -webgpu:api,validation,texture,destroy:submit_a_destroyed_texture_as_attachment:* // 44%, https://github.com/gfx-rs/wgpu/issues/8714
  
@@ -9923,7 +9926,7 @@ index df115a83fd..6f598e98ad 100644
      /// Operations which have been wrapped in a helper function. The value is
      /// the ID of the function, which should be called instead of emitting code
 diff --git a/naga/src/back/spv/writer.rs b/naga/src/back/spv/writer.rs
-index 5fc74350ca..e8ca6ba71e 100644
+index 5fc74350ca..e4d5c256f9 100644
 --- a/naga/src/back/spv/writer.rs
 +++ b/naga/src/back/spv/writer.rs
 @@ -99,6 +99,7 @@ impl Writer {
@@ -10430,7 +10433,18 @@ index 5fc74350ca..e8ca6ba71e 100644
                  }
                  if let Some(ref result) = entry_point.function.result {
                      if contains_builtin(
-@@ -2130,6 +2484,22 @@ impl Writer {
+@@ -1921,7 +2275,9 @@ impl Writer {
+                         self.request_image_format_capabilities(format.into())?;
+                         false
+                     }
+-                    crate::ImageClass::External => unimplemented!(),
++                    crate::ImageClass::External => {
++                        return Err(Error::FeatureNotImplemented("external textures"));
++                    }
+                 };
+ 
+                 match dim {
+@@ -2130,6 +2486,22 @@ impl Writer {
                          }
                      }
                  }
@@ -10453,7 +10467,7 @@ index 5fc74350ca..e8ca6ba71e 100644
                  crate::TypeInner::Struct {
                      ref members,
                      span: _,
-@@ -3139,6 +3509,9 @@ impl Writer {
+@@ -3139,6 +3511,9 @@ impl Writer {
                      Bi::WorkGroupId => BuiltIn::WorkgroupId,
                      Bi::WorkGroupSize => BuiltIn::WorkgroupSize,
                      Bi::NumWorkGroups => BuiltIn::NumWorkgroups,
@@ -10463,7 +10477,7 @@ index 5fc74350ca..e8ca6ba71e 100644
                      // Subgroup
                      Bi::NumSubgroups => {
                          self.require_any(
-@@ -3355,9 +3728,26 @@ impl Writer {
+@@ -3355,9 +3730,26 @@ impl Writer {
          let init_word = global_variable
              .init
              .map(|constant| self.constant_ids[constant]);
@@ -10493,7 +10507,7 @@ index 5fc74350ca..e8ca6ba71e 100644
  
          // generate the wrapping structure if needed
          let pointer_type_id = if global_needs_wrapper(ir_module, global_variable) {
-@@ -3626,7 +4016,14 @@ impl Writer {
+@@ -3626,7 +4018,14 @@ impl Writer {
          }
  
          // write all types
@@ -10509,7 +10523,7 @@ index 5fc74350ca..e8ca6ba71e 100644
              self.write_type_declaration_arena(ir_module, handle)?;
          }
  
-@@ -3698,7 +4095,19 @@ impl Writer {
+@@ -3698,7 +4097,19 @@ impl Writer {
                      continue;
                  }
              }
@@ -10530,7 +10544,7 @@ index 5fc74350ca..e8ca6ba71e 100644
              self.lookup_function.insert(handle, id);
          }
  
-@@ -3767,6 +4176,117 @@ impl Writer {
+@@ -3767,6 +4178,117 @@ impl Writer {
      ) -> Result<(), Error> {
          self.reset();
  
@@ -10648,7 +10662,7 @@ index 5fc74350ca..e8ca6ba71e 100644
          // Try to find the entry point and corresponding index
          let ep_index = match pipeline_options {
              Some(po) => {
-@@ -3846,3 +4366,58 @@ fn test_write_physical_layout() {
+@@ -3846,3 +4368,58 @@ fn test_write_physical_layout() {
      writer.write_physical_layout();
      assert_eq!(writer.physical_layout.bound, 3);
  }
