@@ -25,7 +25,7 @@ index 2426827ef4..890ea39b14 100644
  env_logger = { version = "0.11", git = "https://github.com/rust-cli/env_logger.git", rev = "d550741" }
  libtest-mimic = { version = "0.8", git = "https://github.com/cwfitzgerald/libtest-mimic.git", rev = "9979b3c" }
 diff --git a/cts_runner/fail.lst b/cts_runner/fail.lst
-index 112eba6a5a..48bc172b90 100644
+index 112eba6a5a..d078e6097e 100644
 --- a/cts_runner/fail.lst
 +++ b/cts_runner/fail.lst
 @@ -16,18 +16,11 @@ webgpu:api,operation,rendering,3d_texture_slices:* // https://github.com/gfx-rs/
@@ -56,7 +56,7 @@ index 112eba6a5a..48bc172b90 100644
  webgpu:api,validation,queue,buffer_mapped:* // ***, vulkan
  webgpu:api,validation,queue,destroyed,* // 71%, writeBuffer/writeTexture return value, destroyed query set
  webgpu:api,validation,queue,writeBuffer:ranges:* // 0%, missing OperationError for invalid ranges
-@@ -83,11 +75,6 @@ webgpu:shader,validation,expression,binary,bitwise_shift:invalid_types:* // 93%,
+@@ -83,68 +75,6 @@ webgpu:shader,validation,expression,binary,bitwise_shift:invalid_types:* // 93%,
  webgpu:shader,validation,expression,binary,comparison:* // 74%, https://github.com/gfx-rs/wgpu/issues/5474
  webgpu:shader,validation,expression,binary,div_rem:* // 86%, https://github.com/gfx-rs/wgpu/issues/5474
  webgpu:shader,validation,expression,binary,short_circuiting_and_or:* // 92%, https://github.com/gfx-rs/wgpu/issues/8440
@@ -65,11 +65,68 @@ index 112eba6a5a..48bc172b90 100644
 -webgpu:shader,validation,expression,call,builtin,atomics:* // 86%, atomics in vertex shaders, invalid address spaces/access modes
 -webgpu:shader,validation,expression,call,builtin,bitcast:* // 57%, bitcast const-eval unimplemented; size validation missing; f16 vector validation incorrect
 -webgpu:shader,validation,expression,call,builtin,clamp:* // 71%, clamp low<=high constraint not checked for const/override parameters
- webgpu:shader,validation,expression,call,builtin,countLeadingZeros:* // 98%, atomic type validation gap, https://github.com/gfx-rs/wgpu/issues/5474
- webgpu:shader,validation,expression,call,builtin,countOneBits:* // 98%, atomic type validation gap, https://github.com/gfx-rs/wgpu/issues/5474
- webgpu:shader,validation,expression,call,builtin,countTrailingZeros:* // 98%, atomic type validation gap, https://github.com/gfx-rs/wgpu/issues/5474
+-webgpu:shader,validation,expression,call,builtin,countLeadingZeros:* // 98%, atomic type validation gap, https://github.com/gfx-rs/wgpu/issues/5474
+-webgpu:shader,validation,expression,call,builtin,countOneBits:* // 98%, atomic type validation gap, https://github.com/gfx-rs/wgpu/issues/5474
+-webgpu:shader,validation,expression,call,builtin,countTrailingZeros:* // 98%, atomic type validation gap, https://github.com/gfx-rs/wgpu/issues/5474
+-webgpu:shader,validation,expression,call,builtin,cross:* // 86%, abstract int/float overflow issues in const eval
+-webgpu:shader,validation,expression,call,builtin,derivatives:* // 83%, f16 support not properly validated
+-webgpu:shader,validation,expression,call,builtin,determinant:* // 71%, abstract int/float const eval issues
+-webgpu:shader,validation,expression,call,builtin,distance:* // 66%, scalar distance uses wrong formula (sqrt instead of abs)
+-webgpu:shader,validation,expression,call,builtin,dot4I8Packed:* // 91%, missing const eval (#4507)
+-webgpu:shader,validation,expression,call,builtin,dot4U8Packed:* // 91%, missing const eval (#4507)
+-webgpu:shader,validation,expression,call,builtin,extractBits:* // 55%, const eval issues
+-webgpu:shader,validation,expression,call,builtin,faceForward:* // 68%, const eval overflow for abstract/f16
+-webgpu:shader,validation,expression,call,builtin,firstLeadingBit:* // 98%, atomic type validation gap, https://github.com/gfx-rs/wgpu/issues/5474
+-webgpu:shader,validation,expression,call,builtin,firstTrailingBit:* // 98%, atomic type validation gap, https://github.com/gfx-rs/wgpu/issues/5474
+-webgpu:shader,validation,expression,call,builtin,fma:* // 85%, const eval issues
+-webgpu:shader,validation,expression,call,builtin,frexp:* // 39%, const/override eval not supported
+-webgpu:shader,validation,expression,call,builtin,insertBits:* // 73%, missing const eval support
+-webgpu:shader,validation,expression,call,builtin,inverseSqrt:* // 61%, const eval overflow for abstract/f16
+-webgpu:shader,validation,expression,call,builtin,ldexp:* // 43%, const eval not implemented
+-webgpu:shader,validation,expression,call,builtin,length:* // 74%, const eval overflow for abstract/f16
+-webgpu:shader,validation,expression,call,builtin,mix:* // 66%, const eval issues
+-webgpu:shader,validation,expression,call,builtin,modf:* // 52%, const eval not fully implemented
+-webgpu:shader,validation,expression,call,builtin,normalize:* // 63%, missing const/override eval overflow validation (intermediate values overflow to infinity)
+-webgpu:shader,validation,expression,call,builtin,pack2x16float:* // 80%, missing const eval (#4507)
+-webgpu:shader,validation,expression,call,builtin,pack2x16snorm:* // 88%, missing const eval (#4507)
+-webgpu:shader,validation,expression,call,builtin,pack2x16unorm:* // 88%, missing const eval (#4507)
+-webgpu:shader,validation,expression,call,builtin,pack4x8snorm:* // 88%, missing const eval (#4507)
+-webgpu:shader,validation,expression,call,builtin,pack4x8unorm:* // 88%, missing const eval (#4507)
+-webgpu:shader,validation,expression,call,builtin,pack4xI8:* // 74%, missing const eval (#4507)
+-webgpu:shader,validation,expression,call,builtin,pack4xI8Clamp:* // 74%, missing const eval (#4507)
+-webgpu:shader,validation,expression,call,builtin,pack4xU8:* // 74%, missing const eval (#4507)
+-webgpu:shader,validation,expression,call,builtin,pack4xU8Clamp:* // 74%, missing const eval (#4507)
+-webgpu:shader,validation,expression,call,builtin,pow:* // 63%, missing const/override eval validation (negative base, zero^non-positive, overflow), http://github.com/gpuweb/issues/4527
+-webgpu:shader,validation,expression,call,builtin,quantizeToF16:* // 77%, overflow validation issues
+-webgpu:shader,validation,expression,call,builtin,reflect:* // 39%, const eval not implemented
+-webgpu:shader,validation,expression,call,builtin,refract:* // 44%, const eval not implemented
+-webgpu:shader,validation,expression,call,builtin,reverseBits:* // 98%, atomic type validation gap, https://github.com/gfx-rs/wgpu/issues/5474
+-webgpu:shader,validation,expression,call,builtin,select:* // >99%, https://github.com/gfx-rs/wgpu/issues/5474
+-webgpu:shader,validation,expression,call,builtin,smoothstep:* // 69%, const eval issues
+-webgpu:shader,validation,expression,call,builtin,textureDimensions:* // >99%, no external texture in deno
+-webgpu:shader,validation,expression,call,builtin,textureGather:* // 99%, https://github.com/gfx-rs/wgpu/issues/8876
+-webgpu:shader,validation,expression,call,builtin,textureGatherCompare:* // 99%, edge case in offset or external texture validation
+-webgpu:shader,validation,expression,call,builtin,textureLoad:* // 99%, texture_external not implemented
+-webgpu:shader,validation,expression,call,builtin,textureSample:* // 99%, texture_external
+-webgpu:shader,validation,expression,call,builtin,textureSampleBaseClampToEdge:* // 96%, texture_external
+-webgpu:shader,validation,expression,call,builtin,textureSampleBias:* // 99%, missing offset validation (range & cube texture)
+-webgpu:shader,validation,expression,call,builtin,textureSampleCompare:* // 99%, missing offset range validation (-8 to +7)
+-webgpu:shader,validation,expression,call,builtin,textureSampleCompareLevel:* // 99%, missing offset range validation (-8 to +7)
+-webgpu:shader,validation,expression,call,builtin,textureSampleGrad:* // 99%, missing offset range validation + depth textures incorrectly accepted
+-webgpu:shader,validation,expression,call,builtin,textureSampleLevel:* // 99%, missing offset validation (cube texture & value range)
+-webgpu:shader,validation,expression,call,builtin,transpose:* // 86%, missing const eval
+-webgpu:shader,validation,expression,call,builtin,unpack2x16float:* // 81%, missing const eval (#4507)
+-webgpu:shader,validation,expression,call,builtin,unpack2x16snorm:* // 81%, missing const eval (#4507)
+-webgpu:shader,validation,expression,call,builtin,unpack2x16unorm:* // 81%, missing const eval (#4507)
+-webgpu:shader,validation,expression,call,builtin,unpack4x8snorm:* // 81%, missing const eval (#4507)
+-webgpu:shader,validation,expression,call,builtin,unpack4x8unorm:* // 81%, missing const eval (#4507)
+-webgpu:shader,validation,expression,call,builtin,unpack4xI8:* // 75%, missing const eval (#4507)
+-webgpu:shader,validation,expression,call,builtin,unpack4xU8:* // 75%, missing const eval (#4507)
+ webgpu:shader,validation,expression,early_evaluation:* // 67%, mixed override/runtime composite evaluation
+ webgpu:shader,validation,expression,matrix,* // 99%, #5474, #8868, atomic
+ webgpu:shader,validation,expression,precedence:* // 76%, https://github.com/gfx-rs/wgpu/issues/4536
 diff --git a/cts_runner/test.lst b/cts_runner/test.lst
-index 331532250d..d2435d236b 100644
+index 331532250d..bb90fb2740 100644
 --- a/cts_runner/test.lst
 +++ b/cts_runner/test.lst
 @@ -58,6 +58,7 @@ webgpu:api,operation,vertex_state,correctness:setVertexBuffer_offset_and_attribu
@@ -114,28 +171,60 @@ index 331532250d..d2435d236b 100644
  webgpu:api,validation,query_set,destroy:*
  webgpu:api,validation,queue,buffer_mapped:copyBufferToBuffer:*
  webgpu:api,validation,queue,buffer_mapped:copyBufferToTexture:*
-@@ -369,7 +377,9 @@ webgpu:shader,validation,expression,binary,parse:*
+@@ -369,52 +377,9 @@ webgpu:shader,validation,expression,binary,parse:*
  webgpu:shader,validation,expression,binary,short_circuiting_and_or:array_override:op="%26%26";a_val=1;b_val=1
  webgpu:shader,validation,expression,binary,short_circuiting_and_or:invalid_types:*
  webgpu:shader,validation,expression,binary,short_circuiting_and_or:scalar_vector:op="%26%26";lhs="bool";rhs="bool"
-+webgpu:shader,validation,expression,call,builtin,abs:*
- webgpu:shader,validation,expression,call,builtin,acos:*
-+webgpu:shader,validation,expression,call,builtin,acosh:*
- webgpu:shader,validation,expression,call,builtin,all:*
- webgpu:shader,validation,expression,call,builtin,any:*
- webgpu:shader,validation,expression,call,builtin,arrayLength:*
-@@ -378,8 +388,11 @@ webgpu:shader,validation,expression,call,builtin,asinh:*
- webgpu:shader,validation,expression,call,builtin,atan:*
- webgpu:shader,validation,expression,call,builtin,atan2:*
- webgpu:shader,validation,expression,call,builtin,atanh:*
-+webgpu:shader,validation,expression,call,builtin,atomics:*
- webgpu:shader,validation,expression,call,builtin,barriers:*
-+webgpu:shader,validation,expression,call,builtin,bitcast:*
- webgpu:shader,validation,expression,call,builtin,ceil:*
-+webgpu:shader,validation,expression,call,builtin,clamp:*
- webgpu:shader,validation,expression,call,builtin,cos:*
- webgpu:shader,validation,expression,call,builtin,cosh:*
- webgpu:shader,validation,expression,call,builtin,degrees:*
+-webgpu:shader,validation,expression,call,builtin,acos:*
+-webgpu:shader,validation,expression,call,builtin,all:*
+-webgpu:shader,validation,expression,call,builtin,any:*
+-webgpu:shader,validation,expression,call,builtin,arrayLength:*
+-webgpu:shader,validation,expression,call,builtin,asin:*
+-webgpu:shader,validation,expression,call,builtin,asinh:*
+-webgpu:shader,validation,expression,call,builtin,atan:*
+-webgpu:shader,validation,expression,call,builtin,atan2:*
+-webgpu:shader,validation,expression,call,builtin,atanh:*
+-webgpu:shader,validation,expression,call,builtin,barriers:*
+-webgpu:shader,validation,expression,call,builtin,ceil:*
+-webgpu:shader,validation,expression,call,builtin,cos:*
+-webgpu:shader,validation,expression,call,builtin,cosh:*
+-webgpu:shader,validation,expression,call,builtin,degrees:*
+-webgpu:shader,validation,expression,call,builtin,distance:values:stage="constant";type="f32"
+-webgpu:shader,validation,expression,call,builtin,dot:*
+-webgpu:shader,validation,expression,call,builtin,exp:*
+-webgpu:shader,validation,expression,call,builtin,exp2:*
+-webgpu:shader,validation,expression,call,builtin,floor:*
+-webgpu:shader,validation,expression,call,builtin,fract:*
+-webgpu:shader,validation,expression,call,builtin,length:scalar:stage="constant";type="f32"
+-webgpu:shader,validation,expression,call,builtin,log:*
+-webgpu:shader,validation,expression,call,builtin,log2:*
+-webgpu:shader,validation,expression,call,builtin,max:*
+-webgpu:shader,validation,expression,call,builtin,min:*
+-webgpu:shader,validation,expression,call,builtin,radians:*
+-webgpu:shader,validation,expression,call,builtin,round:*
+-webgpu:shader,validation,expression,call,builtin,saturate:*
+-webgpu:shader,validation,expression,call,builtin,sign:*
+-webgpu:shader,validation,expression,call,builtin,sin:*
+-webgpu:shader,validation,expression,call,builtin,sinh:*
+-webgpu:shader,validation,expression,call,builtin,sqrt:*
+-webgpu:shader,validation,expression,call,builtin,step:*
+-webgpu:shader,validation,expression,call,builtin,tan:*
+-webgpu:shader,validation,expression,call,builtin,tanh:*
++webgpu:shader,validation,expression,call,builtin,*
+ // Uses external textures
+-fails-if(vulkan) webgpu:shader,validation,expression,call,builtin,textureLoad:*
+-webgpu:shader,validation,expression,call,builtin,textureNumLayers:*
+-webgpu:shader,validation,expression,call,builtin,textureNumLevels:*
+-webgpu:shader,validation,expression,call,builtin,textureNumSamples:*
+ // Uses external textures
+-fails-if(vulkan) webgpu:shader,validation,expression,call,builtin,textureSampleBaseClampToEdge:*
+-webgpu:shader,validation,expression,call,builtin,textureStore:*
+-webgpu:shader,validation,expression,call,builtin,trunc:*
+-webgpu:shader,validation,expression,call,builtin,value_constructor:*
+-webgpu:shader,validation,expression,call,builtin,workgroupUniformLoad:*
+ webgpu:shader,validation,expression,overload_resolution:*
+ webgpu:shader,validation,extension,clip_distances:*
+ webgpu:shader,validation,extension,dual_source_blending:*
 diff --git a/deno_webgpu/01_webgpu.js b/deno_webgpu/01_webgpu.js
 index 3e5f98a051..6e3c155c39 100644
 --- a/deno_webgpu/01_webgpu.js
