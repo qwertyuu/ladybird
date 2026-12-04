@@ -1215,7 +1215,7 @@ index 25b448a0aa..3380b8fb15 100644
    }
  }
 diff --git a/deno_webgpu/command_encoder.rs b/deno_webgpu/command_encoder.rs
-index 30f80f004c..5996a9cce8 100644
+index 30f80f004c..9f1aff5647 100644
 --- a/deno_webgpu/command_encoder.rs
 +++ b/deno_webgpu/command_encoder.rs
 @@ -30,7 +30,7 @@ pub struct GPUCommandEncoder {
@@ -1243,7 +1243,15 @@ index 30f80f004c..5996a9cce8 100644
    }
  
    #[required(1)]
-@@ -149,7 +149,7 @@ impl GPUCommandEncoder {
+@@ -136,6 +136,7 @@ impl GPUCommandEncoder {
+       occlusion_query_set: descriptor
+         .occlusion_query_set
+         .map(|query_set| query_set.id),
++      max_draw_count: descriptor.max_draw_count,
+       multiview_mask: NonZero::new(descriptor.multiview_mask),
+     };
+ 
+@@ -149,7 +150,7 @@ impl GPUCommandEncoder {
        instance: self.instance.clone(),
        error_handler: self.error_handler.clone(),
        render_pass: RefCell::new(render_pass),
@@ -1252,7 +1260,7 @@ index 30f80f004c..5996a9cce8 100644
      })
    }
  
-@@ -183,7 +183,7 @@ impl GPUCommandEncoder {
+@@ -183,7 +184,7 @@ impl GPUCommandEncoder {
        instance: self.instance.clone(),
        error_handler: self.error_handler.clone(),
        compute_pass: RefCell::new(compute_pass),
@@ -2179,7 +2187,7 @@ index dee47927f4..162c212acf 100644
  }
  
 diff --git a/deno_webgpu/render_bundle.rs b/deno_webgpu/render_bundle.rs
-index 964d72413f..4f241554cb 100644
+index 964d72413f..262a3ed6b3 100644
 --- a/deno_webgpu/render_bundle.rs
 +++ b/deno_webgpu/render_bundle.rs
 @@ -32,6 +32,7 @@ fn c_string_truncated_at_first_nul<T: Into<Vec<u8>>>(
@@ -2190,7 +2198,7 @@ index 964d72413f..4f241554cb 100644
    pub error_handler: super::error::ErrorHandler,
  
    pub encoder: RefCell<Option<wgpu_core::command::RenderBundleEncoder>>,
-@@ -63,6 +64,34 @@ impl GPURenderBundleEncoder {
+@@ -63,6 +64,37 @@ impl GPURenderBundleEncoder {
      // TODO(@crowlKats): no-op, needs wpgu to implement changing the label
    }
  
@@ -2208,9 +2216,12 @@ index 964d72413f..4f241554cb 100644
 +    let size_bytes = u32::try_from(data.len())
 +      .map_err(|_| JsErrorBox::generic("setImmediates data is too large"))?;
 +    let mut encoder = self.encoder.borrow_mut();
-+    let encoder = encoder.as_mut().ok_or_else(|| {
-+      JsErrorBox::generic("Encoder has already been finished")
-+    })?;
++    let Some(encoder) = encoder.as_mut() else {
++      self.error_handler.push_error(Some(crate::error::GPUError::Validation(
++        "RenderBundleEncoder has already been finished".to_string(),
++      )));
++      return Ok(());
++    };
 +    unsafe {
 +      wgpu_core::command::bundle_ffi::wgpu_render_bundle_set_immediates(
 +        encoder,
@@ -2225,7 +2236,7 @@ index 964d72413f..4f241554cb 100644
    #[cppgc]
    fn finish(
      &self,
-@@ -72,8 +101,17 @@ impl GPURenderBundleEncoder {
+@@ -72,8 +104,17 @@ impl GPURenderBundleEncoder {
        label: crate::transform_label(descriptor.label.clone()),
      };
  
@@ -2244,7 +2255,71 @@ index 964d72413f..4f241554cb 100644
        &wgpu_descriptor,
        None,
      );
-@@ -182,15 +220,27 @@ impl GPURenderBundleEncoder {
+@@ -93,9 +134,12 @@ impl GPURenderBundleEncoder {
+     #[webidl] group_label: String,
+   ) -> Result<(), JsErrorBox> {
+     let mut encoder = self.encoder.borrow_mut();
+-    let encoder = encoder.as_mut().ok_or_else(|| {
+-      JsErrorBox::generic("Encoder has already been finished")
+-    })?;
++    let Some(encoder) = encoder.as_mut() else {
++      self.error_handler.push_error(Some(crate::error::GPUError::Validation(
++        "RenderBundleEncoder has already been finished".to_string(),
++      )));
++      return Ok(());
++    };
+ 
+     let label = c_string_truncated_at_first_nul(group_label);
+     // SAFETY: the string the raw pointer points to lives longer than the below
+@@ -114,9 +158,12 @@ impl GPURenderBundleEncoder {
+   #[undefined]
+   fn pop_debug_group(&self) -> Result<(), JsErrorBox> {
+     let mut encoder = self.encoder.borrow_mut();
+-    let encoder = encoder.as_mut().ok_or_else(|| {
+-      JsErrorBox::generic("Encoder has already been finished")
+-    })?;
++    let Some(encoder) = encoder.as_mut() else {
++      self.error_handler.push_error(Some(crate::error::GPUError::Validation(
++        "RenderBundleEncoder has already been finished".to_string(),
++      )));
++      return Ok(());
++    };
+     wgpu_core::command::bundle_ffi::wgpu_render_bundle_pop_debug_group(encoder);
+     Ok(())
+   }
+@@ -127,9 +174,12 @@ impl GPURenderBundleEncoder {
+     #[webidl] marker_label: String,
+   ) -> Result<(), JsErrorBox> {
+     let mut encoder = self.encoder.borrow_mut();
+-    let encoder = encoder.as_mut().ok_or_else(|| {
+-      JsErrorBox::generic("Encoder has already been finished")
+-    })?;
++    let Some(encoder) = encoder.as_mut() else {
++      self.error_handler.push_error(Some(crate::error::GPUError::Validation(
++        "RenderBundleEncoder has already been finished".to_string(),
++      )));
++      return Ok(());
++    };
+ 
+     let label = c_string_truncated_at_first_nul(marker_label);
+     // SAFETY: the string the raw pointer points to lives longer than the below
+@@ -154,9 +204,12 @@ impl GPURenderBundleEncoder {
+     dynamic_offsets_data_length: v8::Local<'a, v8::Value>,
+   ) -> Result<(), SetBindGroupError> {
+     let mut encoder = self.encoder.borrow_mut();
+-    let encoder = encoder.as_mut().ok_or_else(|| {
+-      JsErrorBox::generic("Encoder has already been finished")
+-    })?;
++    let Some(encoder) = encoder.as_mut() else {
++      self.error_handler.push_error(Some(crate::error::GPUError::Validation(
++        "RenderBundleEncoder has already been finished".to_string(),
++      )));
++      return Ok(());
++    };
+ 
+     const PREFIX: &str =
+       "Failed to execute 'setBindGroup' on 'GPUComputePassEncoder'";
+@@ -182,15 +235,27 @@ impl GPURenderBundleEncoder {
          },
        )? as usize;
  
@@ -2280,7 +2355,39 @@ index 964d72413f..4f241554cb 100644
  
        // SAFETY: wgpu FFI call
        unsafe {
-@@ -275,7 +325,7 @@ impl GPURenderBundleEncoder {
+@@ -236,9 +301,12 @@ impl GPURenderBundleEncoder {
+     #[webidl] pipeline: Ptr<crate::render_pipeline::GPURenderPipeline>,
+   ) -> Result<(), JsErrorBox> {
+     let mut encoder = self.encoder.borrow_mut();
+-    let encoder = encoder.as_mut().ok_or_else(|| {
+-      JsErrorBox::generic("Encoder has already been finished")
+-    })?;
++    let Some(encoder) = encoder.as_mut() else {
++      self.error_handler.push_error(Some(crate::error::GPUError::Validation(
++        "RenderBundleEncoder has already been finished".to_string(),
++      )));
++      return Ok(());
++    };
+ 
+     wgpu_core::command::bundle_ffi::wgpu_render_bundle_set_pipeline(
+       encoder,
+@@ -257,9 +325,12 @@ impl GPURenderBundleEncoder {
+     #[webidl(options(enforce_range = true))] size: Option<u64>,
+   ) -> Result<(), JsErrorBox> {
+     let mut encoder = self.encoder.borrow_mut();
+-    let encoder = encoder.as_mut().ok_or_else(|| {
+-      JsErrorBox::generic("Encoder has already been finished")
+-    })?;
++    let Some(encoder) = encoder.as_mut() else {
++      self.error_handler.push_error(Some(crate::error::GPUError::Validation(
++        "RenderBundleEncoder has already been finished".to_string(),
++      )));
++      return Ok(());
++    };
+ 
+     encoder.set_index_buffer(
+       buffer.id,
+@@ -275,19 +346,22 @@ impl GPURenderBundleEncoder {
    fn set_vertex_buffer(
      &self,
      #[webidl(options(enforce_range = true))] slot: u32,
@@ -2289,7 +2396,17 @@ index 964d72413f..4f241554cb 100644
      #[webidl(default = 0, options(enforce_range = true))] offset: u64,
      #[webidl(options(enforce_range = true))] size: Option<u64>,
    ) -> Result<(), JsErrorBox> {
-@@ -287,7 +337,7 @@ impl GPURenderBundleEncoder {
+     let mut encoder = self.encoder.borrow_mut();
+-    let encoder = encoder.as_mut().ok_or_else(|| {
+-      JsErrorBox::generic("Encoder has already been finished")
+-    })?;
++    let Some(encoder) = encoder.as_mut() else {
++      self.error_handler.push_error(Some(crate::error::GPUError::Validation(
++        "RenderBundleEncoder has already been finished".to_string(),
++      )));
++      return Ok(());
++    };
+ 
      wgpu_core::command::bundle_ffi::wgpu_render_bundle_set_vertex_buffer(
        encoder,
        slot,
@@ -2298,8 +2415,72 @@ index 964d72413f..4f241554cb 100644
        offset,
        size.and_then(NonZeroU64::new),
      );
+@@ -304,9 +378,12 @@ impl GPURenderBundleEncoder {
+     #[webidl(default = 0, options(enforce_range = true))] first_instance: u32,
+   ) -> Result<(), JsErrorBox> {
+     let mut encoder = self.encoder.borrow_mut();
+-    let encoder = encoder.as_mut().ok_or_else(|| {
+-      JsErrorBox::generic("Encoder has already been finished")
+-    })?;
++    let Some(encoder) = encoder.as_mut() else {
++      self.error_handler.push_error(Some(crate::error::GPUError::Validation(
++        "RenderBundleEncoder has already been finished".to_string(),
++      )));
++      return Ok(());
++    };
+ 
+     wgpu_core::command::bundle_ffi::wgpu_render_bundle_draw(
+       encoder,
+@@ -329,9 +406,12 @@ impl GPURenderBundleEncoder {
+     #[webidl(default = 0, options(enforce_range = true))] first_instance: u32,
+   ) -> Result<(), JsErrorBox> {
+     let mut encoder = self.encoder.borrow_mut();
+-    let encoder = encoder.as_mut().ok_or_else(|| {
+-      JsErrorBox::generic("Encoder has already been finished")
+-    })?;
++    let Some(encoder) = encoder.as_mut() else {
++      self.error_handler.push_error(Some(crate::error::GPUError::Validation(
++        "RenderBundleEncoder has already been finished".to_string(),
++      )));
++      return Ok(());
++    };
+ 
+     wgpu_core::command::bundle_ffi::wgpu_render_bundle_draw_indexed(
+       encoder,
+@@ -352,9 +432,12 @@ impl GPURenderBundleEncoder {
+     #[webidl(options(enforce_range = true))] indirect_offset: u64,
+   ) -> Result<(), JsErrorBox> {
+     let mut encoder = self.encoder.borrow_mut();
+-    let encoder = encoder.as_mut().ok_or_else(|| {
+-      JsErrorBox::generic("Encoder has already been finished")
+-    })?;
++    let Some(encoder) = encoder.as_mut() else {
++      self.error_handler.push_error(Some(crate::error::GPUError::Validation(
++        "RenderBundleEncoder has already been finished".to_string(),
++      )));
++      return Ok(());
++    };
+ 
+     wgpu_core::command::bundle_ffi::wgpu_render_bundle_draw_indirect(
+       encoder,
+@@ -372,9 +455,12 @@ impl GPURenderBundleEncoder {
+     #[webidl(options(enforce_range = true))] indirect_offset: u64,
+   ) -> Result<(), JsErrorBox> {
+     let mut encoder = self.encoder.borrow_mut();
+-    let encoder = encoder.as_mut().ok_or_else(|| {
+-      JsErrorBox::generic("Encoder has already been finished")
+-    })?;
++    let Some(encoder) = encoder.as_mut() else {
++      self.error_handler.push_error(Some(crate::error::GPUError::Validation(
++        "RenderBundleEncoder has already been finished".to_string(),
++      )));
++      return Ok(());
++    };
+ 
+     wgpu_core::command::bundle_ffi::wgpu_render_bundle_draw_indexed_indirect(
+       encoder,
 diff --git a/deno_webgpu/render_pass.rs b/deno_webgpu/render_pass.rs
-index 31e75e5898..58b6bc2304 100644
+index 31e75e5898..554d1a5f51 100644
 --- a/deno_webgpu/render_pass.rs
 +++ b/deno_webgpu/render_pass.rs
 @@ -17,6 +17,7 @@ use deno_core::webidl::WebIdlConverter;
@@ -2442,6 +2623,18 @@ index 31e75e5898..58b6bc2304 100644
          offset,
          size.and_then(NonZeroU64::new),
        )
+@@ -457,9 +493,9 @@ pub(crate) struct GPURenderPassDescriptor {
+   pub depth_stencil_attachment: Option<GPURenderPassDepthStencilAttachment>,
+   pub occlusion_query_set: Option<Ptr<crate::query_set::GPUQuerySet>>,
+   pub timestamp_writes: Option<GPURenderPassTimestampWrites>,
+-  /*#[webidl(default = 50000000)]
++  #[webidl(default = 50000000)]
+   #[options(enforce_range = true)]
+-  pub max_draw_count: u64,*/
++  pub max_draw_count: u64,
+   #[webidl(default = 0)]
+   #[options(enforce_range = true)]
+   pub multiview_mask: u32,
 diff --git a/deno_webgpu/render_pipeline.rs b/deno_webgpu/render_pipeline.rs
 index 613f795b03..366c9632ff 100644
 --- a/deno_webgpu/render_pipeline.rs
@@ -58798,7 +58991,7 @@ index c073393455..deb8cfae66 100644
          self.pipeline_layout = None;
          self.manager = compat::BoundBindGroupLayouts::new();
 diff --git a/wgpu-core/src/command/bundle.rs b/wgpu-core/src/command/bundle.rs
-index d26dae86a3..0a1f35735a 100644
+index d26dae86a3..3fe23a9fe0 100644
 --- a/wgpu-core/src/command/bundle.rs
 +++ b/wgpu-core/src/command/bundle.rs
 @@ -99,12 +99,15 @@ use wgt::error::{ErrorType, WebGpuError};
@@ -59034,7 +59227,29 @@ index d26dae86a3..0a1f35735a 100644
          }
      }
  }
-@@ -967,6 +1053,22 @@ impl RenderBundle {
+@@ -944,6 +1030,21 @@ unsafe impl Send for RenderBundle {}
+ unsafe impl Sync for RenderBundle {}
+ 
+ impl RenderBundle {
++    pub(crate) fn draw_count(&self) -> u64 {
++        self.base.commands.iter().fold(0u64, |total, command| {
++            let count = match command {
++                ArcRenderCommand::Draw { .. }
++                | ArcRenderCommand::DrawIndexed { .. }
++                | ArcRenderCommand::DrawMeshTasks { .. } => 1,
++                ArcRenderCommand::DrawIndirect { count, .. } => u64::from(*count),
++                ArcRenderCommand::MultiDrawIndirectCount { max_count, .. } => u64::from(*max_count),
++                ArcRenderCommand::ExecuteBundle(bundle) => bundle.draw_count(),
++                _ => 0,
++            };
++            total.saturating_add(count)
++        })
++    }
++
+     #[cfg(feature = "trace")]
+     pub(crate) fn to_base_pass(&self) -> BasePass<RenderCommand<ArcReferences>, Infallible> {
+         self.base.clone()
+@@ -967,6 +1068,22 @@ impl RenderBundle {
      ) -> Result<(), ExecutionError> {
          let mut offsets = self.base.dynamic_offsets.as_slice();
          let mut pipeline_layout = None::<Arc<PipelineLayout>>;
@@ -59057,7 +59272,7 @@ index d26dae86a3..0a1f35735a 100644
          if !self.discard_hal_labels {
              if let Some(ref label) = self.base.label {
                  unsafe { raw.begin_debug_marker(label) };
-@@ -996,6 +1098,7 @@ impl RenderBundle {
+@@ -996,6 +1113,7 @@ impl RenderBundle {
                      unsafe { raw.set_render_pipeline(pipeline.raw()) };
  
                      pipeline_layout = Some(pipeline.layout.clone());
@@ -59065,7 +59280,7 @@ index d26dae86a3..0a1f35735a 100644
                  }
                  Cmd::SetIndexBuffer {
                      buffer,
-@@ -1026,30 +1129,17 @@ impl RenderBundle {
+@@ -1026,30 +1144,17 @@ impl RenderBundle {
                      size_bytes,
                      values_offset,
                  } => {
@@ -59104,7 +59319,7 @@ index d26dae86a3..0a1f35735a 100644
                  }
                  Cmd::Draw {
                      vertex_count,
-@@ -1057,6 +1147,7 @@ impl RenderBundle {
+@@ -1057,6 +1162,7 @@ impl RenderBundle {
                      first_vertex,
                      first_instance,
                  } => {
@@ -59112,7 +59327,7 @@ index d26dae86a3..0a1f35735a 100644
                      unsafe {
                          raw.draw(
                              *first_vertex,
-@@ -1073,6 +1164,7 @@ impl RenderBundle {
+@@ -1073,6 +1179,7 @@ impl RenderBundle {
                      base_vertex,
                      first_instance,
                  } => {
@@ -59120,7 +59335,7 @@ index d26dae86a3..0a1f35735a 100644
                      unsafe {
                          raw.draw_indexed(
                              *first_index,
-@@ -1088,6 +1180,7 @@ impl RenderBundle {
+@@ -1088,6 +1195,7 @@ impl RenderBundle {
                      group_count_y,
                      group_count_z,
                  } => unsafe {
@@ -59128,7 +59343,7 @@ index d26dae86a3..0a1f35735a 100644
                      raw.draw_mesh_tasks(*group_count_x, *group_count_y, *group_count_z);
                  },
                  Cmd::DrawIndirect {
-@@ -1099,6 +1192,7 @@ impl RenderBundle {
+@@ -1099,6 +1207,7 @@ impl RenderBundle {
                      vertex_or_index_limit,
                      instance_limit,
                  } => {
@@ -59136,7 +59351,7 @@ index d26dae86a3..0a1f35735a 100644
                      let (buffer, offset) = if self.device.indirect_validation.is_some() {
                          let (dst_resource_index, offset) = indirect_draw_validation_batcher.add(
                              indirect_draw_validation_resources,
-@@ -1144,7 +1238,8 @@ impl RenderBundle {
+@@ -1144,7 +1253,8 @@ impl RenderBundle {
                  | Cmd::SetBlendConstant(_)
                  | Cmd::SetStencilReference(_)
                  | Cmd::SetViewport { .. }
@@ -59146,7 +59361,7 @@ index d26dae86a3..0a1f35735a 100644
              }
          }
  
-@@ -1346,6 +1441,7 @@ struct State {
+@@ -1346,6 +1456,7 @@ struct State {
      texture_memory_init_actions: Vec<TextureInitTrackerAction>,
      next_dynamic_offset: usize,
      binder: Binder,
@@ -59154,7 +59369,7 @@ index d26dae86a3..0a1f35735a 100644
  }
  
  impl State {
-@@ -1406,6 +1502,27 @@ impl State {
+@@ -1406,6 +1517,27 @@ impl State {
              self.binder
                  .check_compatibility(pipeline.pipeline.as_ref())?;
              self.binder.check_late_buffer_bindings()?;
@@ -59182,7 +59397,7 @@ index d26dae86a3..0a1f35735a 100644
  
              if family == DrawCommandFamily::DrawIndexed {
                  let pipeline = &pipeline.pipeline;
-@@ -1585,16 +1702,23 @@ pub mod bundle_ffi {
+@@ -1585,16 +1717,23 @@ pub mod bundle_ffi {
      pub fn wgpu_render_bundle_set_vertex_buffer(
          bundle: &mut RenderBundleEncoder,
          slot: u32,
@@ -59213,7 +59428,7 @@ index d26dae86a3..0a1f35735a 100644
      }
  
      pub fn wgpu_render_bundle_set_index_buffer(
-@@ -1617,16 +1741,6 @@ pub mod bundle_ffi {
+@@ -1617,16 +1756,6 @@ pub mod bundle_ffi {
          size_bytes: u32,
          data: *const u8,
      ) {
@@ -60189,7 +60404,7 @@ index b9a69e9b7a..bef6c0b869 100644
      Ok(())
  }
 diff --git a/wgpu-core/src/command/render.rs b/wgpu-core/src/command/render.rs
-index 0af7634028..373a2c7e8b 100644
+index 0af7634028..1bcd763f98 100644
 --- a/wgpu-core/src/command/render.rs
 +++ b/wgpu-core/src/command/render.rs
 @@ -19,8 +19,9 @@ use crate::{
@@ -60226,7 +60441,56 @@ index 0af7634028..373a2c7e8b 100644
  }
  
  /// Describes the attachments of a render pass.
-@@ -423,6 +424,9 @@ impl VertexLimits {
+@@ -244,6 +245,8 @@ pub struct RenderPassDescriptor<'a> {
+     pub timestamp_writes: Option<&'a PassTimestampWrites>,
+     /// Defines where the occlusion query results will be stored for this pass.
+     pub occlusion_query_set: Option<id::QuerySetId>,
++    /// Maximum number of draw commands (including commands in bundles) in this pass.
++    pub max_draw_count: u64,
+     /// The multiview array layers that will be used
+     pub multiview_mask: Option<NonZeroU32>,
+ }
+@@ -261,6 +264,7 @@ struct ArcRenderPassDescriptor<'a> {
+     pub timestamp_writes: Option<ArcPassTimestampWrites>,
+     /// Defines where the occlusion query results will be stored for this pass.
+     pub occlusion_query_set: Option<Arc<QuerySet>>,
++    pub max_draw_count: u64,
+     /// The multiview array layers that will be used
+     pub multiview_mask: Option<NonZeroU32>,
+ }
+@@ -290,6 +294,7 @@ pub struct RenderPass {
+     depth_stencil_attachment: Option<ResolvedRenderPassDepthStencilAttachment<Arc<TextureView>>>,
+     timestamp_writes: Option<ArcPassTimestampWrites>,
+     occlusion_query_set: Option<Arc<QuerySet>>,
++    max_draw_count: u64,
+     multiview_mask: Option<NonZeroU32>,
+ 
+     // Resource binding dedupe state.
+@@ -306,6 +311,7 @@ impl RenderPass {
+             color_attachments,
+             depth_stencil_attachment,
+             occlusion_query_set,
++            max_draw_count,
+             multiview_mask,
+         } = desc;
+ 
+@@ -316,6 +322,7 @@ impl RenderPass {
+             depth_stencil_attachment,
+             timestamp_writes,
+             occlusion_query_set,
++            max_draw_count,
+             multiview_mask,
+ 
+             current_bind_groups: BindGroupStateChange::new(),
+@@ -331,6 +338,7 @@ impl RenderPass {
+             depth_stencil_attachment: None,
+             timestamp_writes: None,
+             occlusion_query_set: None,
++            max_draw_count: 50_000_000,
+             multiview_mask: None,
+             current_bind_groups: BindGroupStateChange::new(),
+             current_pipeline: StateChange::new(),
+@@ -423,6 +431,9 @@ impl VertexLimits {
          let mut instance_limit_slot = 0;
  
          for (idx, (buffer_size, step)) in buffer_sizes.zip(pipeline_steps).enumerate() {
@@ -60236,7 +60500,7 @@ index 0af7634028..373a2c7e8b 100644
              let Some(buffer_size) = buffer_size else {
                  // Missing required vertex buffer
                  return Self::default();
-@@ -537,23 +541,51 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
+@@ -537,23 +548,51 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
          if let Some(pipeline) = self.pipeline.as_ref() {
              self.pass.binder.check_compatibility(pipeline.as_ref())?;
              self.pass.binder.check_late_buffer_bindings()?;
@@ -60293,7 +60557,7 @@ index 0af7634028..373a2c7e8b 100644
                  });
              }
  
-@@ -592,6 +624,9 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
+@@ -592,6 +631,9 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
      /// `flush_bindings` differs between the two types of passes.
      fn flush_bindings(&mut self) -> Result<(), RenderPassErrorInner> {
          flush_bindings_helper(&mut self.pass)?;
@@ -60303,7 +60567,7 @@ index 0af7634028..373a2c7e8b 100644
          Ok(())
      }
  
-@@ -599,6 +634,7 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
+@@ -599,6 +641,7 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
      fn reset_bundle(&mut self) {
          self.pass.binder.reset();
          self.pipeline = None;
@@ -60311,7 +60575,7 @@ index 0af7634028..373a2c7e8b 100644
          self.index.reset();
          self.vertex = Default::default();
      }
-@@ -655,6 +691,10 @@ pub enum ColorAttachmentError {
+@@ -655,6 +698,10 @@ pub enum ColorAttachmentError {
      },
      #[error("Color attachment's usage contains {0:?}. This can only be used with StoreOp::{1:?}, but StoreOp::{2:?} was provided")]
      InvalidUsageForStoreOp(TextureUsages, StoreOp, StoreOp),
@@ -60322,7 +60586,7 @@ index 0af7634028..373a2c7e8b 100644
  }
  
  impl WebGpuError for ColorAttachmentError {
-@@ -672,6 +712,14 @@ pub enum AttachmentError {
+@@ -672,6 +719,14 @@ pub enum AttachmentError {
      ReadOnlyWithLoad,
      #[error("StoreOp must be None for read-only attachments")]
      ReadOnlyWithStore,
@@ -60337,7 +60601,24 @@ index 0af7634028..373a2c7e8b 100644
      #[error("Attachment without load")]
      NoLoad,
      #[error("Attachment without store")]
-@@ -952,9 +1000,23 @@ impl RenderPassInfo {
+@@ -710,6 +765,8 @@ pub enum RenderPassErrorInner {
+     },
+     #[error("No color attachments or depth attachments were provided, at least one attachment of any kind must be provided")]
+     MissingAttachments,
++    #[error("Render pass draw count {draw_count} exceeds maxDrawCount {max_draw_count}")]
++    DrawCountExceeded { draw_count: u64, max_draw_count: u64 },
+     #[error("The {location} is not renderable:")]
+     TextureViewIsNotRenderable {
+         location: AttachmentErrorLocation,
+@@ -891,6 +948,7 @@ impl WebGpuError for RenderPassError {
+             RenderPassErrorInner::InvalidParentEncoder
+             | RenderPassErrorInner::UnsupportedResolveTargetFormat { .. }
+             | RenderPassErrorInner::MissingAttachments
++            | RenderPassErrorInner::DrawCountExceeded { .. }
+             | RenderPassErrorInner::TextureViewIsNotRenderable { .. }
+             | RenderPassErrorInner::AttachmentsDimensionMismatch { .. }
+             | RenderPassErrorInner::AttachmentSampleCountMismatch { .. }
+@@ -952,9 +1010,23 @@ impl RenderPassInfo {
          store_op: StoreOp,
          texture_memory_actions: &mut CommandBufferTextureMemoryActions,
          view: &TextureView,
@@ -60362,7 +60643,7 @@ index 0af7634028..373a2c7e8b 100644
              pending_discard_init_fixups.extend(texture_memory_actions.register_init_action(
                  &TextureInitTrackerAction {
                      texture: view.parent.clone(),
-@@ -997,6 +1059,7 @@ impl RenderPassInfo {
+@@ -997,6 +1069,7 @@ impl RenderPassInfo {
          pending_query_resets: &mut QueryResetMap,
          pending_discard_init_fixups: &mut SurfacesInDiscardState,
          snatch_guard: &SnatchGuard<'_>,
@@ -60370,7 +60651,7 @@ index 0af7634028..373a2c7e8b 100644
          multiview_mask: Option<NonZeroU32>,
      ) -> Result<Self, RenderPassErrorInner> {
          profiling::scope!("RenderPassInfo::start");
-@@ -1102,6 +1165,7 @@ impl RenderPassInfo {
+@@ -1102,6 +1175,7 @@ impl RenderPassInfo {
                      at.depth.store_op(),
                      texture_memory_actions,
                      view,
@@ -60378,7 +60659,7 @@ index 0af7634028..373a2c7e8b 100644
                      pending_discard_init_fixups,
                  );
              } else if !ds_aspects.contains(hal::FormatAspects::DEPTH) {
-@@ -1110,6 +1174,7 @@ impl RenderPassInfo {
+@@ -1110,6 +1184,7 @@ impl RenderPassInfo {
                      at.stencil.store_op(),
                      texture_memory_actions,
                      view,
@@ -60386,7 +60667,7 @@ index 0af7634028..373a2c7e8b 100644
                      pending_discard_init_fixups,
                  );
              } else {
-@@ -1179,8 +1244,12 @@ impl RenderPassInfo {
+@@ -1179,8 +1254,12 @@ impl RenderPassInfo {
                  }
              }
  
@@ -60401,7 +60682,7 @@ index 0af7634028..373a2c7e8b 100644
  
              let usage = if device
                  .downlevel
-@@ -1337,6 +1406,7 @@ impl RenderPassInfo {
+@@ -1337,6 +1416,7 @@ impl RenderPassInfo {
                  at.store_op,
                  texture_memory_actions,
                  color_view,
@@ -60409,7 +60690,7 @@ index 0af7634028..373a2c7e8b 100644
                  pending_discard_init_fixups,
              );
              render_attachments
-@@ -1354,6 +1424,12 @@ impl RenderPassInfo {
+@@ -1354,6 +1434,12 @@ impl RenderPassInfo {
                      resolve: true,
                  };
  
@@ -60422,7 +60703,7 @@ index 0af7634028..373a2c7e8b 100644
                  let render_extent = resolve_view.render_extent.map_err(|reason| {
                      RenderPassErrorInner::TextureViewIsNotRenderable {
                          location: resolve_location,
-@@ -1471,6 +1547,8 @@ impl RenderPassInfo {
+@@ -1471,6 +1557,8 @@ impl RenderPassInfo {
                  pending_query_resets.use_query_set(query_set, index);
              }
  
@@ -60431,7 +60712,7 @@ index 0af7634028..373a2c7e8b 100644
              Some(hal::PassTimestampWrites {
                  query_set: query_set.raw(),
                  beginning_of_pass_write_index: tw.beginning_of_pass_write_index,
-@@ -1674,6 +1752,13 @@ impl Global {
+@@ -1674,6 +1762,13 @@ impl Global {
                              ),
                          ));
                      }
@@ -60445,7 +60726,7 @@ index 0af7634028..373a2c7e8b 100644
  
                      let resolve_target = if let Some(resolve_target_id) = resolve_target {
                          let rt_arc = texture_views.get(*resolve_target_id).get()?;
-@@ -1711,8 +1796,49 @@ impl Global {
+@@ -1711,8 +1806,49 @@ impl Global {
                          )));
                      }
  
@@ -60495,7 +60776,53 @@ index 0af7634028..373a2c7e8b 100644
                          depth: if format.has_depth_aspect() {
                              depth_stencil_attachment.depth.resolve(|clear| if let Some(clear) = clear {
                                  // If this.depthLoadOp is "clear", this.depthClearValue must be provided and must be between 0.0 and 1.0, inclusive.
-@@ -1925,6 +2051,7 @@ pub(super) fn encode_render_pass(
+@@ -1766,6 +1902,8 @@ impl Global {
+                     None
+                 };
+ 
++            arc_desc.max_draw_count = desc.max_draw_count;
++
+             arc_desc.multiview_mask = desc.multiview_mask;
+ 
+             Ok(())
+@@ -1786,6 +1924,7 @@ impl Global {
+                     color_attachments: ArrayVec::new(),
+                     depth_stencil_attachment: None,
+                     occlusion_query_set: None,
++                    max_draw_count: 50_000_000,
+                     multiview_mask: None,
+                 };
+                 match fill_arc_desc(hub, desc, &mut arc_desc, &cmd_enc.device) {
+@@ -1845,6 +1984,28 @@ impl Global {
+ 
+         cmd_buf_data.unlock_encoder()?;
+ 
++        let draw_count = pass.base.commands.iter().fold(0u64, |total, command| {
++            let count = match command {
++                ArcRenderCommand::Draw { .. }
++                | ArcRenderCommand::DrawIndexed { .. }
++                | ArcRenderCommand::DrawMeshTasks { .. } => 1,
++                ArcRenderCommand::DrawIndirect { count, .. } => u64::from(*count),
++                ArcRenderCommand::MultiDrawIndirectCount { max_count, .. } => u64::from(*max_count),
++                ArcRenderCommand::ExecuteBundle(bundle) => bundle.draw_count(),
++                _ => 0,
++            };
++            total.saturating_add(count)
++        });
++        if draw_count > pass.max_draw_count && pass.base.error.is_none() {
++            pass.base.error = Some(RenderPassError {
++                scope: PassErrorScope::Pass,
++                inner: RenderPassErrorInner::DrawCountExceeded {
++                    draw_count,
++                    max_draw_count: pass.max_draw_count,
++                },
++            });
++        }
++
+         let base = pass.base.take();
+ 
+         if let Err(RenderPassError {
+@@ -1925,6 +2086,7 @@ pub(super) fn encode_render_pass(
              &mut pending_query_resets,
              &mut pending_discard_init_fixups,
              parent_state.snatch_guard,
@@ -60503,7 +60830,7 @@ index 0af7634028..373a2c7e8b 100644
              multiview_mask,
          )
          .map_pass_err(pass_scope)?;
-@@ -1964,6 +2091,8 @@ pub(super) fn encode_render_pass(
+@@ -1964,6 +2126,8 @@ pub(super) fn encode_render_pass(
                          .indirect_draw_validation_resources,
                      snatch_guard: parent_state.snatch_guard,
                      debug_scope_depth: &mut debug_scope_depth,
@@ -60512,7 +60839,7 @@ index 0af7634028..373a2c7e8b 100644
                  },
                  pending_discard_init_fixups,
                  scope: device.new_usage_scope(),
-@@ -1973,6 +2102,7 @@ pub(super) fn encode_render_pass(
+@@ -1973,6 +2137,7 @@ pub(super) fn encode_render_pass(
                  dynamic_offset_count: 0,
  
                  string_offset: 0,
@@ -60520,7 +60847,7 @@ index 0af7634028..373a2c7e8b 100644
              },
  
              active_occlusion_query: None,
-@@ -2022,6 +2152,10 @@ pub(super) fn encode_render_pass(
+@@ -2022,6 +2187,10 @@ pub(super) fn encode_render_pass(
                      set_vertex_buffer(&mut state, device, slot, buffer, offset, size)
                          .map_pass_err(scope)?;
                  }
@@ -60531,7 +60858,7 @@ index 0af7634028..373a2c7e8b 100644
                  ArcRenderCommand::SetBlendConstant(ref color) => {
                      set_blend_constant(&mut state, color);
                  }
-@@ -2211,6 +2345,7 @@ pub(super) fn encode_render_pass(
+@@ -2211,6 +2380,7 @@ pub(super) fn encode_render_pass(
                      end_occlusion_query(
                          state.pass.base.raw_encoder,
                          &mut state.active_occlusion_query,
@@ -60539,7 +60866,7 @@ index 0af7634028..373a2c7e8b 100644
                      )
                      .map_pass_err(scope)?;
                  }
-@@ -2242,6 +2377,7 @@ pub(super) fn encode_render_pass(
+@@ -2242,6 +2412,7 @@ pub(super) fn encode_render_pass(
                      end_pipeline_statistics_query(
                          state.pass.base.raw_encoder,
                          &mut state.active_pipeline_statistics_query,
@@ -60547,7 +60874,7 @@ index 0af7634028..373a2c7e8b 100644
                      )
                      .map_pass_err(scope)?;
                  }
-@@ -2339,7 +2475,9 @@ pub(super) fn encode_render_pass(
+@@ -2339,7 +2510,9 @@ pub(super) fn encode_render_pass(
          }
      }
  
@@ -60558,7 +60885,7 @@ index 0af7634028..373a2c7e8b 100644
  
      Ok(())
  }
-@@ -2523,6 +2661,22 @@ fn set_vertex_buffer(
+@@ -2523,6 +2696,22 @@ fn set_vertex_buffer(
      Ok(())
  }
  
@@ -60581,7 +60908,7 @@ index 0af7634028..373a2c7e8b 100644
  fn set_blend_constant(state: &mut State, color: &Color) {
      api_log!("RenderPass::set_blend_constant");
  
-@@ -2541,6 +2695,10 @@ fn set_blend_constant(state: &mut State, color: &Color) {
+@@ -2541,6 +2730,10 @@ fn set_blend_constant(state: &mut State, color: &Color) {
  fn set_stencil_reference(state: &mut State, value: u32) {
      api_log!("RenderPass::set_stencil_reference {value}");
  
@@ -60592,7 +60919,7 @@ index 0af7634028..373a2c7e8b 100644
      state.stencil_reference = value;
      if state
          .pipeline_flags
-@@ -3144,6 +3302,11 @@ fn execute_bundle(
+@@ -3144,6 +3337,11 @@ fn execute_bundle(
      }
  
      unsafe {
@@ -60604,7 +60931,7 @@ index 0af7634028..373a2c7e8b 100644
          bundle.execute(
              state.pass.base.raw_encoder,
              state.pass.base.indirect_draw_validation_resources,
-@@ -3273,19 +3436,24 @@ impl Global {
+@@ -3273,19 +3471,24 @@ impl Global {
          &self,
          pass: &mut RenderPass,
          slot: u32,
@@ -60878,7 +61205,7 @@ index 30008354fe..dc9c546ae1 100644
              profiling::scope!("textures");
              for texture in cmd_buf_data.trackers.textures.used_resources() {
 diff --git a/wgpu-core/src/device/resource.rs b/wgpu-core/src/device/resource.rs
-index e6f0a929ae..859181da2b 100644
+index e6f0a929ae..0bb4092216 100644
 --- a/wgpu-core/src/device/resource.rs
 +++ b/wgpu-core/src/device/resource.rs
 @@ -1500,6 +1500,17 @@ impl Device {
@@ -61050,7 +61377,19 @@ index e6f0a929ae..859181da2b 100644
              label: descriptor.label.to_string(),
          };
  
-@@ -2851,8 +2887,9 @@ impl Device {
+@@ -2745,11 +2781,6 @@ impl Device {
+                     )
+                 }
+                 Bt::ExternalTexture => {
+-                    self.require_features(wgt::Features::EXTERNAL_TEXTURE)
+-                        .map_err(|e| CreateBindGroupLayoutError::Entry {
+-                            binding: entry.binding,
+-                            error: e.into(),
+-                        })?;
+                     (None, WritableStorage::No)
+                 }
+             };
+@@ -2851,8 +2882,9 @@ impl Device {
          dynamic_binding_info: &mut Vec<binding_model::BindGroupDynamicBindingData>,
          late_buffer_binding_sizes: &mut FastHashMap<u32, wgt::BufferSize>,
          used: &mut BindGroupStates,
@@ -61061,7 +61400,7 @@ index e6f0a929ae..859181da2b 100644
          use crate::binding_model::CreateBindGroupError as Error;
  
          let (binding_ty, dynamic, min_size) = match decl.ty {
-@@ -2913,7 +2950,7 @@ impl Device {
+@@ -2913,7 +2945,7 @@ impl Device {
              // Requested zero size
              Some(None) => return Err(CreateBindGroupError::BindingZeroSize(buffer.error_ident())),
          };
@@ -61070,7 +61409,7 @@ index e6f0a929ae..859181da2b 100644
  
          if matches!(binding_ty, wgt::BufferBindingType::Storage { .. })
              && bind_size % u64::from(wgt::STORAGE_BINDING_SIZE_ALIGNMENT) != 0
-@@ -2978,7 +3015,15 @@ impl Device {
+@@ -2978,7 +3010,15 @@ impl Device {
              MemoryInitKind::NeedsInitializedMemory,
          ));
  
@@ -61087,7 +61426,7 @@ index e6f0a929ae..859181da2b 100644
      }
  
      fn create_sampler_binding<'a>(
-@@ -3037,8 +3082,9 @@ impl Device {
+@@ -3037,8 +3077,9 @@ impl Device {
          view: &'a Arc<TextureView>,
          used: &mut BindGroupStates,
          used_texture_ranges: &mut Vec<TextureInitTrackerAction>,
@@ -61098,7 +61437,7 @@ index e6f0a929ae..859181da2b 100644
          view.same_device(self)?;
  
          let internal_use = self.texture_use_parameters(
-@@ -3064,10 +3110,15 @@ impl Device {
+@@ -3064,10 +3105,15 @@ impl Device {
              kind: MemoryInitKind::NeedsInitializedMemory,
          });
  
@@ -61118,7 +61457,7 @@ index e6f0a929ae..859181da2b 100644
      }
  
      fn create_tlas_binding<'a>(
-@@ -3258,6 +3309,7 @@ impl Device {
+@@ -3258,6 +3304,7 @@ impl Device {
          let mut hal_textures = Vec::new();
          let mut hal_tlas_s = Vec::new();
          let mut hal_external_textures = Vec::new();
@@ -61126,7 +61465,7 @@ index e6f0a929ae..859181da2b 100644
          let snatch_guard = self.snatchable_lock.read();
          for entry in desc.entries.iter() {
              let binding = entry.binding;
-@@ -3276,11 +3328,14 @@ impl Device {
+@@ -3276,11 +3323,14 @@ impl Device {
                          &mut dynamic_binding_info,
                          &mut late_buffer_binding_sizes,
                          &mut used,
@@ -61142,7 +61481,7 @@ index e6f0a929ae..859181da2b 100644
                      (res_index, 1)
                  }
                  Br::BufferArray(ref bindings_array) => {
-@@ -3297,9 +3352,12 @@ impl Device {
+@@ -3297,9 +3347,12 @@ impl Device {
                              &mut dynamic_binding_info,
                              &mut late_buffer_binding_sizes,
                              &mut used,
@@ -61156,7 +61495,7 @@ index e6f0a929ae..859181da2b 100644
                      }
                      (res_index, num_bindings)
                  }
-@@ -3344,10 +3402,13 @@ impl Device {
+@@ -3344,10 +3397,13 @@ impl Device {
                              view,
                              &mut used,
                              &mut used_texture_ranges,
@@ -61171,7 +61510,7 @@ index e6f0a929ae..859181da2b 100644
                          (res_index, 1)
                      }
                  },
-@@ -3363,10 +3424,13 @@ impl Device {
+@@ -3363,10 +3419,13 @@ impl Device {
                              view,
                              &mut used,
                              &mut used_texture_ranges,
@@ -61186,7 +61525,7 @@ index e6f0a929ae..859181da2b 100644
                      }
  
                      (res_index, num_bindings)
-@@ -3437,8 +3501,14 @@ impl Device {
+@@ -3437,8 +3496,14 @@ impl Device {
              acceleration_structures: &hal_tlas_s,
              external_textures: &hal_external_textures,
          };
@@ -61203,7 +61542,7 @@ index e6f0a929ae..859181da2b 100644
  
          // collect in the order of BGL iteration
          let late_buffer_binding_infos = layout
-@@ -3454,7 +3524,7 @@ impl Device {
+@@ -3454,7 +3519,7 @@ impl Device {
              .collect();
  
          let bind_group = BindGroup {
@@ -61212,7 +61551,7 @@ index e6f0a929ae..859181da2b 100644
              device: self.clone(),
              layout,
              label: desc.label.to_string(),
-@@ -3790,6 +3860,7 @@ impl Device {
+@@ -3790,6 +3855,7 @@ impl Device {
      fn create_derived_pipeline_layout(
          self: &Arc<Self>,
          mut derived_group_layouts: Box<ArrayVec<bgl::EntryMap, { hal::MAX_BIND_GROUPS }>>,
@@ -61220,7 +61559,7 @@ index e6f0a929ae..859181da2b 100644
      ) -> Result<Arc<binding_model::PipelineLayout>, pipeline::ImplicitLayoutError> {
          while derived_group_layouts
              .last()
-@@ -3830,7 +3901,7 @@ impl Device {
+@@ -3830,7 +3896,7 @@ impl Device {
          let layout_desc = binding_model::ResolvedPipelineLayoutDescriptor {
              label: None,
              bind_group_layouts: Cow::Owned(bind_group_layouts),
@@ -61229,7 +61568,7 @@ index e6f0a929ae..859181da2b 100644
          };
  
          let layout = self.create_pipeline_layout_impl(&layout_desc, true)?;
-@@ -3865,6 +3936,7 @@ impl Device {
+@@ -3865,6 +3931,7 @@ impl Device {
              None => validation::BindingLayoutSource::new_derived(&self.limits),
          };
          let mut shader_binding_sizes = FastHashMap::default();
@@ -61237,7 +61576,7 @@ index e6f0a929ae..859181da2b 100644
          let io = validation::StageIo::default();
  
          let final_entry_point_name;
-@@ -3878,20 +3950,51 @@ impl Device {
+@@ -3878,20 +3945,51 @@ impl Device {
              )?;
  
              if let Some(ref interface) = shader_module.interface {
@@ -61290,7 +61629,7 @@ index e6f0a929ae..859181da2b 100644
              }
          };
  
-@@ -3943,6 +4046,8 @@ impl Device {
+@@ -3943,6 +4041,8 @@ impl Device {
              layout: pipeline_layout,
              device: self.clone(),
              _shader_module: shader_module,
@@ -61299,7 +61638,7 @@ index e6f0a929ae..859181da2b 100644
              late_sized_buffer_groups,
              label: desc.label.to_string(),
              tracking_data: TrackingData::new(self.tracker_indices.compute_pipelines.clone()),
-@@ -4078,13 +4183,11 @@ impl Device {
+@@ -4078,13 +4178,11 @@ impl Device {
                      last_stride = last_stride.max(attribute_stride);
                  }
                  vertex_steps.push(pipeline::VertexStep {
@@ -61314,7 +61653,7 @@ index e6f0a929ae..859181da2b 100644
                  vertex_buffers.push(hal::VertexBufferLayout {
                      array_stride: vb_state.array_stride,
                      step_mode: vb_state.step_mode,
-@@ -4379,12 +4482,18 @@ impl Device {
+@@ -4379,12 +4477,18 @@ impl Device {
              Some(pipeline_layout) => validation::BindingLayoutSource::Provided(pipeline_layout),
              None => validation::BindingLayoutSource::new_derived(&self.limits),
          };
@@ -61334,7 +61673,7 @@ index e6f0a929ae..859181da2b 100644
              sc
          };
  
-@@ -4424,9 +4533,11 @@ impl Device {
+@@ -4424,9 +4528,11 @@ impl Device {
                              .check_stage(
                                  &mut binding_layout_source,
                                  &mut shader_binding_sizes,
@@ -61346,7 +61685,7 @@ index e6f0a929ae..859181da2b 100644
                              )
                              .map_err(stage_err)?;
                          validated_stages |= stage_bit;
-@@ -4463,13 +4574,20 @@ impl Device {
+@@ -4463,13 +4569,20 @@ impl Device {
                          .map_err(stage_err)?;
  
                      if let Some(ref interface) = task_shader_module.interface {
@@ -61367,7 +61706,7 @@ index e6f0a929ae..859181da2b 100644
                              )
                              .map_err(stage_err)?;
                          validated_stages |= stage_bit;
-@@ -4504,13 +4622,20 @@ impl Device {
+@@ -4504,13 +4617,20 @@ impl Device {
                          .map_err(stage_err)?;
  
                      if let Some(ref interface) = mesh_shader_module.interface {
@@ -61388,7 +61727,7 @@ index e6f0a929ae..859181da2b 100644
                              )
                              .map_err(stage_err)?;
                          validated_stages |= stage_bit;
-@@ -4559,9 +4684,11 @@ impl Device {
+@@ -4559,9 +4679,11 @@ impl Device {
                          .check_stage(
                              &mut binding_layout_source,
                              &mut shader_binding_sizes,
@@ -61400,7 +61739,7 @@ index e6f0a929ae..859181da2b 100644
                          )
                          .map_err(stage_err)?;
                      validated_stages |= stage_bit;
-@@ -4579,6 +4706,42 @@ impl Device {
+@@ -4579,6 +4701,42 @@ impl Device {
              None => None,
          };
  
@@ -61443,7 +61782,7 @@ index e6f0a929ae..859181da2b 100644
          if validated_stages.contains(wgt::ShaderStages::FRAGMENT) {
              for (i, output) in io.varyings.iter() {
                  match color_targets.get(*i as usize) {
-@@ -4594,6 +4757,30 @@ impl Device {
+@@ -4594,6 +4752,30 @@ impl Device {
                                  )
                              },
                          )?;
@@ -61474,7 +61813,7 @@ index e6f0a929ae..859181da2b 100644
                      }
                      _ => {
                          log::debug!(
-@@ -4606,6 +4793,20 @@ impl Device {
+@@ -4606,6 +4788,20 @@ impl Device {
                      }
                  }
              }
@@ -61495,7 +61834,7 @@ index e6f0a929ae..859181da2b 100644
          }
          let last_stage = match desc.fragment {
              Some(_) => wgt::ShaderStages::FRAGMENT,
-@@ -4618,10 +4819,23 @@ impl Device {
+@@ -4618,10 +4814,23 @@ impl Device {
          let pipeline_layout = match binding_layout_source {
              validation::BindingLayoutSource::Provided(pipeline_layout) => pipeline_layout,
              validation::BindingLayoutSource::Derived(entries) => {
@@ -61520,7 +61859,7 @@ index e6f0a929ae..859181da2b 100644
          // Multiview is only supported if the feature is enabled
          if let Some(mv_mask) = desc.multiview_mask {
              self.require_features(wgt::Features::MULTIVIEW)?;
-@@ -4764,6 +4978,7 @@ impl Device {
+@@ -4764,6 +4973,7 @@ impl Device {
              label: desc.label.to_string(),
              tracking_data: TrackingData::new(self.tracker_indices.render_pipelines.clone()),
              is_mesh,
@@ -61528,7 +61867,7 @@ index e6f0a929ae..859181da2b 100644
          };
  
          let pipeline = Arc::new(pipeline);
-@@ -4854,7 +5069,7 @@ impl Device {
+@@ -4854,7 +5064,7 @@ impl Device {
          format_features
      }
  
@@ -61537,7 +61876,7 @@ index e6f0a929ae..859181da2b 100644
          &self,
          format: TextureFormat,
      ) -> Result<wgt::TextureFormatFeatures, MissingFeatures> {
-@@ -4918,10 +5133,6 @@ impl Device {
+@@ -4918,10 +5128,6 @@ impl Device {
              }
          }
  
@@ -61548,7 +61887,7 @@ index e6f0a929ae..859181da2b 100644
          if desc.count > wgt::QUERY_SET_MAX_QUERIES {
              return Err(Error::TooManyQueries {
                  count: desc.count,
-@@ -4940,6 +5151,11 @@ impl Device {
+@@ -4940,6 +5146,11 @@ impl Device {
              label: desc.label.to_string(),
              tracking_data: TrackingData::new(self.tracker_indices.query_sets.clone()),
              desc: desc.map_label(|_| ()),
@@ -62081,7 +62420,7 @@ index 8738caea5c..afdde8ba9f 100644
              unsafe { self.merge_single(&view.parent, Some(view.selector.clone()), *usage)? };
          }
 diff --git a/wgpu-core/src/validation.rs b/wgpu-core/src/validation.rs
-index ff467be6ea..744348b8d0 100644
+index ff467be6ea..a9578724e2 100644
 --- a/wgpu-core/src/validation.rs
 +++ b/wgpu-core/src/validation.rs
 @@ -25,7 +25,7 @@ pub mod shader_io_deductions;
@@ -62605,7 +62944,35 @@ index ff467be6ea..744348b8d0 100644
                      total: total_invocations,
                      per_dimension_limits: max_workgroup_size_limits,
                      total_limit: max_workgroup_size_total,
-@@ -1419,6 +1680,7 @@ impl Interface {
+@@ -1367,18 +1628,24 @@ impl Interface {
+                                     (is_compatible, !iv.per_primitive)
+                                 }
+                                 naga::ShaderStage::Fragment => {
+-                                    if iv.interpolation != provided.interpolation {
++                                    let default_interpolation = Some(naga::Interpolation::Perspective);
++                                    if iv.interpolation.or(default_interpolation)
++                                        != provided.interpolation.or(default_interpolation)
++                                    {
+                                         return Err(InputError::InterpolationMismatch(
+                                             provided.interpolation,
+                                         ));
+                                     }
+-                                    if iv.sampling != provided.sampling {
++                                    let default_sampling = Some(naga::Sampling::Center);
++                                    if iv.sampling.or(default_sampling)
++                                        != provided.sampling.or(default_sampling)
++                                    {
+                                         return Err(InputError::SamplingMismatch(
+                                             provided.sampling,
+                                         ));
+                                     }
+                                     (
+-                                        iv.ty.is_subtype_of(&provided.ty),
++                                        iv.ty == provided.ty,
+                                         iv.per_primitive == provided.per_primitive,
+                                     )
+                                 }
+@@ -1419,6 +1686,7 @@ impl Interface {
                      has_draw_id = true;
                  }
                  Varying::BuiltIn(_) => {}
@@ -62613,7 +62980,7 @@ index ff467be6ea..744348b8d0 100644
              }
          }
  
-@@ -1437,7 +1699,20 @@ impl Interface {
+@@ -1437,7 +1705,20 @@ impl Interface {
                      None
                  };
  
@@ -62635,7 +63002,7 @@ index ff467be6ea..744348b8d0 100644
  
                  for deduction in deductions.clone() {
                      // NOTE: Deductions, in the current version of the spec. we implement, do not
-@@ -1465,7 +1740,7 @@ impl Interface {
+@@ -1465,7 +1746,7 @@ impl Interface {
                              }
                              num_user_defined_outputs += 1;
                          }
@@ -62644,7 +63011,7 @@ index ff467be6ea..744348b8d0 100644
                      };
  
                      if let Some(
-@@ -1509,7 +1784,7 @@ impl Interface {
+@@ -1509,7 +1790,7 @@ impl Interface {
                      self.limits.max_inter_stage_shader_variables;
  
                  let deductions = entry_point.inputs.iter().filter_map(|output| match output {
@@ -62653,7 +63020,7 @@ index ff467be6ea..744348b8d0 100644
                      Varying::BuiltIn(builtin) => {
                          MaxFragmentShaderInputDeduction::from_inter_stage_builtin(*builtin).or_else(
                              || {
-@@ -1548,7 +1823,7 @@ impl Interface {
+@@ -1548,7 +1829,7 @@ impl Interface {
                              }
                              num_user_defined_inputs += 1;
                          }
@@ -62662,7 +63029,7 @@ index ff467be6ea..744348b8d0 100644
                      };
                  }
  
-@@ -1654,13 +1929,18 @@ impl Interface {
+@@ -1654,13 +1935,18 @@ impl Interface {
              .iter()
              .filter_map(|output| match *output {
                  Varying::Local { location, ref iv } => Some((location, iv.clone())),
@@ -62682,7 +63049,7 @@ index ff467be6ea..744348b8d0 100644
              primitive_index: if shader_stage.to_naga() == naga::ShaderStage::Mesh {
                  Some(this_stage_primitive_index)
              } else {
-@@ -1679,6 +1959,57 @@ impl Interface {
+@@ -1679,6 +1965,57 @@ impl Interface {
              .ok_or(StageError::MissingEntryPoint(pair.1))
              .map(|ep| ep.dual_source_blending)
      }
@@ -62740,7 +63107,7 @@ index ff467be6ea..744348b8d0 100644
  }
  
  /// Validate a list of color attachment formats against `maxColorAttachmentBytesPerSample`.
-@@ -1746,3 +2077,32 @@ impl ShaderStageForValidation {
+@@ -1746,3 +2083,32 @@ impl ShaderStageForValidation {
          }
      }
  }
@@ -63026,10 +63393,115 @@ index fa85d53db2..14484fce79 100644
      }
  }
 diff --git a/wgpu-hal/src/vulkan/device.rs b/wgpu-hal/src/vulkan/device.rs
-index 5af3d6e152..7222f7d3ab 100644
+index 5af3d6e152..e383bd9e15 100644
 --- a/wgpu-hal/src/vulkan/device.rs
 +++ b/wgpu-hal/src/vulkan/device.rs
-@@ -2209,7 +2209,8 @@ impl crate::Device for super::Device {
+@@ -1336,7 +1336,33 @@ impl crate::Device for super::Device {
+ 
+             let count = entry.count.map_or(1, |c| c.get());
+             match entry.ty {
+-                wgt::BindingType::ExternalTexture => unimplemented!(),
++                wgt::BindingType::ExternalTexture => {
++                    // Each WebGPU external texture is represented as three sampled image
++                    // descriptors and one uniform buffer containing conversion parameters.
++                    for index in 0..4 {
++                        vk_bindings.push(vk::DescriptorSetLayoutBinding {
++                            binding: next_binding,
++                            descriptor_type: if index == 3 {
++                                vk::DescriptorType::UNIFORM_BUFFER
++                            } else {
++                                vk::DescriptorType::SAMPLED_IMAGE
++                            },
++                            descriptor_count: count,
++                            stage_flags: conv::map_shader_stage(entry.visibility),
++                            p_immutable_samplers: ptr::null(),
++                            _marker: Default::default(),
++                        });
++                        binding_flags.push(flags);
++                        next_binding += 1;
++                    }
++                    binding_map.push((
++                        entry.binding,
++                        super::BindingInfo {
++                            binding: next_binding - 4,
++                            binding_array_size: entry.count,
++                        },
++                    ));
++                }
+                 _ => {
+                     vk_bindings.push(vk::DescriptorSetLayoutBinding {
+                         binding: next_binding,
+@@ -1391,7 +1417,10 @@ impl crate::Device for super::Device {
+                 wgt::BindingType::AccelerationStructure { .. } => {
+                     desc_count.acceleration_structure += count;
+                 }
+-                wgt::BindingType::ExternalTexture => unimplemented!(),
++                wgt::BindingType::ExternalTexture => {
++                    desc_count.sampled_image += 3 * count;
++                    desc_count.uniform_buffer += count;
++                }
+             }
+         }
+ 
+@@ -1603,10 +1632,12 @@ impl crate::Device for super::Device {
+             }
+         }
+ 
+-        let mut writes = Vec::with_capacity(desc.entries.len());
+-        let mut buffer_infos = Vec::with_capacity(desc.buffers.len());
++        let mut writes = Vec::with_capacity(desc.entries.len() + desc.external_textures.len() * 4);
++        let mut buffer_infos = Vec::with_capacity(desc.buffers.len() + desc.external_textures.len());
+         let mut buffer_infos = ExtendStack::from_vec_capacity(&mut buffer_infos);
+-        let mut image_infos = Vec::with_capacity(desc.samplers.len() + desc.textures.len());
++        let mut image_infos = Vec::with_capacity(
++            desc.samplers.len() + desc.textures.len() + desc.external_textures.len() * 3,
++        );
+         let mut image_infos = ExtendStack::from_vec_capacity(&mut image_infos);
+         // TODO: This length could be reduced to just the number of top-level acceleration
+         // structure bindings, where multiple consecutive TLAS bindings that are set via
+@@ -1728,7 +1759,40 @@ impl crate::Device for super::Device {
+                     );
+                     next_binding += 1;
+                 }
+-                wgt::BindingType::ExternalTexture => unimplemented!(),
++                wgt::BindingType::ExternalTexture => {
++                    let start = entry.resource_index as usize;
++                    let end = start + entry.count as usize;
++                    for texture in &desc.external_textures[start..end] {
++                        for (plane_index, plane) in texture.planes.iter().enumerate() {
++                            let layout = conv::derive_image_layout(plane.usage, plane.view.format);
++                            let info = vk::DescriptorImageInfo::default()
++                                .image_view(plane.view.raw)
++                                .image_layout(layout);
++                            let (new_stack, local_image_info) = image_infos.extend_one(info);
++                            image_infos = new_stack;
++                            writes.push(
++                                write
++                                    .dst_binding(next_binding + plane_index as u32)
++                                    .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
++                                    .image_info(core::slice::from_ref(local_image_info)),
++                            );
++                        }
++                        let params = &texture.params;
++                        let info = vk::DescriptorBufferInfo::default()
++                            .buffer(params.buffer.raw)
++                            .offset(params.offset)
++                            .range(params.size.map_or(vk::WHOLE_SIZE, wgt::BufferSize::get));
++                        let (new_stack, local_buffer_info) = buffer_infos.extend_one(info);
++                        buffer_infos = new_stack;
++                        writes.push(
++                            write
++                                .dst_binding(next_binding + 3)
++                                .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
++                                .buffer_info(core::slice::from_ref(local_buffer_info)),
++                        );
++                        next_binding += 4;
++                    }
++                }
+             }
+         }
+ 
+@@ -2209,7 +2273,8 @@ impl crate::Device for super::Device {
      ) -> Result<super::QuerySet, crate::DeviceError> {
          // Assume each query is 256 bytes.
          // On an AMD W6800 with driver version 32.0.12030.9, occlusion queries are 256.
@@ -63039,7 +63511,7 @@ index 5af3d6e152..7222f7d3ab 100644
  
          let (vk_type, pipeline_statistics) = match desc.ty {
              wgt::QueryType::Occlusion => (
-@@ -2228,7 +2229,7 @@ impl crate::Device for super::Device {
+@@ -2228,7 +2293,7 @@ impl crate::Device for super::Device {
  
          let vk_info = vk::QueryPoolCreateInfo::default()
              .query_type(vk_type)
@@ -63323,7 +63795,7 @@ index 167c67a606..3dae6ca060 100644
 +    Snorm1010102 = "snorm10-10-10-2",
  }
 diff --git a/wgpu/src/backend/wgpu_core.rs b/wgpu/src/backend/wgpu_core.rs
-index 612a226712..4291486f0f 100644
+index 612a226712..174ac60f51 100644
 --- a/wgpu/src/backend/wgpu_core.rs
 +++ b/wgpu/src/backend/wgpu_core.rs
 @@ -902,6 +902,19 @@ impl dispatch::InstanceInterface for ContextWgpuCore {
@@ -63387,7 +63859,15 @@ index 612a226712..4291486f0f 100644
  
  impl Drop for CoreQuerySet {
      fn drop(&mut self) {
-@@ -3190,7 +3211,7 @@ impl dispatch::RenderPassInterface for CoreRenderPass {
+@@ -2620,6 +2641,7 @@ impl dispatch::CommandEncoderInterface for CoreCommandEncoder {
+                 color_attachments: Borrowed(&colors),
+                 depth_stencil_attachment: depth_stencil.as_ref(),
+                 occlusion_query_set: desc.occlusion_query_set.map(|qs| qs.inner.as_core().id),
++                max_draw_count: 50_000_000,
+                 multiview_mask: desc.multiview_mask,
+             },
+         );
+@@ -3190,7 +3212,7 @@ impl dispatch::RenderPassInterface for CoreRenderPass {
          if let Err(cause) = self.context.0.render_pass_set_vertex_buffer(
              &mut self.pass,
              slot,
@@ -63396,7 +63876,7 @@ index 612a226712..4291486f0f 100644
              offset,
              size,
          ) {
-@@ -3772,7 +3793,7 @@ impl dispatch::RenderBundleEncoderInterface for CoreRenderBundleEncoder {
+@@ -3772,7 +3794,7 @@ impl dispatch::RenderBundleEncoderInterface for CoreRenderBundleEncoder {
      ) {
          let buffer = buffer.as_core();
  
