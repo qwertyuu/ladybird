@@ -18470,7 +18470,7 @@ index 93af8a69df..9e8d2d7ce5 100644
                  condition,
                  ref accept,
 diff --git a/naga/src/valid/interface.rs b/naga/src/valid/interface.rs
-index 98924cbc5c..940c702cb9 100644
+index 98924cbc5c..822ef14920 100644
 --- a/naga/src/valid/interface.rs
 +++ b/naga/src/valid/interface.rs
 @@ -16,6 +16,10 @@ const MAX_WORKGROUP_SIZE: u32 = 0x4000;
@@ -18667,7 +18667,7 @@ index 98924cbc5c..940c702cb9 100644
                      true,
                  )
              }
-@@ -1022,11 +1094,15 @@ impl super::Validator {
+@@ -1022,38 +1094,21 @@ impl super::Validator {
                      }
                  }
                  (
@@ -18688,7 +18688,35 @@ index 98924cbc5c..940c702cb9 100644
                      true,
                  )
              }
-@@ -1068,7 +1144,14 @@ impl super::Validator {
+             crate::AddressSpace::Handle => {
+                 match gctx.types[inner_ty].inner {
+-                    crate::TypeInner::Image { class, .. } => match class {
+-                        crate::ImageClass::Storage {
+-                            format:
+-                                crate::StorageFormat::R16Unorm
+-                                | crate::StorageFormat::R16Snorm
+-                                | crate::StorageFormat::Rg16Unorm
+-                                | crate::StorageFormat::Rg16Snorm
+-                                | crate::StorageFormat::Rgba16Unorm
+-                                | crate::StorageFormat::Rgba16Snorm,
+-                            ..
+-                        } => {
+-                            if !self
+-                                .capabilities
+-                                .contains(Capabilities::STORAGE_TEXTURE_16BIT_NORM_FORMATS)
+-                            {
+-                                return Err(GlobalVariableError::UnsupportedCapability(
+-                                    Capabilities::STORAGE_TEXTURE_16BIT_NORM_FORMATS,
+-                                ));
+-                            }
+-                        }
+-                        _ => {}
+-                    },
++                    crate::TypeInner::Image { .. } => {}
+                     crate::TypeInner::Sampler { .. }
+                     | crate::TypeInner::AccelerationStructure { .. }
+                     | crate::TypeInner::RayQuery { .. } => {}
+@@ -1068,7 +1123,14 @@ impl super::Validator {
                  TypeFlags::CONSTRUCTIBLE | TypeFlags::CREATION_RESOLVED,
                  false,
              ),
@@ -18704,7 +18732,7 @@ index 98924cbc5c..940c702cb9 100644
              crate::AddressSpace::TaskPayload => {
                  if !self.capabilities.contains(Capabilities::MESH_SHADER) {
                      return Err(GlobalVariableError::UnsupportedCapability(
-@@ -1294,8 +1377,8 @@ impl super::Validator {
+@@ -1294,8 +1356,8 @@ impl super::Validator {
              (_, _) => {}
          }
  
@@ -18715,7 +18743,7 @@ index 98924cbc5c..940c702cb9 100644
              .map_err(WithSpan::into_other)?;
  
          // Validate the task shader payload.
-@@ -1441,6 +1524,13 @@ impl super::Validator {
+@@ -1441,6 +1503,13 @@ impl super::Validator {
                  continue;
              }
  
@@ -18729,7 +18757,7 @@ index 98924cbc5c..940c702cb9 100644
              if var.space == crate::AddressSpace::TaskPayload {
                  if ep.task_payload != Some(var_handle) {
                      return Err(EntryPointError::WrongTaskPayloadUsed
-@@ -1456,24 +1546,31 @@ impl super::Validator {
+@@ -1456,24 +1525,31 @@ impl super::Validator {
              let allowed_usage = match var.space {
                  crate::AddressSpace::Function => unreachable!(),
                  crate::AddressSpace::Uniform => GlobalUse::READ | GlobalUse::QUERY,
@@ -18765,7 +18793,7 @@ index 98924cbc5c..940c702cb9 100644
                  crate::AddressSpace::TaskPayload => {
                      GlobalUse::READ
                          | GlobalUse::QUERY
-@@ -1483,7 +1580,7 @@ impl super::Validator {
+@@ -1483,7 +1559,7 @@ impl super::Validator {
                              GlobalUse::empty()
                          }
                  }
