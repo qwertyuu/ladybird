@@ -58820,19 +58820,34 @@ index 025f2d3248..8dfc2fb6b9 100644
      store_op_none: bool,
  
 diff --git a/wgpu-naga-bridge/src/lib.rs b/wgpu-naga-bridge/src/lib.rs
-index 91a200bdff..aa0d236520 100644
+index 91a200bdff..e0ad171569 100644
 --- a/wgpu-naga-bridge/src/lib.rs
 +++ b/wgpu-naga-bridge/src/lib.rs
-@@ -11,6 +11,9 @@ pub fn features_to_naga_capabilities(
+@@ -11,6 +11,13 @@ pub fn features_to_naga_capabilities(
      downlevel: wgt::DownlevelFlags,
  ) -> Caps {
      let mut caps = Caps::empty();
 +    // WGSL uniform_buffer_standard_layout is implemented by Naga and has no
 +    // corresponding wgpu::Features bit; it is a WGSL language feature.
 +    caps.insert(Caps::UNIFORM_BUFFER_STANDARD_LAYOUT);
++    // `texture_external` is part of core WebGPU/WGSL. `EXTERNAL_TEXTURE` is
++    // currently an internal wgpu gate for API plumbing, not a shader-language
++    // feature that WebGPU applications can opt out of.
++    caps.insert(Caps::TEXTURE_EXTERNAL);
      caps.set(
          Caps::IMMEDIATES,
          features.contains(wgt::Features::IMMEDIATES),
+@@ -139,10 +146,6 @@ pub fn features_to_naga_capabilities(
+         Caps::RAY_HIT_VERTEX_POSITION,
+         features.intersects(wgt::Features::EXPERIMENTAL_RAY_HIT_VERTEX_RETURN),
+     );
+-    caps.set(
+-        Caps::TEXTURE_EXTERNAL,
+-        features.intersects(wgt::Features::EXTERNAL_TEXTURE),
+-    );
+     caps.set(
+         Caps::SHADER_BARYCENTRICS,
+         features.intersects(wgt::Features::SHADER_BARYCENTRICS),
 @@ -184,7 +187,8 @@ pub fn create_validator(
      downlevel: wgt::DownlevelFlags,
      flags: naga::valid::ValidationFlags,
