@@ -200,10 +200,28 @@ index 112eba6a5a..07893cd2d2 100644
 -webgpu:shader,validation,types,* // 95%, texture_external not supported (2 tests), atomic validation gaps (8 tests), pointer validation gaps (5 tests), 16-bit normalized storage texture formats (36 tests)
 -webgpu:shader,validation,uniformity,* // 21%, https://github.com/gfx-rs/wgpu/issues/4369
 diff --git a/cts_runner/src/bootstrap.js b/cts_runner/src/bootstrap.js
-index 955f1002c4..d71323025d 100644
+index 955f1002c4..acb19ad3a4 100644
 --- a/cts_runner/src/bootstrap.js
 +++ b/cts_runner/src/bootstrap.js
-@@ -297,7 +297,7 @@ core.registerErrorBuilder(
+@@ -39,7 +39,7 @@ import "ext:deno_web/06_streams.js";
+ import "ext:deno_web/09_file.js";
+ import "ext:deno_web/10_filereader.js";
+ import "ext:deno_web/12_location.js";
+-import "ext:deno_web/13_message_port.js";
++import * as messagePort from "ext:deno_web/13_message_port.js";
+ import "ext:deno_web/14_compression.js";
+ import "ext:deno_webgpu/02_surface.js";
+ 
+@@ -164,6 +164,8 @@ const windowOrWorkerGlobalScope = {
+   Navigator: util.nonEnumerable(Navigator),
+   navigator: util.getterOnly(() => navigator),
+   MessageEvent: util.nonEnumerable(event.MessageEvent),
++  MessageChannel: util.nonEnumerable(messagePort.MessageChannel),
++  MessagePort: util.nonEnumerable(messagePort.MessagePort),
+   Performance: util.nonEnumerable(performance.Performance),
+   PerformanceEntry: util.nonEnumerable(performance.PerformanceEntry),
+   PerformanceMark: util.nonEnumerable(performance.PerformanceMark),
+@@ -297,7 +299,7 @@ core.registerErrorBuilder(
  core.registerErrorBuilder(
      "DOMExceptionAbortError",
      function DOMExceptionAbortError(msg) {
@@ -1412,7 +1430,7 @@ index bd7a969598..290b0d06a7 100644
    }
  }
 diff --git a/deno_webgpu/device.rs b/deno_webgpu/device.rs
-index 2e25c97f76..ce9ef4ef99 100644
+index 2e25c97f76..91df0db6a5 100644
 --- a/deno_webgpu/device.rs
 +++ b/deno_webgpu/device.rs
 @@ -8,6 +8,7 @@ use std::rc::Rc;
@@ -1497,7 +1515,7 @@ index 2e25c97f76..ce9ef4ef99 100644
      Ok(GPUBuffer {
        instance: self.instance.clone(),
        error_handler: self.error_handler.clone(),
-@@ -194,17 +228,20 @@ impl GPUDevice {
+@@ -194,26 +228,37 @@ impl GPUDevice {
        label: descriptor.label,
        size: descriptor.size,
        usage: descriptor.usage,
@@ -1519,7 +1537,12 @@ index 2e25c97f76..ce9ef4ef99 100644
      })
    }
  
-@@ -214,6 +251,12 @@ impl GPUDevice {
+-  #[required(1)]
+   #[cppgc]
++  // Descriptor getters are author JavaScript and may re-enter another WebGPU op.
++  #[reentrant]
++  #[required(1)]
+   fn create_texture(
      &self,
      #[webidl] descriptor: super::texture::GPUTextureDescriptor,
    ) -> Result<GPUTexture, JsErrorBox> {
@@ -1532,7 +1555,7 @@ index 2e25c97f76..ce9ef4ef99 100644
      let wgpu_descriptor = wgpu_core::resource::TextureDescriptor {
        label: crate::transform_label(descriptor.label.clone()),
        size: descriptor.size.into(),
-@@ -239,6 +282,7 @@ impl GPUDevice {
+@@ -239,6 +284,7 @@ impl GPUDevice {
      Ok(GPUTexture {
        instance: self.instance.clone(),
        error_handler: self.error_handler.clone(),
@@ -1540,7 +1563,26 @@ index 2e25c97f76..ce9ef4ef99 100644
        id,
        default_view_id: Default::default(),
        label: descriptor.label,
-@@ -297,6 +341,12 @@ impl GPUDevice {
+@@ -252,6 +298,7 @@ impl GPUDevice {
+   }
+ 
+   #[cppgc]
++  #[reentrant]
+   fn create_sampler(
+     &self,
+     #[webidl] descriptor: super::sampler::GPUSamplerDescriptor,
+@@ -287,8 +334,9 @@ impl GPUDevice {
+     })
+   }
+ 
+-  #[required(1)]
+   #[cppgc]
++  #[reentrant]
++  #[required(1)]
+   fn create_bind_group_layout(
+     &self,
+     #[webidl]
+@@ -297,6 +345,12 @@ impl GPUDevice {
      let mut entries = Vec::with_capacity(descriptor.entries.len());
  
      for entry in descriptor.entries {
@@ -1553,7 +1595,7 @@ index 2e25c97f76..ce9ef4ef99 100644
        let n_entries = [
          entry.buffer.is_some(),
          entry.sampler.is_some(),
-@@ -309,9 +359,21 @@ impl GPUDevice {
+@@ -309,9 +363,21 @@ impl GPUDevice {
        .count();
  
        if n_entries != 1 {
@@ -1578,7 +1620,7 @@ index 2e25c97f76..ce9ef4ef99 100644
        }
  
        let ty = if let Some(buffer) = entry.buffer {
-@@ -364,7 +426,7 @@ impl GPUDevice {
+@@ -364,12 +430,13 @@ impl GPUDevice {
      Ok(GPUBindGroupLayout {
        instance: self.instance.clone(),
        id,
@@ -1587,7 +1629,14 @@ index 2e25c97f76..ce9ef4ef99 100644
      })
    }
  
-@@ -387,7 +449,7 @@ impl GPUDevice {
+-  #[required(1)]
+   #[cppgc]
++  #[reentrant]
++  #[required(1)]
+   fn create_pipeline_layout(
+     &self,
+     #[webidl] descriptor: super::pipeline_layout::GPUPipelineLayoutDescriptor,
+@@ -387,7 +454,7 @@ impl GPUDevice {
      let wgpu_descriptor = wgpu_core::binding_model::PipelineLayoutDescriptor {
        label: crate::transform_label(descriptor.label.clone()),
        bind_group_layouts: Cow::Owned(bind_group_layouts),
@@ -1596,7 +1645,29 @@ index 2e25c97f76..ce9ef4ef99 100644
      };
  
      let (id, err) = self.instance.device_create_pipeline_layout(
-@@ -479,7 +541,7 @@ impl GPUDevice {
+@@ -405,8 +472,9 @@ impl GPUDevice {
+     }
+   }
+ 
+-  #[required(1)]
+   #[cppgc]
++  #[reentrant]
++  #[required(1)]
+   fn create_bind_group(
+     &self,
+     #[webidl] descriptor: super::bind_group::GPUBindGroupDescriptor,
+@@ -467,8 +535,9 @@ impl GPUDevice {
+     }
+   }
+ 
+-  #[required(1)]
+   #[cppgc]
++  #[reentrant]
++  #[required(1)]
+   fn create_shader_module(
+     &self,
+     scope: &mut v8::HandleScope<'_>,
+@@ -479,7 +548,7 @@ impl GPUDevice {
        runtime_checks: wgpu_types::ShaderRuntimeChecks::default(),
      };
  
@@ -1605,7 +1676,7 @@ index 2e25c97f76..ce9ef4ef99 100644
        self.id,
        &wgpu_descriptor,
        wgpu_core::pipeline::ShaderModuleSource::Wgsl(Cow::Borrowed(
-@@ -488,8 +550,12 @@ impl GPUDevice {
+@@ -488,8 +557,12 @@ impl GPUDevice {
        None,
      );
  
@@ -1620,7 +1691,25 @@ index 2e25c97f76..ce9ef4ef99 100644
      let compilation_info = make_cppgc_object(scope, compilation_info);
      let compilation_info = v8::Global::new(scope, compilation_info);
      self.error_handler.push_error(err);
-@@ -518,10 +584,11 @@ impl GPUDevice {
+@@ -502,8 +575,9 @@ impl GPUDevice {
+     }
+   }
+ 
+-  #[required(1)]
+   #[cppgc]
++  #[reentrant]
++  #[required(1)]
+   fn create_compute_pipeline(
+     &self,
+     #[webidl] descriptor: super::compute_pipeline::GPUComputePipelineDescriptor,
+@@ -513,21 +587,24 @@ impl GPUDevice {
+     pipeline
+   }
+ 
+-  #[required(1)]
+   #[cppgc]
++  #[reentrant]
++  #[required(1)]
    fn create_render_pipeline(
      &self,
      #[webidl] descriptor: super::render_pipeline::GPURenderPipelineDescriptor,
@@ -1634,7 +1723,15 @@ index 2e25c97f76..ce9ef4ef99 100644
    }
  
    #[async_method(fake)]
-@@ -537,7 +604,9 @@ impl GPUDevice {
+-  #[required(1)]
+   #[cppgc]
+   #[global]
++  #[reentrant]
++  #[required(1)]
+   fn create_compute_pipeline_async(
+     &self,
+     scope: &mut v8::HandleScope,
+@@ -537,7 +614,9 @@ impl GPUDevice {
      let promise = resolver.get_promise(scope);
  
      let (pipeline, err) = self.new_compute_pipeline(descriptor);
@@ -1645,7 +1742,19 @@ index 2e25c97f76..ce9ef4ef99 100644
        let err = make_pipeline_error(
          scope,
          GPUPipelineErrorReason::Validation,
-@@ -563,8 +632,18 @@ impl GPUDevice {
+@@ -552,9 +631,10 @@ impl GPUDevice {
+   }
+ 
+   #[async_method(fake)]
+-  #[required(1)]
+   #[cppgc]
+   #[global]
++  #[reentrant]
++  #[required(1)]
+   fn create_render_pipeline_async(
+     &self,
+     scope: &mut v8::HandleScope,
+@@ -563,8 +643,18 @@ impl GPUDevice {
      let resolver = v8::PromiseResolver::new(scope).unwrap();
      let promise = resolver.get_promise(scope);
  
@@ -1665,7 +1774,15 @@ index 2e25c97f76..ce9ef4ef99 100644
        let err = make_pipeline_error(
          scope,
          GPUPipelineErrorReason::Validation,
-@@ -614,7 +693,7 @@ impl GPUDevice {
+@@ -578,6 +668,7 @@ impl GPUDevice {
+     v8::Global::new(scope, promise)
+   }
+ 
++  #[reentrant]
+   fn create_command_encoder<'a>(
+     &self,
+     scope: &mut v8::HandleScope<'a>,
+@@ -614,7 +705,7 @@ impl GPUDevice {
        instance: self.instance.clone(),
        error_handler: self.error_handler.clone(),
        id,
@@ -1674,7 +1791,15 @@ index 2e25c97f76..ce9ef4ef99 100644
        #[cfg(target_vendor = "apple")]
        weak: std::sync::OnceLock::new(),
      };
-@@ -651,7 +730,16 @@ impl GPUDevice {
+@@ -645,13 +736,23 @@ impl GPUDevice {
+     obj
+   }
+ 
+-  #[required(1)]
+   #[cppgc]
++  #[reentrant]
++  #[required(1)]
+   fn create_render_bundle_encoder(
      &self,
      #[webidl]
      descriptor: super::render_bundle::GPURenderBundleEncoderDescriptor,
@@ -1692,7 +1817,7 @@ index 2e25c97f76..ce9ef4ef99 100644
      let wgpu_descriptor = wgpu_core::command::RenderBundleEncoderDescriptor {
        label: crate::transform_label(descriptor.label.clone()),
        color_formats: Cow::Owned(
-@@ -672,24 +760,20 @@ impl GPUDevice {
+@@ -672,32 +773,42 @@ impl GPUDevice {
        multiview: None,
      };
  
@@ -1723,8 +1848,10 @@ index 2e25c97f76..ce9ef4ef99 100644
 +    })
    }
  
-   #[required(1)]
-@@ -697,7 +781,20 @@ impl GPUDevice {
+-  #[required(1)]
+   #[cppgc]
++  #[reentrant]
++  #[required(1)]
    fn create_query_set(
      &self,
      #[webidl] descriptor: crate::query_set::GPUQuerySetDescriptor,
@@ -1746,7 +1873,7 @@ index 2e25c97f76..ce9ef4ef99 100644
      let wgpu_descriptor = wgpu_core::resource::QuerySetDescriptor {
        label: crate::transform_label(descriptor.label.clone()),
        ty: descriptor.r#type.clone().into(),
-@@ -711,13 +808,13 @@ impl GPUDevice {
+@@ -711,13 +822,13 @@ impl GPUDevice {
  
      self.error_handler.push_error(err);
  
@@ -1762,7 +1889,7 @@ index 2e25c97f76..ce9ef4ef99 100644
    }
  
    #[getter]
-@@ -784,6 +881,38 @@ impl GPUDevice {
+@@ -784,6 +895,38 @@ impl GPUDevice {
  }
  
  impl GPUDevice {
