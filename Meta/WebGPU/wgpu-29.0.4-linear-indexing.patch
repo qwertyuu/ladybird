@@ -24,6 +24,30 @@ index 2426827ef4..890ea39b14 100644
  
  env_logger = { version = "0.11", git = "https://github.com/rust-cli/env_logger.git", rev = "d550741" }
  libtest-mimic = { version = "0.8", git = "https://github.com/cwfitzgerald/libtest-mimic.git", rev = "9979b3c" }
+diff --git a/cts_runner/fail.lst b/cts_runner/fail.lst
+index 112eba6a5a..7d408b506c 100644
+--- a/cts_runner/fail.lst
++++ b/cts_runner/fail.lst
+@@ -45,7 +45,6 @@ webgpu:api,validation,encoding,render_bundle:* // 81%, readonly flag normalizati
+ webgpu:api,validation,image_copy,buffer_texture_copies:* // https://github.com/gfx-rs/wgpu/issues/7946
+ webgpu:api,validation,layout_shader_compat:pipeline_layout_shader_exact_match:* // dx12, https://bugzilla.mozilla.org/show_bug.cgi?id=2017725
+ webgpu:api,validation,non_filterable_texture:non_filterable_texture_with_filtering_sampler:* // 80%, depth textures with filtering samplers
+-webgpu:api,validation,query_set,create:count:* // 0%, wgpu incorrectly rejects zero-count query sets
+ webgpu:api,validation,queue,buffer_mapped:* // ***, vulkan
+ webgpu:api,validation,queue,destroyed,* // 71%, writeBuffer/writeTexture return value, destroyed query set
+ webgpu:api,validation,queue,writeBuffer:ranges:* // 0%, missing OperationError for invalid ranges
+diff --git a/cts_runner/test.lst b/cts_runner/test.lst
+index 331532250d..c867dca46e 100644
+--- a/cts_runner/test.lst
++++ b/cts_runner/test.lst
+@@ -218,6 +218,7 @@ webgpu:api,validation,image_copy,layout_related:required_bytes_in_copy:*
+ webgpu:api,validation,image_copy,layout_related:rows_per_image_alignment:*
+ webgpu:api,validation,image_copy,texture_related:*
+ fails-if(dx12) webgpu:api,validation,layout_shader_compat:pipeline_layout_shader_exact_match:*
++webgpu:api,validation,query_set,create:count:*
+ webgpu:api,validation,query_set,destroy:*
+ webgpu:api,validation,queue,buffer_mapped:copyBufferToBuffer:*
+ webgpu:api,validation,queue,buffer_mapped:copyBufferToTexture:*
 diff --git a/deno_webgpu/01_webgpu.js b/deno_webgpu/01_webgpu.js
 index 3e5f98a051..6e3c155c39 100644
 --- a/deno_webgpu/01_webgpu.js
@@ -58691,7 +58715,7 @@ index 30008354fe..c3545b0495 100644
                          if let Err(e) = baked.encoder.open_pass(hal_label(
                              Some("(wgpu internal) Transit"),
 diff --git a/wgpu-core/src/device/resource.rs b/wgpu-core/src/device/resource.rs
-index e6f0a929ae..f9b09390da 100644
+index e6f0a929ae..f019dd7491 100644
 --- a/wgpu-core/src/device/resource.rs
 +++ b/wgpu-core/src/device/resource.rs
 @@ -1500,6 +1500,17 @@ impl Device {
@@ -58868,7 +58892,18 @@ index e6f0a929ae..f9b09390da 100644
          // Multiview is only supported if the feature is enabled
          if let Some(mv_mask) = desc.multiview_mask {
              self.require_features(wgt::Features::MULTIVIEW)?;
-@@ -4940,6 +4979,10 @@ impl Device {
+@@ -4918,10 +4957,6 @@ impl Device {
+             }
+         }
+ 
+-        if desc.count == 0 {
+-            return Err(Error::ZeroCount);
+-        }
+-
+         if desc.count > wgt::QUERY_SET_MAX_QUERIES {
+             return Err(Error::TooManyQueries {
+                 count: desc.count,
+@@ -4940,6 +4975,10 @@ impl Device {
              label: desc.label.to_string(),
              tracking_data: TrackingData::new(self.tracker_indices.query_sets.clone()),
              desc: desc.map_label(|_| ()),
@@ -59179,7 +59214,7 @@ index a9d3ad0a8e..b07636f446 100644
              last_stride: 0,
              mode: wgt::VertexStepMode::Vertex,
 diff --git a/wgpu-core/src/resource.rs b/wgpu-core/src/resource.rs
-index e609b9686a..edb25fa996 100644
+index e609b9686a..3de4473577 100644
 --- a/wgpu-core/src/resource.rs
 +++ b/wgpu-core/src/resource.rs
 @@ -1610,6 +1610,8 @@ pub enum CreateTextureError {
@@ -59199,7 +59234,25 @@ index e609b9686a..edb25fa996 100644
              | Self::InvalidDepthDimension(_, _)
              | Self::InvalidCompressedDimension(_, _)
              | Self::InvalidMipLevelCount { .. }
-@@ -2165,6 +2168,7 @@ pub struct QuerySet {
+@@ -2136,8 +2139,6 @@ impl WebGpuError for CreateSamplerError {
+ pub enum CreateQuerySetError {
+     #[error(transparent)]
+     Device(#[from] DeviceError),
+-    #[error("QuerySets cannot be made with zero queries")]
+-    ZeroCount,
+     #[error("{count} is too many queries for a single QuerySet. QuerySets cannot be made more than {maximum} queries.")]
+     TooManyQueries { count: u32, maximum: u32 },
+     #[error(transparent)]
+@@ -2150,7 +2151,7 @@ impl WebGpuError for CreateQuerySetError {
+             Self::Device(e) => e.webgpu_error_type(),
+             Self::MissingFeatures(e) => e.webgpu_error_type(),
+ 
+-            Self::TooManyQueries { .. } | Self::ZeroCount => ErrorType::Validation,
++            Self::TooManyQueries { .. } => ErrorType::Validation,
+         }
+     }
+ }
+@@ -2165,6 +2166,7 @@ pub struct QuerySet {
      pub(crate) label: String,
      pub(crate) tracking_data: TrackingData,
      pub(crate) desc: wgt::QuerySetDescriptor<()>,
@@ -59496,6 +59549,30 @@ index 1e54cec016..21a23cc06c 100644
                      // No real limit.
                      max_bindings_per_bind_group: u32::MAX,
                      max_sampled_textures_per_shader_stage,
+diff --git a/wgpu-hal/src/dx12/device.rs b/wgpu-hal/src/dx12/device.rs
+index dcc66c6a87..efccb276b3 100644
+--- a/wgpu-hal/src/dx12/device.rs
++++ b/wgpu-hal/src/dx12/device.rs
+@@ -2295,7 +2295,9 @@ impl crate::Device for super::Device {
+             // Assume each query is 256 bytes.
+             // On an AMD W6800 with driver version 32.0.12030.9, occlusion and pipeline statistics are 256, timestamp is 8.
+ 
+-            if info.CurrentUsage + desc.count as u64 * 256 >= info.Budget / 100 * threshold as u64 {
++            if info.CurrentUsage + desc.count.max(1) as u64 * 256
++                >= info.Budget / 100 * threshold as u64
++            {
+                 return Err(crate::DeviceError::OutOfMemory);
+             }
+         }
+@@ -2305,7 +2307,7 @@ impl crate::Device for super::Device {
+             self.raw.CreateQueryHeap(
+                 &Direct3D12::D3D12_QUERY_HEAP_DESC {
+                     Type: heap_ty,
+-                    Count: desc.count,
++                    Count: desc.count.max(1),
+                     NodeMask: 0,
+                 },
+                 &mut raw,
 diff --git a/wgpu-hal/src/gles/adapter.rs b/wgpu-hal/src/gles/adapter.rs
 index f97548a5bd..aee33eab4d 100644
 --- a/wgpu-hal/src/gles/adapter.rs
@@ -59533,7 +59610,7 @@ index 1d0a3e24bc..63615cc654 100644
          Vf::Float64 | Vf::Float64x2 | Vf::Float64x3 | Vf::Float64x4 => unimplemented!(),
      }
 diff --git a/wgpu-hal/src/metal/device.rs b/wgpu-hal/src/metal/device.rs
-index 5000ec096b..1a17cb4b3c 100644
+index 5000ec096b..92ed3dd67e 100644
 --- a/wgpu-hal/src/metal/device.rs
 +++ b/wgpu-hal/src/metal/device.rs
 @@ -124,6 +124,7 @@ const fn convert_vertex_format_to_naga(format: wgt::VertexFormat) -> naga::back:
@@ -59544,6 +59621,33 @@ index 5000ec096b..1a17cb4b3c 100644
  
          wgt::VertexFormat::Float64
          | wgt::VertexFormat::Float64x2
+@@ -1772,7 +1773,7 @@ impl crate::Device for super::Device {
+         autoreleasepool(|_| {
+             match desc.ty {
+                 wgt::QueryType::Occlusion => {
+-                    let size = desc.count as u64 * crate::QUERY_SIZE;
++                    let size = desc.count.max(1) as u64 * crate::QUERY_SIZE;
+                     let options = MTLResourceOptions::empty();
+                     //TODO: HazardTrackingModeUntracked
+                     let raw_buffer = self
+@@ -1790,7 +1791,7 @@ impl crate::Device for super::Device {
+                     })
+                 }
+                 wgt::QueryType::Timestamp => {
+-                    let size = desc.count as u64 * crate::QUERY_SIZE;
++                    let size = desc.count.max(1) as u64 * crate::QUERY_SIZE;
+                     let device = &self.shared.device;
+                     let destination_buffer = device
+                         .newBufferWithLength_options(size as usize, MTLResourceOptions::empty())
+@@ -1798,7 +1799,7 @@ impl crate::Device for super::Device {
+ 
+                     let csb_desc = MTLCounterSampleBufferDescriptor::new();
+                     csb_desc.setStorageMode(MTLStorageMode::Shared);
+-                    unsafe { csb_desc.setSampleCount(desc.count as _) };
++                    unsafe { csb_desc.setSampleCount(desc.count.max(1) as _) };
+                     if let Some(label) = desc.label {
+                         csb_desc.setLabel(&NSString::from_str(label));
+                     }
 diff --git a/wgpu-hal/src/noop/mod.rs b/wgpu-hal/src/noop/mod.rs
 index 588a284789..a06e925624 100644
 --- a/wgpu-hal/src/noop/mod.rs
@@ -59631,6 +59735,29 @@ index fa85d53db2..14484fce79 100644
          Vf::Unorm8x4Bgra => vk::Format::B8G8R8A8_UNORM,
      }
  }
+diff --git a/wgpu-hal/src/vulkan/device.rs b/wgpu-hal/src/vulkan/device.rs
+index 5af3d6e152..7222f7d3ab 100644
+--- a/wgpu-hal/src/vulkan/device.rs
++++ b/wgpu-hal/src/vulkan/device.rs
+@@ -2209,7 +2209,8 @@ impl crate::Device for super::Device {
+     ) -> Result<super::QuerySet, crate::DeviceError> {
+         // Assume each query is 256 bytes.
+         // On an AMD W6800 with driver version 32.0.12030.9, occlusion queries are 256.
+-        self.error_if_would_oom_on_resource_allocation(true, desc.count as u64 * 256)?;
++        let allocation_count = desc.count.max(1);
++        self.error_if_would_oom_on_resource_allocation(true, allocation_count as u64 * 256)?;
+ 
+         let (vk_type, pipeline_statistics) = match desc.ty {
+             wgt::QueryType::Occlusion => (
+@@ -2228,7 +2229,7 @@ impl crate::Device for super::Device {
+ 
+         let vk_info = vk::QueryPoolCreateInfo::default()
+             .query_type(vk_type)
+-            .query_count(desc.count)
++            .query_count(allocation_count)
+             .pipeline_statistics(pipeline_statistics);
+ 
+         let raw = unsafe { self.shared.raw.create_query_pool(&vk_info, None) }
 diff --git a/wgpu-hal/src/vulkan/mod.rs b/wgpu-hal/src/vulkan/mod.rs
 index 025f2d3248..8dfc2fb6b9 100644
 --- a/wgpu-hal/src/vulkan/mod.rs
@@ -59684,6 +59811,21 @@ index 91a200bdff..acbe1c5329 100644
 +    let caps = features_to_naga_capabilities(features, downlevel)
 +        | naga::valid::Capabilities::SUBGROUP_UNIFORMITY;
      naga::valid::Validator::new(flags, caps)
+ }
+ 
+diff --git a/wgpu-types/src/lib.rs b/wgpu-types/src/lib.rs
+index 7ea28ee1f4..c082ef4dac 100644
+--- a/wgpu-types/src/lib.rs
++++ b/wgpu-types/src/lib.rs
+@@ -469,8 +469,8 @@ pub struct QuerySetDescriptor<L> {
+     pub label: L,
+     /// Kind of query that this query set should contain.
+     pub ty: QueryType,
+-    /// Total number of query result slots the set contains. Must not be zero.
+-    /// Must not be greater than [`QUERY_SET_MAX_QUERIES`].
++    /// Total number of query result slots the set contains. Must not be greater
++    /// than [`QUERY_SET_MAX_QUERIES`].
+     pub count: u32,
  }
  
 diff --git a/wgpu-types/src/limits.rs b/wgpu-types/src/limits.rs
