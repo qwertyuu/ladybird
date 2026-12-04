@@ -14348,7 +14348,7 @@ index 112399ded9..576aa5e5c0 100644
      type Error = ConstValueError;
  
 diff --git a/naga/src/proc/overloads/mathfunction.rs b/naga/src/proc/overloads/mathfunction.rs
-index 82ab96930b..d5e02a2815 100644
+index 82ab96930b..5bec1ecd3a 100644
 --- a/naga/src/proc/overloads/mathfunction.rs
 +++ b/naga/src/proc/overloads/mathfunction.rs
 @@ -89,18 +89,16 @@ impl ir::MathFunction {
@@ -14377,16 +14377,80 @@ index 82ab96930b..d5e02a2815 100644
              Mf::Refract => refract().into(),
              Mf::Mix => mix().into(),
              Mf::Inverse => regular!(1, MAT2X2|MAT3X3|MAT4X4 of FLOAT).into(),
-@@ -127,7 +125,7 @@ fn ldexp() -> List {
+@@ -116,29 +114,50 @@ impl ir::MathFunction {
+ }
  
-     list(
-         // The ldexp mantissa argument can be any floating-point type.
+ fn ldexp() -> List {
+-    /// Construct the exponent scalar given the mantissa's inner.
+-    fn exponent_from_mantissa(mantissa: ir::Scalar) -> ir::Scalar {
+-        match mantissa.kind {
+-            ir::ScalarKind::AbstractFloat => ir::Scalar::ABSTRACT_INT,
+-            ir::ScalarKind::Float => ir::Scalar::I32,
+-            _ => unreachable!("not a float scalar"),
+-        }
+-    }
+-
+-    list(
+-        // The ldexp mantissa argument can be any floating-point type.
 -        float_scalars_unimplemented_abstract().flat_map(|mantissa_scalar| {
-+        float_scalars().flat_map(|mantissa_scalar| {
-             // The exponent type is the integer counterpart of the mantissa type.
-             let exponent_scalar = exponent_from_mantissa(mantissa_scalar);
-             // There are scalar and vector component-wise overloads.
-@@ -163,7 +161,7 @@ fn outer() -> List {
+-            // The exponent type is the integer counterpart of the mantissa type.
+-            let exponent_scalar = exponent_from_mantissa(mantissa_scalar);
+-            // There are scalar and vector component-wise overloads.
+-            scalar_or_vecn(mantissa_scalar)
+-                .zip(scalar_or_vecn(exponent_scalar))
+-                .map(move |(mantissa, exponent)| {
+-                    let result = mantissa.clone();
+-                    rule([mantissa, exponent], result)
++    // The ldexp mantissa argument can be any floating-point type, and an
++    // abstract-int may be converted to abstract-float for the call.
++    let floating_point_rules = float_scalars().flat_map(|mantissa_scalar| {
++            // WGSL permits either abstract-int or i32 exponents for both abstract
++            // and concrete floating-point mantissas.
++            [ir::Scalar::ABSTRACT_INT, ir::Scalar::I32]
++                .into_iter()
++                .flat_map(move |exponent_scalar| {
++                    // There are scalar and vector component-wise overloads.
++                    scalar_or_vecn(mantissa_scalar)
++                        .zip(scalar_or_vecn(exponent_scalar))
++                        .map(move |(mantissa, exponent)| {
++                            let result = mantissa.clone();
++                            rule([mantissa, exponent], result)
++                        })
+                 })
+-        }),
+-    )
++        });
++
++    let abstract_int_rules = scalar_or_vecn(ir::Scalar::ABSTRACT_INT).flat_map(|mantissa| {
++        [ir::Scalar::ABSTRACT_INT, ir::Scalar::I32]
++            .into_iter()
++            .map(move |exponent_scalar| {
++                let (exponent, result) = match mantissa {
++                    ir::TypeInner::Scalar(_) => (
++                        ir::TypeInner::Scalar(exponent_scalar),
++                        ir::TypeInner::Scalar(ir::Scalar::ABSTRACT_FLOAT),
++                    ),
++                    ir::TypeInner::Vector { size, .. } => (
++                        ir::TypeInner::Vector {
++                            size,
++                            scalar: exponent_scalar,
++                        },
++                        ir::TypeInner::Vector {
++                            size,
++                            scalar: ir::Scalar::ABSTRACT_FLOAT,
++                        },
++                    ),
++                    _ => unreachable!(),
++                };
++                rule([mantissa.clone(), exponent], result)
++            })
++    });
++
++    list(floating_point_rules.chain(abstract_int_rules))
+ }
+ 
+ fn outer() -> List {
+@@ -163,7 +182,7 @@ fn outer() -> List {
  
  fn refract() -> List {
      list(
