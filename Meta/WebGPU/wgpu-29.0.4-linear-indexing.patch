@@ -25,19 +25,22 @@ index 2426827ef4..890ea39b14 100644
  env_logger = { version = "0.11", git = "https://github.com/rust-cli/env_logger.git", rev = "d550741" }
  libtest-mimic = { version = "0.8", git = "https://github.com/cwfitzgerald/libtest-mimic.git", rev = "9979b3c" }
 diff --git a/cts_runner/fail.lst b/cts_runner/fail.lst
-index 112eba6a5a..5eba52645e 100644
+index 112eba6a5a..fc6b2ac7e1 100644
 --- a/cts_runner/fail.lst
 +++ b/cts_runner/fail.lst
-@@ -18,8 +18,6 @@ webgpu:api,validation,buffer,create:new_usages,* // https://github.com/denoland/
+@@ -16,10 +16,7 @@ webgpu:api,operation,rendering,3d_texture_slices:* // https://github.com/gfx-rs/
+ 
+ webgpu:api,validation,buffer,create:new_usages,* // https://github.com/denoland/deno/issues/33846; possibly issues with wgpu extensions
  webgpu:api,validation,buffer,mapping:* // crash
- webgpu:api,validation,capability_checks,features,* // 21%, TypeError not thrown for missing features (needs deno_webgpu fix)
- webgpu:api,validation,capability_checks,limits,* // 60%, workgroup storage size validation unimplemented; interstage vars counting; bind group timing on dx12
+-webgpu:api,validation,capability_checks,features,* // 21%, TypeError not thrown for missing features (needs deno_webgpu fix)
+-webgpu:api,validation,capability_checks,limits,* // 60%, workgroup storage size validation unimplemented; interstage vars counting; bind group timing on dx12
 -webgpu:api,validation,compute_pipeline:limits,workgroup_storage_size:* // 0%
 -webgpu:api,validation,compute_pipeline:overrides,workgroup_size,limits,workgroup_storage_size:* // 0%, missing workgroup storage size validation
++webgpu:api,validation,capability_checks,limits,* // Remaining failures include maxColorAttachmentBytesPerSample cases using 4x rgba32uint and workgroup_size override limits.
  webgpu:api,validation,compute_pipeline:overrides,workgroup_size,limits:* // 0%
  webgpu:api,validation,createBindGroup:buffer,resource_state:* // 0%, https://github.com/gfx-rs/wgpu/issues/7881
  webgpu:api,validation,createBindGroup:external_texture,* // 0%, no external external texture in deno
-@@ -45,7 +43,6 @@ webgpu:api,validation,encoding,render_bundle:* // 81%, readonly flag normalizati
+@@ -45,7 +42,6 @@ webgpu:api,validation,encoding,render_bundle:* // 81%, readonly flag normalizati
  webgpu:api,validation,image_copy,buffer_texture_copies:* // https://github.com/gfx-rs/wgpu/issues/7946
  webgpu:api,validation,layout_shader_compat:pipeline_layout_shader_exact_match:* // dx12, https://bugzilla.mozilla.org/show_bug.cgi?id=2017725
  webgpu:api,validation,non_filterable_texture:non_filterable_texture_with_filtering_sampler:* // 80%, depth textures with filtering samplers
@@ -46,10 +49,18 @@ index 112eba6a5a..5eba52645e 100644
  webgpu:api,validation,queue,destroyed,* // 71%, writeBuffer/writeTexture return value, destroyed query set
  webgpu:api,validation,queue,writeBuffer:ranges:* // 0%, missing OperationError for invalid ranges
 diff --git a/cts_runner/test.lst b/cts_runner/test.lst
-index 331532250d..de5ed9eb8a 100644
+index 331532250d..7903a9c197 100644
 --- a/cts_runner/test.lst
 +++ b/cts_runner/test.lst
-@@ -78,12 +78,14 @@ webgpu:api,validation,capability_checks,limits,minUniformBufferOffsetAlignment:v
+@@ -58,6 +58,7 @@ webgpu:api,operation,vertex_state,correctness:setVertexBuffer_offset_and_attribu
+ 
+ webgpu:api,validation,buffer,create:*
+ webgpu:api,validation,buffer,destroy:*
++webgpu:api,validation,capability_checks,features,*
+ webgpu:api,validation,capability_checks,limits,maxBindGroups:setBindGroup,*
+ webgpu:api,validation,capability_checks,limits,maxBindingsPerBindGroup:validate,*
+ webgpu:api,validation,capability_checks,limits,maxBufferSize:*
+@@ -78,12 +79,14 @@ webgpu:api,validation,capability_checks,limits,minUniformBufferOffsetAlignment:v
  webgpu:api,validation,compute_pipeline:basic:*
  webgpu:api,validation,compute_pipeline:limits,invocations_per_workgroup,each_component:*
  webgpu:api,validation,compute_pipeline:limits,invocations_per_workgroup:*
@@ -64,7 +75,7 @@ index 331532250d..de5ed9eb8a 100644
  webgpu:api,validation,compute_pipeline:overrides,workgroup_size:*
  webgpu:api,validation,compute_pipeline:pipeline_layout,device_mismatch:*
  webgpu:api,validation,compute_pipeline:resource_compatibility:*
-@@ -218,6 +220,7 @@ webgpu:api,validation,image_copy,layout_related:required_bytes_in_copy:*
+@@ -218,6 +221,7 @@ webgpu:api,validation,image_copy,layout_related:required_bytes_in_copy:*
  webgpu:api,validation,image_copy,layout_related:rows_per_image_alignment:*
  webgpu:api,validation,image_copy,texture_related:*
  fails-if(dx12) webgpu:api,validation,layout_shader_compat:pipeline_layout_shader_exact_match:*
@@ -687,10 +698,18 @@ index bd7a969598..290b0d06a7 100644
    }
  }
 diff --git a/deno_webgpu/device.rs b/deno_webgpu/device.rs
-index 2e25c97f76..c6836d1d5d 100644
+index 2e25c97f76..6de2eb4b92 100644
 --- a/deno_webgpu/device.rs
 +++ b/deno_webgpu/device.rs
-@@ -58,6 +58,9 @@ pub struct GPUDevice {
+@@ -8,6 +8,7 @@ use std::rc::Rc;
+ use deno_core::cppgc::{make_cppgc_object, SameObject};
+ use deno_core::op2;
+ use deno_core::v8;
++use deno_core::webidl::Nullable;
+ use deno_core::webidl::WebIdlInterfaceConverter;
+ use deno_core::GarbageCollected;
+ use deno_error::JsErrorBox;
+@@ -58,6 +59,9 @@ pub struct GPUDevice {
    pub error_handler: super::error::ErrorHandler,
    pub lost_promise: v8::Global<v8::Promise>,
  
@@ -700,7 +719,7 @@ index 2e25c97f76..c6836d1d5d 100644
    // Weak reference to the JS object so we can attach a finalizer.
    pub(crate) weak: std::sync::OnceLock<v8::Weak<v8::Object>>,
  }
-@@ -137,15 +140,23 @@ impl GPUDevice {
+@@ -137,15 +141,23 @@ impl GPUDevice {
  
    #[fast]
    #[undefined]
@@ -726,7 +745,7 @@ index 2e25c97f76..c6836d1d5d 100644
    fn create_buffer(
      &self,
      #[webidl] descriptor: super::buffer::GPUBufferDescriptor,
-@@ -166,6 +177,14 @@ impl GPUDevice {
+@@ -166,6 +178,14 @@ impl GPUDevice {
        ));
      }
  
@@ -741,7 +760,7 @@ index 2e25c97f76..c6836d1d5d 100644
      // Validation of the usage needs to happen on the device timeline, so
      // don't raise an error immediately if it isn't valid. wgpu will
      // reject `BufferUsages::empty()`.
-@@ -184,8 +203,15 @@ impl GPUDevice {
+@@ -184,8 +204,15 @@ impl GPUDevice {
          .instance
          .device_create_buffer(self.id, &wgpu_descriptor, None);
  
@@ -757,7 +776,7 @@ index 2e25c97f76..c6836d1d5d 100644
      Ok(GPUBuffer {
        instance: self.instance.clone(),
        error_handler: self.error_handler.clone(),
-@@ -194,6 +220,8 @@ impl GPUDevice {
+@@ -194,6 +221,8 @@ impl GPUDevice {
        label: descriptor.label,
        size: descriptor.size,
        usage: descriptor.usage,
@@ -766,7 +785,7 @@ index 2e25c97f76..c6836d1d5d 100644
        map_state: RefCell::new(if descriptor.mapped_at_creation {
          "mapped"
        } else {
-@@ -204,7 +232,7 @@ impl GPUDevice {
+@@ -204,7 +233,7 @@ impl GPUDevice {
        } else {
          None
        }),
@@ -775,7 +794,41 @@ index 2e25c97f76..c6836d1d5d 100644
      })
    }
  
-@@ -364,7 +392,7 @@ impl GPUDevice {
+@@ -214,6 +243,12 @@ impl GPUDevice {
+     &self,
+     #[webidl] descriptor: super::texture::GPUTextureDescriptor,
+   ) -> Result<GPUTexture, JsErrorBox> {
++    let format: wgpu_types::TextureFormat = descriptor.format.clone().into();
++    self.require_texture_format_feature(format)?;
++    for view_format in &descriptor.view_formats {
++      self.require_texture_format_feature(view_format.clone().into())?;
++    }
++
+     let wgpu_descriptor = wgpu_core::resource::TextureDescriptor {
+       label: crate::transform_label(descriptor.label.clone()),
+       size: descriptor.size.into(),
+@@ -239,6 +274,7 @@ impl GPUDevice {
+     Ok(GPUTexture {
+       instance: self.instance.clone(),
+       error_handler: self.error_handler.clone(),
++      enabled_features: self.instance.device_features(self.id),
+       id,
+       default_view_id: Default::default(),
+       label: descriptor.label,
+@@ -297,6 +333,12 @@ impl GPUDevice {
+     let mut entries = Vec::with_capacity(descriptor.entries.len());
+ 
+     for entry in descriptor.entries {
++      if let Some(storage_texture) = &entry.storage_texture {
++        self.require_texture_format_feature(
++          storage_texture.format.clone().into(),
++        )?;
++      }
++
+       let n_entries = [
+         entry.buffer.is_some(),
+         entry.sampler.is_some(),
+@@ -364,7 +406,7 @@ impl GPUDevice {
      Ok(GPUBindGroupLayout {
        instance: self.instance.clone(),
        id,
@@ -784,7 +837,7 @@ index 2e25c97f76..c6836d1d5d 100644
      })
    }
  
-@@ -387,7 +415,7 @@ impl GPUDevice {
+@@ -387,7 +429,7 @@ impl GPUDevice {
      let wgpu_descriptor = wgpu_core::binding_model::PipelineLayoutDescriptor {
        label: crate::transform_label(descriptor.label.clone()),
        bind_group_layouts: Cow::Owned(bind_group_layouts),
@@ -793,7 +846,7 @@ index 2e25c97f76..c6836d1d5d 100644
      };
  
      let (id, err) = self.instance.device_create_pipeline_layout(
-@@ -479,7 +507,7 @@ impl GPUDevice {
+@@ -479,7 +521,7 @@ impl GPUDevice {
        runtime_checks: wgpu_types::ShaderRuntimeChecks::default(),
      };
  
@@ -802,7 +855,7 @@ index 2e25c97f76..c6836d1d5d 100644
        self.id,
        &wgpu_descriptor,
        wgpu_core::pipeline::ShaderModuleSource::Wgsl(Cow::Borrowed(
-@@ -488,8 +516,12 @@ impl GPUDevice {
+@@ -488,8 +530,12 @@ impl GPUDevice {
        None,
      );
  
@@ -817,7 +870,36 @@ index 2e25c97f76..c6836d1d5d 100644
      let compilation_info = make_cppgc_object(scope, compilation_info);
      let compilation_info = v8::Global::new(scope, compilation_info);
      self.error_handler.push_error(err);
-@@ -614,7 +646,7 @@ impl GPUDevice {
+@@ -518,10 +564,11 @@ impl GPUDevice {
+   fn create_render_pipeline(
+     &self,
+     #[webidl] descriptor: super::render_pipeline::GPURenderPipelineDescriptor,
+-  ) -> GPURenderPipeline {
++  ) -> Result<GPURenderPipeline, JsErrorBox> {
++    self.require_render_pipeline_texture_format_features(&descriptor)?;
+     let (pipeline, err) = self.new_render_pipeline(descriptor);
+     self.error_handler.push_error(err);
+-    pipeline
++    Ok(pipeline)
+   }
+ 
+   #[async_method(fake)]
+@@ -563,6 +610,14 @@ impl GPUDevice {
+     let resolver = v8::PromiseResolver::new(scope).unwrap();
+     let promise = resolver.get_promise(scope);
+ 
++    if let Err(err) =
++      self.require_render_pipeline_texture_format_features(&descriptor)
++    {
++      let err = deno_core::error::to_v8_error(scope, &err);
++      resolver.reject(scope, err);
++      return v8::Global::new(scope, promise);
++    }
++
+     let (pipeline, err) = self.new_render_pipeline(descriptor);
+     if let Some(err) = err {
+       let err = make_pipeline_error(
+@@ -614,7 +669,7 @@ impl GPUDevice {
        instance: self.instance.clone(),
        error_handler: self.error_handler.clone(),
        id,
@@ -826,7 +908,25 @@ index 2e25c97f76..c6836d1d5d 100644
        #[cfg(target_vendor = "apple")]
        weak: std::sync::OnceLock::new(),
      };
-@@ -672,8 +704,15 @@ impl GPUDevice {
+@@ -651,7 +706,16 @@ impl GPUDevice {
+     &self,
+     #[webidl]
+     descriptor: super::render_bundle::GPURenderBundleEncoderDescriptor,
+-  ) -> GPURenderBundleEncoder {
++  ) -> Result<GPURenderBundleEncoder, JsErrorBox> {
++    for format in &descriptor.color_formats {
++      if let Nullable::Value(format) = format {
++        self.require_texture_format_feature(format.clone().into())?;
++      }
++    }
++    if let Some(format) = &descriptor.depth_stencil_format {
++      self.require_texture_format_feature(format.clone().into())?;
++    }
++
+     let wgpu_descriptor = wgpu_core::command::RenderBundleEncoderDescriptor {
+       label: crate::transform_label(descriptor.label.clone()),
+       color_formats: Cow::Owned(
+@@ -672,8 +736,15 @@ impl GPUDevice {
        multiview: None,
      };
  
@@ -844,6 +944,98 @@ index 2e25c97f76..c6836d1d5d 100644
      let (encoder, err) = match res {
        Ok(encoder) => (encoder, None),
        Err(e) => (
+@@ -684,12 +755,12 @@ impl GPUDevice {
+ 
+     self.error_handler.push_error(err);
+ 
+-    GPURenderBundleEncoder {
++    Ok(GPURenderBundleEncoder {
+       instance: self.instance.clone(),
+       error_handler: self.error_handler.clone(),
+       encoder: RefCell::new(Some(encoder)),
+       label: descriptor.label,
+-    }
++    })
+   }
+ 
+   #[required(1)]
+@@ -697,7 +768,20 @@ impl GPUDevice {
+   fn create_query_set(
+     &self,
+     #[webidl] descriptor: crate::query_set::GPUQuerySetDescriptor,
+-  ) -> GPUQuerySet {
++  ) -> Result<GPUQuerySet, JsErrorBox> {
++    if matches!(
++      &descriptor.r#type,
++      crate::query_set::GPUQueryType::Timestamp
++    ) && !self
++      .instance
++      .device_features(self.id)
++      .contains(wgpu_types::Features::TIMESTAMP_QUERY)
++    {
++      return Err(JsErrorBox::type_error(
++        "Creating a timestamp query set requires the timestamp-query feature",
++      ));
++    }
++
+     let wgpu_descriptor = wgpu_core::resource::QuerySetDescriptor {
+       label: crate::transform_label(descriptor.label.clone()),
+       ty: descriptor.r#type.clone().into(),
+@@ -711,13 +795,13 @@ impl GPUDevice {
+ 
+     self.error_handler.push_error(err);
+ 
+-    GPUQuerySet {
++    Ok(GPUQuerySet {
+       instance: self.instance.clone(),
+       id,
+       r#type: descriptor.r#type,
+       count: descriptor.count,
+       label: descriptor.label,
+-    }
++    })
+   }
+ 
+   #[getter]
+@@ -784,6 +868,38 @@ impl GPUDevice {
+ }
+ 
+ impl GPUDevice {
++  fn require_texture_format_feature(
++    &self,
++    format: wgpu_types::TextureFormat,
++  ) -> Result<(), JsErrorBox> {
++    let required_features = format.required_features();
++    let enabled_features = self.instance.device_features(self.id);
++    if !enabled_features.contains(required_features) {
++      return Err(JsErrorBox::type_error(format!(
++        "Texture format {format:?} requires features that are not enabled on this device"
++      )));
++    }
++    Ok(())
++  }
++
++  fn require_render_pipeline_texture_format_features(
++    &self,
++    descriptor: &super::render_pipeline::GPURenderPipelineDescriptor,
++  ) -> Result<(), JsErrorBox> {
++    if let Some(depth_stencil) = &descriptor.depth_stencil {
++      self
++        .require_texture_format_feature(depth_stencil.format.clone().into())?;
++    }
++    if let Some(fragment) = &descriptor.fragment {
++      for target in &fragment.targets {
++        if let Nullable::Value(target) = target {
++          self.require_texture_format_feature(target.format.clone().into())?;
++        }
++      }
++    }
++    Ok(())
++  }
++
+   fn new_compute_pipeline(
+     &self,
+     descriptor: super::compute_pipeline::GPUComputePipelineDescriptor,
 diff --git a/deno_webgpu/lib.rs b/deno_webgpu/lib.rs
 index f09d633842..ffaa215449 100644
 --- a/deno_webgpu/lib.rs
@@ -1421,6 +1613,76 @@ index 49a81a83c9..9e78feab95 100644
      }
  
      let object: v8::Local<v8::Object> = array.into();
+diff --git a/deno_webgpu/surface.rs b/deno_webgpu/surface.rs
+index 24b4b11880..6080cf2376 100644
+--- a/deno_webgpu/surface.rs
++++ b/deno_webgpu/surface.rs
+@@ -146,6 +146,10 @@ impl GPUCanvasContext {
+         let texture = GPUTexture {
+           instance: config.device.instance.clone(),
+           error_handler: config.device.error_handler.clone(),
++          enabled_features: config
++            .device
++            .instance
++            .device_features(config.device.id),
+           id,
+           default_view_id: Default::default(),
+           label: "".to_string(),
+diff --git a/deno_webgpu/texture.rs b/deno_webgpu/texture.rs
+index a87a4c66cf..9f210917cc 100644
+--- a/deno_webgpu/texture.rs
++++ b/deno_webgpu/texture.rs
+@@ -43,6 +43,7 @@ pub(crate) struct GPUTextureDescriptor {
+ pub struct GPUTexture {
+   pub instance: Instance,
+   pub error_handler: super::error::ErrorHandler,
++  pub enabled_features: wgpu_types::Features,
+ 
+   pub id: wgpu_core::id::TextureId,
+   pub default_view_id: OnceLock<wgpu_core::id::TextureViewId>,
+@@ -164,6 +165,34 @@ impl GPUTexture {
+     &self,
+     #[webidl] descriptor: GPUTextureViewDescriptor,
+   ) -> Result<GPUTextureView, JsErrorBox> {
++    let swizzle = descriptor.swizzle.as_deref().unwrap_or("rgba");
++    if swizzle.chars().count() != 4
++      || !swizzle
++        .chars()
++        .all(|component| matches!(component, 'r' | 'g' | 'b' | 'a' | '0' | '1'))
++    {
++      return Err(JsErrorBox::type_error(
++        "Texture view swizzle must contain four of r, g, b, a, 0, or 1",
++      ));
++    }
++    if swizzle != "rgba" {
++      self.error_handler.push_error(Some(
++        crate::error::GPUError::Validation(
++          "Non-identity texture view swizzles require the texture-component-swizzle feature"
++            .to_string(),
++        ),
++      ));
++    }
++
++    if let Some(format) = &descriptor.format {
++      let format: TextureFormat = format.clone().into();
++      if !self.enabled_features.contains(format.required_features()) {
++        return Err(JsErrorBox::type_error(format!(
++          "Texture format {format:?} requires features that are not enabled on this device"
++        )));
++      }
++    }
++
+     let wgpu_descriptor = wgpu_core::resource::TextureViewDescriptor {
+       label: crate::transform_label(descriptor.label.clone()),
+       format: descriptor.format.map(Into::into),
+@@ -199,6 +228,7 @@ struct GPUTextureViewDescriptor {
+   #[webidl(default = String::new())]
+   label: String,
+ 
++  swizzle: Option<String>,
+   format: Option<GPUTextureFormat>,
+   dimension: Option<GPUTextureViewDimension>,
+   #[webidl(default = GPUTextureUsageFlags(wgpu_types::TextureUsages::empty()))]
 diff --git a/deno_webgpu/webidl.rs b/deno_webgpu/webidl.rs
 index 9c17e03517..e3e6aa3ad8 100644
 --- a/deno_webgpu/webidl.rs
@@ -59370,7 +59632,7 @@ index e609b9686a..3de4473577 100644
  
  impl Drop for QuerySet {
 diff --git a/wgpu-core/src/validation.rs b/wgpu-core/src/validation.rs
-index ff467be6ea..1d1f6e73cb 100644
+index ff467be6ea..7b9bd1f9b9 100644
 --- a/wgpu-core/src/validation.rs
 +++ b/wgpu-core/src/validation.rs
 @@ -25,7 +25,7 @@ pub mod shader_io_deductions;
@@ -59382,7 +59644,15 @@ index ff467be6ea..1d1f6e73cb 100644
      },
      Texture {
          dim: naga::ImageDimension,
-@@ -178,6 +178,8 @@ struct EntryPoint {
+@@ -154,6 +154,7 @@ impl fmt::Display for InterfaceVar {
+ enum Varying {
+     Local { location: u32, iv: InterfaceVar },
+     BuiltIn(naga::BuiltIn),
++    ClipDistance(u32),
+ }
+ 
+ #[allow(unused)]
+@@ -178,6 +179,8 @@ struct EntryPoint {
      spec_constants: Vec<SpecializationConstant>,
      sampling_pairs: FastHashSet<(naga::Handle<Resource>, naga::Handle<Resource>)>,
      workgroup_size: [u32; 3],
@@ -59391,7 +59661,7 @@ index ff467be6ea..1d1f6e73cb 100644
      dual_source_blending: bool,
      task_payload_size: Option<u32>,
      mesh_info: Option<EntryPointMeshInfo>,
-@@ -188,6 +190,11 @@ pub struct Interface {
+@@ -188,6 +191,11 @@ pub struct Interface {
      limits: wgt::Limits,
      resources: naga::Arena<Resource>,
      entry_points: FastHashMap<(naga::ShaderStage, String), EntryPoint>,
@@ -59403,7 +59673,7 @@ index ff467be6ea..1d1f6e73cb 100644
  }
  
  #[derive(Clone, Debug, Error)]
-@@ -481,9 +488,9 @@ impl Resource {
+@@ -481,9 +489,9 @@ impl Resource {
                      }
                  };
                  match min_size {
@@ -59415,7 +59685,7 @@ index ff467be6ea..1d1f6e73cb 100644
                              min_binding_size: non_zero,
                          })
                      }
-@@ -660,7 +667,7 @@ impl Resource {
+@@ -660,7 +668,7 @@ impl Resource {
                      _ => return Err(BindingError::WrongBufferAddressSpace { space: self.class }),
                  },
                  has_dynamic_offset: false,
@@ -59424,7 +59694,7 @@ index ff467be6ea..1d1f6e73cb 100644
              },
              ResourceType::Sampler { comparison } => BindingType::Sampler(if comparison {
                  wgt::SamplerBindingType::Comparison
-@@ -772,7 +779,8 @@ impl NumericType {
+@@ -772,7 +780,8 @@ impl NumericType {
              | Vf::Float16x4
              | Vf::Float32x4
              | Vf::Unorm10_10_10_2
@@ -59434,7 +59704,28 @@ index ff467be6ea..1d1f6e73cb 100644
              Vf::Float64 => (NumericDimension::Scalar, Scalar::F64),
              Vf::Float64x2 => (NumericDimension::Vector(Vs::Bi), Scalar::F64),
              Vf::Float64x3 => (NumericDimension::Vector(Vs::Tri), Scalar::F64),
-@@ -1003,7 +1011,42 @@ impl Interface {
+@@ -944,6 +953,20 @@ impl Interface {
+         ty: naga::Handle<naga::Type>,
+         arena: &naga::UniqueArena<naga::Type>,
+     ) {
++        if matches!(
++            binding,
++            Some(naga::Binding::BuiltIn(naga::BuiltIn::ClipDistance))
++        ) {
++            if let naga::TypeInner::Array {
++                size: naga::ArraySize::Constant(count),
++                ..
++            } = &arena[ty].inner
++            {
++                list.push(Varying::ClipDistance(count.get()));
++                return;
++            }
++        }
++
+         let numeric_ty = match arena[ty].inner {
+             naga::TypeInner::Scalar(scalar) => NumericType {
+                 dim: NumericDimension::Scalar,
+@@ -1003,7 +1026,42 @@ impl Interface {
          list.push(varying);
      }
  
@@ -59478,7 +59769,7 @@ index ff467be6ea..1d1f6e73cb 100644
          let mut resources = naga::Arena::new();
          let mut resource_mapping = FastHashMap::default();
          for (var_handle, var) in module.global_variables.iter() {
-@@ -1033,7 +1076,7 @@ impl Interface {
+@@ -1033,7 +1091,7 @@ impl Interface {
                      ResourceType::AccelerationStructure { vertex_return }
                  }
                  ref other => ResourceType::Buffer {
@@ -59487,7 +59778,7 @@ index ff467be6ea..1d1f6e73cb 100644
                  },
              };
              let handle = resources.append(
-@@ -1050,11 +1093,40 @@ impl Interface {
+@@ -1050,11 +1108,40 @@ impl Interface {
  
          let mut entry_points = FastHashMap::default();
          entry_points.reserve(module.entry_points.len());
@@ -59528,7 +59819,7 @@ index ff467be6ea..1d1f6e73cb 100644
              }
              if let Some(ref result) = entry_point.function.result {
                  Self::populate(
-@@ -1112,9 +1184,51 @@ impl Interface {
+@@ -1112,9 +1199,51 @@ impl Interface {
              limits,
              resources,
              entry_points,
@@ -59580,7 +59871,7 @@ index ff467be6ea..1d1f6e73cb 100644
      pub fn finalize_entry_point_name(
          &self,
          stage: naga::ShaderStage,
-@@ -1164,7 +1278,7 @@ impl Interface {
+@@ -1164,7 +1293,7 @@ impl Interface {
                  match layouts {
                      BindingLayoutSource::Provided(pipeline_layout) => {
                          // update the required binding size for this buffer
@@ -59589,7 +59880,73 @@ index ff467be6ea..1d1f6e73cb 100644
                              match shader_binding_sizes.entry(res.bind) {
                                  Entry::Occupied(e) => {
                                      *e.into_mut() = size.max(*e.get());
-@@ -1679,6 +1793,57 @@ impl Interface {
+@@ -1419,6 +1548,7 @@ impl Interface {
+                     has_draw_id = true;
+                 }
+                 Varying::BuiltIn(_) => {}
++                Varying::ClipDistance(_) => {}
+             }
+         }
+ 
+@@ -1437,7 +1567,20 @@ impl Interface {
+                     None
+                 };
+ 
+-                let deductions = point_list_deduction.into_iter();
++                let deductions =
++                    point_list_deduction
++                        .into_iter()
++                        .chain(
++                            entry_point
++                                .outputs
++                                .iter()
++                                .filter_map(|output| match output {
++                                    Varying::ClipDistance(count) => {
++                                        Some(MaxVertexShaderOutputDeduction::ClipDistances(*count))
++                                    }
++                                    _ => None,
++                                }),
++                        );
+ 
+                 for deduction in deductions.clone() {
+                     // NOTE: Deductions, in the current version of the spec. we implement, do not
+@@ -1465,7 +1608,7 @@ impl Interface {
+                             }
+                             num_user_defined_outputs += 1;
+                         }
+-                        Varying::BuiltIn(_) => {}
++                        Varying::BuiltIn(_) | Varying::ClipDistance(_) => {}
+                     };
+ 
+                     if let Some(
+@@ -1509,7 +1652,7 @@ impl Interface {
+                     self.limits.max_inter_stage_shader_variables;
+ 
+                 let deductions = entry_point.inputs.iter().filter_map(|output| match output {
+-                    Varying::Local { .. } => None,
++                    Varying::Local { .. } | Varying::ClipDistance(_) => None,
+                     Varying::BuiltIn(builtin) => {
+                         MaxFragmentShaderInputDeduction::from_inter_stage_builtin(*builtin).or_else(
+                             || {
+@@ -1548,7 +1691,7 @@ impl Interface {
+                             }
+                             num_user_defined_inputs += 1;
+                         }
+-                        Varying::BuiltIn(_) => {}
++                        Varying::BuiltIn(_) | Varying::ClipDistance(_) => {}
+                     };
+                 }
+ 
+@@ -1654,7 +1797,7 @@ impl Interface {
+             .iter()
+             .filter_map(|output| match *output {
+                 Varying::Local { location, ref iv } => Some((location, iv.clone())),
+-                Varying::BuiltIn(_) => None,
++                Varying::BuiltIn(_) | Varying::ClipDistance(_) => None,
+             })
+             .collect();
+ 
+@@ -1679,6 +1822,57 @@ impl Interface {
              .ok_or(StageError::MissingEntryPoint(pair.1))
              .map(|ep| ep.dual_source_blending)
      }
@@ -59647,7 +60004,7 @@ index ff467be6ea..1d1f6e73cb 100644
  }
  
  /// Validate a list of color attachment formats against `maxColorAttachmentBytesPerSample`.
-@@ -1746,3 +1911,32 @@ impl ShaderStageForValidation {
+@@ -1746,3 +1940,32 @@ impl ShaderStageForValidation {
          }
      }
  }
@@ -59681,10 +60038,33 @@ index ff467be6ea..1d1f6e73cb 100644
 +    }
 +}
 diff --git a/wgpu-core/src/validation/shader_io_deductions.rs b/wgpu-core/src/validation/shader_io_deductions.rs
-index 678fff5d68..91ca37eaab 100644
+index 678fff5d68..bc32c537e5 100644
 --- a/wgpu-core/src/validation/shader_io_deductions.rs
 +++ b/wgpu-core/src/validation/shader_io_deductions.rs
-@@ -78,9 +78,11 @@ impl MaxFragmentShaderInputDeduction {
+@@ -12,18 +12,22 @@ pub enum MaxVertexShaderOutputDeduction {
+     /// When a pipeline's [`crate::pipeline::RenderPipelineDescriptor::primitive`] is set to
+     /// [`wgt::PrimitiveTopology::PointList`].
+     PointListPrimitiveTopology,
++    /// Components of the `clip_distances` array consume one variable per four components.
++    ClipDistances(u32),
+ }
+ 
+ impl MaxVertexShaderOutputDeduction {
+     pub fn for_variables(self) -> u32 {
+         match self {
+             Self::PointListPrimitiveTopology => 1,
++            Self::ClipDistances(count) => count.div_ceil(4),
+         }
+     }
+ 
+     pub fn for_location(self) -> u32 {
+         match self {
+             Self::PointListPrimitiveTopology => 0,
++            Self::ClipDistances(count) => count.div_ceil(4),
+         }
+     }
+ }
+@@ -78,9 +82,11 @@ impl MaxFragmentShaderInputDeduction {
              | BuiltIn::DrawIndex
              | BuiltIn::FragDepth
              | BuiltIn::GlobalInvocationId
