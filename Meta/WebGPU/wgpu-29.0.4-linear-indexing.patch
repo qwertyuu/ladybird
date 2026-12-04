@@ -25,7 +25,7 @@ index 2426827ef4..890ea39b14 100644
  env_logger = { version = "0.11", git = "https://github.com/rust-cli/env_logger.git", rev = "d550741" }
  libtest-mimic = { version = "0.8", git = "https://github.com/cwfitzgerald/libtest-mimic.git", rev = "9979b3c" }
 diff --git a/cts_runner/fail.lst b/cts_runner/fail.lst
-index 112eba6a5a..9e8f21c68b 100644
+index 112eba6a5a..a296d48225 100644
 --- a/cts_runner/fail.lst
 +++ b/cts_runner/fail.lst
 @@ -16,18 +16,11 @@ webgpu:api,operation,rendering,3d_texture_slices:* // https://github.com/gfx-rs/
@@ -48,7 +48,7 @@ index 112eba6a5a..9e8f21c68b 100644
  webgpu:api,validation,createView:texture_state:* // 0%, https://github.com/gfx-rs/wgpu/issues/7881
  webgpu:api,validation,encoding,cmds,copyTextureToTexture:copy_ranges:* // ***, https://github.com/gfx-rs/wgpu/issues/8118
  webgpu:api,validation,encoding,cmds,debug:* // 92%, https://github.com/gfx-rs/wgpu/issues/8039
-@@ -41,24 +34,15 @@ webgpu:api,validation,encoding,cmds,setImmediates:* // 0%, feature not implement
+@@ -41,26 +34,15 @@ webgpu:api,validation,encoding,cmds,setImmediates:* // 0%, feature not implement
  webgpu:api,validation,encoding,createRenderBundleEncoder:* // 26%, empty attachments, format compatibility
  webgpu:api,validation,encoding,encoder_open_state:* // https://github.com/gfx-rs/wgpu/issues/7857
  webgpu:api,validation,encoding,queries,resolveQuerySet:* // 93%, https://github.com/gfx-rs/wgpu/issues/7881
@@ -70,11 +70,13 @@ index 112eba6a5a..9e8f21c68b 100644
  webgpu:api,validation,render_pipeline,misc:storage_texture,format:* // 8%, similar to compute pipeline issue
 -webgpu:api,validation,render_pipeline,multisample_state:* // 60%, https://github.com/gfx-rs/wgpu/issues/8779
 -webgpu:api,validation,render_pipeline,overrides:* // 17%, missing validation: invalid pipeline constant identifiers silently ignored
+-webgpu:api,validation,render_pipeline,vertex_state:max_vertex_attribute_limit:* // 0%, empty vertex buffers not counted, GPUInternalError no message
+-webgpu:api,validation,render_pipeline,vertex_state:max_vertex_buffer_limit:* // 0%, empty vertex buffers not counted toward limit
 +webgpu:api,validation,render_pipeline,multisample_state:* // first_format_blendable_and_has_alpha assumes 4x support for formats where only 1x is guaranteed
- webgpu:api,validation,render_pipeline,vertex_state:max_vertex_attribute_limit:* // 0%, empty vertex buffers not counted, GPUInternalError no message
- webgpu:api,validation,render_pipeline,vertex_state:max_vertex_buffer_limit:* // 0%, empty vertex buffers not counted toward limit
  webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_contained_in_stride:* // fails on metal in CI https://github.com/gfx-rs/wgpu/issues/8312
-@@ -70,113 +54,3 @@ webgpu:api,validation,texture,destroy:submit_a_destroyed_texture_as_attachment:*
+ webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_offset_alignment:* // fails on metal in CI
+ webgpu:api,validation,resource_usages,texture,in_pass_encoder:subresources_and_binding_types_combination_for_color:* // 92%, https://github.com/gfx-rs/wgpu/issues/3126
+@@ -70,113 +52,3 @@ webgpu:api,validation,texture,destroy:submit_a_destroyed_texture_as_attachment:*
  
  webgpu:shader,execution,expression,call,builtin,atan2:f16:* // dx12, fails with dxc, passes with fxc, https://github.com/gfx-rs/wgpu/issues/9179
  
@@ -189,7 +191,7 @@ index 112eba6a5a..9e8f21c68b 100644
 -webgpu:shader,validation,types,* // 95%, texture_external not supported (2 tests), atomic validation gaps (8 tests), pointer validation gaps (5 tests), 16-bit normalized storage texture formats (36 tests)
 -webgpu:shader,validation,uniformity,* // 21%, https://github.com/gfx-rs/wgpu/issues/4369
 diff --git a/cts_runner/test.lst b/cts_runner/test.lst
-index 331532250d..cc23c31fff 100644
+index 331532250d..9a2702d857 100644
 --- a/cts_runner/test.lst
 +++ b/cts_runner/test.lst
 @@ -58,6 +58,7 @@ webgpu:api,operation,vertex_state,correctness:setVertexBuffer_offset_and_attribu
@@ -273,7 +275,7 @@ index 331532250d..cc23c31fff 100644
  webgpu:api,validation,render_pipeline,fragment_state:targets_blend:*
  webgpu:api,validation,render_pipeline,fragment_state:targets_format_filterable:*
  webgpu:api,validation,render_pipeline,fragment_state:targets_format_is_color_format:*
-@@ -264,6 +277,12 @@ fails-if(vulkan) webgpu:api,validation,render_pipeline,misc:external_texture:*
+@@ -264,11 +277,19 @@ fails-if(vulkan) webgpu:api,validation,render_pipeline,misc:external_texture:*
  webgpu:api,validation,render_pipeline,misc:no_attachment:*
  webgpu:api,validation,render_pipeline,misc:pipeline_layout,device_mismatch:*
  webgpu:api,validation,render_pipeline,misc:vertex_state_only:*
@@ -286,7 +288,14 @@ index 331532250d..cc23c31fff 100644
  webgpu:api,validation,render_pipeline,primitive_state:*
  webgpu:api,validation,render_pipeline,resource_compatibility:*
  webgpu:api,validation,render_pipeline,shader_module:*
-@@ -347,118 +366,8 @@ webgpu:shader,execution,shader_io,fragment_builtins:subgroup_invocation_id:*
+ webgpu:api,validation,render_pipeline,vertex_state:many_attributes_overlapping:*
++webgpu:api,validation,render_pipeline,vertex_state:max_vertex_attribute_limit:*
+ webgpu:api,validation,render_pipeline,vertex_state:max_vertex_buffer_array_stride_limit:*
++webgpu:api,validation,render_pipeline,vertex_state:max_vertex_buffer_limit:*
+ fails-if(metal) webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_contained_in_stride:*
+ fails-if(metal) webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_offset_alignment:*
+ webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_shaderLocation_limit:*
+@@ -347,118 +368,8 @@ webgpu:shader,execution,shader_io,fragment_builtins:subgroup_invocation_id:*
  webgpu:shader,execution,shader_io,fragment_builtins:subgroup_size:*
  webgpu:shader,execution,statement,compound:*
  
