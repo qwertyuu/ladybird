@@ -854,11 +854,63 @@ index eea8d5934c..ad44848707 100644
          // subgroup
          Bi::NumSubgroups => "gl_NumSubgroups",
          Bi::SubgroupId => "gl_SubgroupID",
+diff --git a/naga/src/back/glsl/features.rs b/naga/src/back/glsl/features.rs
+index b9cd1245ec..cee8d9e73b 100644
+--- a/naga/src/back/glsl/features.rs
++++ b/naga/src/back/glsl/features.rs
+@@ -337,6 +337,9 @@ impl<W> Writer<'_, W> {
+                 }
+             }
+         }
++        if self.entry_point.frag_depth_mode.is_some() {
++            self.features.request(Features::CONSERVATIVE_DEPTH);
++        }
+ 
+         for arg in self.entry_point.function.arguments.iter() {
+             self.varying_required_features(arg.binding.as_ref(), arg.ty);
 diff --git a/naga/src/back/glsl/writer.rs b/naga/src/back/glsl/writer.rs
-index 7232605ffb..b36069529e 100644
+index 7232605ffb..df767a2fee 100644
 --- a/naga/src/back/glsl/writer.rs
 +++ b/naga/src/back/glsl/writer.rs
-@@ -525,6 +525,11 @@ impl<'a, W: Write> Writer<'a, W> {
+@@ -182,15 +182,7 @@ impl<'a, W: Write> Writer<'a, W> {
+                     crate::EarlyDepthTest::Force => {
+                         writeln!(self.out, "layout(early_fragment_tests) in;")?;
+                     }
+-                    crate::EarlyDepthTest::Allow { conservative, .. } => {
+-                        use crate::ConservativeDepth as Cd;
+-                        let depth = match conservative {
+-                            Cd::GreaterEqual => "greater",
+-                            Cd::LessEqual => "less",
+-                            Cd::Unchanged => "unchanged",
+-                        };
+-                        writeln!(self.out, "layout (depth_{depth}) out float gl_FragDepth;")?;
+-                    }
++                    crate::EarlyDepthTest::Allow { .. } => {}
+                 }
+             } else {
+                 log::warn!(
+@@ -199,6 +191,20 @@ impl<'a, W: Write> Writer<'a, W> {
+                 );
+             }
+         }
++        if let Some(conservative) = self.entry_point.frag_depth_mode.or_else(|| {
++            self.entry_point.early_depth_test.and_then(|early| match early {
++                crate::EarlyDepthTest::Allow { conservative } => Some(conservative),
++                crate::EarlyDepthTest::Force => None,
++            })
++        }) {
++            use crate::ConservativeDepth as Cd;
++            let depth = match conservative {
++                Cd::GreaterEqual => "greater",
++                Cd::LessEqual => "less",
++                Cd::Unchanged => "unchanged",
++            };
++            writeln!(self.out, "layout (depth_{depth}) out float gl_FragDepth;")?;
++        }
+ 
+         if self.entry_point.stage == ShaderStage::Vertex && self.options.version.is_webgl() {
+             if let Some(multiview) = self.multiview.as_ref() {
+@@ -525,6 +531,11 @@ impl<'a, W: Write> Writer<'a, W> {
              // Here we only write the size of the array i.e. `[size]`
              // Base `type` and `name` should be written outside
              TypeInner::Array { base, size, .. } => self.write_array_size(base, size)?,
@@ -870,7 +922,7 @@ index 7232605ffb..b36069529e 100644
              // Write all variants instead of `_` so that if new variants are added a
              // no exhaustiveness error is thrown
              TypeInner::Pointer { .. }
-@@ -1646,7 +1651,10 @@ impl<'a, W: Write> Writer<'a, W> {
+@@ -1646,7 +1657,10 @@ impl<'a, W: Write> Writer<'a, W> {
              // Blocks are simple we just need to write the block statements between braces
              // We could also just print the statements but this is more readable and maps more
              // closely to the IR
@@ -882,7 +934,7 @@ index 7232605ffb..b36069529e 100644
                  write!(self.out, "{level}")?;
                  writeln!(self.out, "{{")?;
                  for sta in block.iter() {
-@@ -3774,6 +3782,17 @@ impl<'a, W: Write> Writer<'a, W> {
+@@ -3774,6 +3788,17 @@ impl<'a, W: Write> Writer<'a, W> {
                      }
                  }
              }
@@ -900,7 +952,7 @@ index 7232605ffb..b36069529e 100644
              // These expressions never show up in `Emit`.
              Expression::CallResult(_)
              | Expression::AtomicResult { .. }
-@@ -3787,6 +3806,13 @@ impl<'a, W: Write> Writer<'a, W> {
+@@ -3787,6 +3812,13 @@ impl<'a, W: Write> Writer<'a, W> {
                  self.write_expr(expr, ctx)?;
                  write!(self.out, ".length())")?
              }
@@ -914,7 +966,7 @@ index 7232605ffb..b36069529e 100644
              // not supported yet
              Expression::RayQueryGetIntersection { .. }
              | Expression::RayQueryVertexPositions { .. }
-@@ -4593,3 +4619,49 @@ impl<'a, W: Write> Writer<'a, W> {
+@@ -4593,3 +4625,49 @@ impl<'a, W: Write> Writer<'a, W> {
          }
      }
  }
@@ -7556,7 +7608,7 @@ index df115a83fd..6f598e98ad 100644
      /// Operations which have been wrapped in a helper function. The value is
      /// the ID of the function, which should be called instead of emitting code
 diff --git a/naga/src/back/spv/writer.rs b/naga/src/back/spv/writer.rs
-index 5fc74350ca..bd5e586142 100644
+index 5fc74350ca..29899f5717 100644
 --- a/naga/src/back/spv/writer.rs
 +++ b/naga/src/back/spv/writer.rs
 @@ -99,6 +99,7 @@ impl Writer {
@@ -8036,7 +8088,33 @@ index 5fc74350ca..bd5e586142 100644
              debug_info,
          )?;
  
-@@ -2130,6 +2466,22 @@ impl Writer {
+@@ -1774,7 +2110,24 @@ impl Writer {
+                             )?,
+                         }
+                     }
+-                    None => {}
++                    None => {
++                        if let Some(conservative) = entry_point.frag_depth_mode {
++                            match conservative {
++                                crate::ConservativeDepth::GreaterEqual => self.write_execution_mode(
++                                    function_id,
++                                    spirv::ExecutionMode::DepthGreater,
++                                )?,
++                                crate::ConservativeDepth::LessEqual => self.write_execution_mode(
++                                    function_id,
++                                    spirv::ExecutionMode::DepthLess,
++                                )?,
++                                crate::ConservativeDepth::Unchanged => self.write_execution_mode(
++                                    function_id,
++                                    spirv::ExecutionMode::DepthUnchanged,
++                                )?,
++                            }
++                        }
++                    }
+                 }
+                 if let Some(ref result) = entry_point.function.result {
+                     if contains_builtin(
+@@ -2130,6 +2483,22 @@ impl Writer {
                          }
                      }
                  }
@@ -8059,7 +8137,7 @@ index 5fc74350ca..bd5e586142 100644
                  crate::TypeInner::Struct {
                      ref members,
                      span: _,
-@@ -3139,6 +3491,9 @@ impl Writer {
+@@ -3139,6 +3508,9 @@ impl Writer {
                      Bi::WorkGroupId => BuiltIn::WorkgroupId,
                      Bi::WorkGroupSize => BuiltIn::WorkgroupSize,
                      Bi::NumWorkGroups => BuiltIn::NumWorkgroups,
@@ -8069,7 +8147,7 @@ index 5fc74350ca..bd5e586142 100644
                      // Subgroup
                      Bi::NumSubgroups => {
                          self.require_any(
-@@ -3355,9 +3710,26 @@ impl Writer {
+@@ -3355,9 +3727,26 @@ impl Writer {
          let init_word = global_variable
              .init
              .map(|constant| self.constant_ids[constant]);
@@ -8099,7 +8177,7 @@ index 5fc74350ca..bd5e586142 100644
  
          // generate the wrapping structure if needed
          let pointer_type_id = if global_needs_wrapper(ir_module, global_variable) {
-@@ -3626,7 +3998,14 @@ impl Writer {
+@@ -3626,7 +4015,14 @@ impl Writer {
          }
  
          // write all types
@@ -8115,7 +8193,7 @@ index 5fc74350ca..bd5e586142 100644
              self.write_type_declaration_arena(ir_module, handle)?;
          }
  
-@@ -3698,7 +4077,19 @@ impl Writer {
+@@ -3698,7 +4094,19 @@ impl Writer {
                      continue;
                  }
              }
@@ -8136,7 +8214,7 @@ index 5fc74350ca..bd5e586142 100644
              self.lookup_function.insert(handle, id);
          }
  
-@@ -3767,6 +4158,117 @@ impl Writer {
+@@ -3767,6 +4175,117 @@ impl Writer {
      ) -> Result<(), Error> {
          self.reset();
  
@@ -8254,7 +8332,7 @@ index 5fc74350ca..bd5e586142 100644
          // Try to find the entry point and corresponding index
          let ep_index = match pipeline_options {
              Some(po) => {
-@@ -3846,3 +4348,58 @@ fn test_write_physical_layout() {
+@@ -3846,3 +4365,58 @@ fn test_write_physical_layout() {
      writer.write_physical_layout();
      assert_eq!(writer.physical_layout.bound, 3);
  }
@@ -8719,6 +8797,30 @@ index 16b8de6699..80dbf4855c 100644
          }
      }
  }
+diff --git a/naga/src/front/glsl/functions.rs b/naga/src/front/glsl/functions.rs
+index b26061cecb..33078ccd21 100644
+--- a/naga/src/front/glsl/functions.rs
++++ b/naga/src/front/glsl/functions.rs
+@@ -1366,6 +1366,7 @@ impl Frontend {
+             stage: self.meta.stage,
+             early_depth_test: Some(crate::EarlyDepthTest::Force)
+                 .filter(|_| self.meta.early_fragment_tests),
++            frag_depth_mode: None,
+             workgroup_size: self.meta.workgroup_size,
+             workgroup_size_overrides: None,
+             function: Function {
+diff --git a/naga/src/front/spv/function.rs b/naga/src/front/spv/function.rs
+index df96dc460d..86b8b4c570 100644
+--- a/naga/src/front/spv/function.rs
++++ b/naga/src/front/spv/function.rs
+@@ -605,6 +605,7 @@ impl<I: Iterator<Item = u32>> super::Frontend<I> {
+             name: ep.name,
+             stage: ep.stage,
+             early_depth_test: ep.early_depth_test,
++            frag_depth_mode: None,
+             workgroup_size: ep.workgroup_size,
+             workgroup_size_overrides: None,
+             function,
 diff --git a/naga/src/front/spv/mod.rs b/naga/src/front/spv/mod.rs
 index 0ddb20b818..3f4c4b22dc 100644
 --- a/naga/src/front/spv/mod.rs
@@ -9283,7 +9385,7 @@ index f8408695e7..184b793c04 100644
          }
      }
 diff --git a/naga/src/front/wgsl/lower/mod.rs b/naga/src/front/wgsl/lower/mod.rs
-index e7fb73e875..454ad1ecda 100644
+index e7fb73e875..895b4779bb 100644
 --- a/naga/src/front/wgsl/lower/mod.rs
 +++ b/naga/src/front/wgsl/lower/mod.rs
 @@ -3,15 +3,18 @@ use alloc::{
@@ -9470,7 +9572,28 @@ index e7fb73e875..454ad1ecda 100644
              named_expressions: &mut named_expressions,
              module: ctx.module,
              local_expression_kind_tracker: &mut local_expression_kind_tracker,
-@@ -1779,11 +1873,36 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1632,6 +1726,12 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+             .collect();
+ 
+         if let Some(ref entry) = f.entry_point {
++            // Preserve the WGSL depth monotonicity promise separately from
++            // early-depth-test requests; the two have different capabilities.
++            let frag_depth_mode = f.result.as_ref().and_then(|result| match result.binding {
++                Some(ast::Binding::BuiltInFragDepth(mode)) => Some(mode),
++                _ => None,
++            });
+             let (workgroup_size, workgroup_size_overrides) =
+                 if let Some(workgroup_size) = entry.workgroup_size {
+                     // TODO: replace with try_map once stabilized
+@@ -1738,6 +1838,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+                 name: f.name.name.to_string(),
+                 stage: entry.stage,
+                 early_depth_test: entry.early_depth_test,
++                frag_depth_mode,
+                 workgroup_size,
+                 workgroup_size_overrides,
+                 function,
+@@ -1779,11 +1880,36 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          ctx: &mut StatementContext<'source, '_, '_>,
      ) -> Result<'source, ir::Block> {
          let mut block = ir::Block::default();
@@ -9507,7 +9630,7 @@ index e7fb73e875..454ad1ecda 100644
          Ok(block)
      }
  
-@@ -1793,6 +1912,39 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1793,6 +1919,39 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          block: &mut ir::Block,
          is_inside_loop: bool,
          ctx: &mut StatementContext<'source, '_, '_>,
@@ -9547,7 +9670,7 @@ index e7fb73e875..454ad1ecda 100644
      ) -> Result<'source, ()> {
          let out = match stmt.kind {
              ast::StatementKind::Block(ref block) => {
-@@ -1827,9 +1979,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1827,9 +1986,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      // distinguish whether override-sized is allowed. The error ought to use
                      // the type's span, but `module.types.get_span(ty)` is `Span::UNDEFINED`
                      // (see <https://github.com/gfx-rs/wgpu/issues/7951>).
@@ -9559,7 +9682,7 @@ index e7fb73e875..454ad1ecda 100644
                      {
                          return Err(Box::new(Error::TypeNotConstructible(l.name.span)));
                      }
-@@ -1839,19 +1991,62 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1839,19 +1998,62 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      let initializer =
                          initializer.expect("type_and_init did not return an initializer");
  
@@ -9635,7 +9758,7 @@ index e7fb73e875..454ad1ecda 100644
  
                      return Ok(());
                  }
-@@ -1971,6 +2166,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1971,6 +2173,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              ast::StatementKind::Switch {
                  selector,
                  ref cases,
@@ -9643,7 +9766,7 @@ index e7fb73e875..454ad1ecda 100644
              } => {
                  let mut emitter = proc::Emitter::default();
                  emitter.start(&ctx.function.expressions);
-@@ -2021,9 +2217,34 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2021,9 +2224,34 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      .next()
                      .expect("First element should be selector expression");
  
@@ -9678,7 +9801,7 @@ index e7fb73e875..454ad1ecda 100644
                          Ok(ir::SwitchCase {
                              value: match case.value {
                                  ast::SwitchValue::Expr(expr) => {
-@@ -2047,12 +2268,14 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2047,12 +2275,14 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                                  }
                                  ast::SwitchValue::Default => ir::SwitchValue::Default,
                              },
@@ -9694,7 +9817,7 @@ index e7fb73e875..454ad1ecda 100644
                  ir::Statement::Switch { selector, cases }
              }
              ast::StatementKind::Loop {
-@@ -2125,6 +2348,379 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2125,6 +2355,379 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                  op,
                  value,
              } => {
@@ -10074,7 +10197,7 @@ index e7fb73e875..454ad1ecda 100644
                  let mut emitter = proc::Emitter::default();
                  emitter.start(&ctx.function.expressions);
                  let target_span = ctx.ast_expressions.get_span(ast_target);
-@@ -2334,9 +2930,15 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2334,9 +2937,15 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          ctx: &mut ExpressionContext<'source, '_, '_>,
      ) -> Result<'source, Typed<Handle<ir::Expression>>> {
          let span = ctx.ast_expressions.get_span(expr);
@@ -10090,7 +10213,7 @@ index e7fb73e875..454ad1ecda 100644
              ast::Expression::Literal(literal) => {
                  let literal = match literal {
                      ast::Literal::Number(Number::F16(f)) => ir::Literal::F16(f),
-@@ -2558,6 +3160,33 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2558,6 +3167,33 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              op == crate::BinaryOperator::LogicalAnd || op == crate::BinaryOperator::LogicalOr
          );
  
@@ -10124,7 +10247,7 @@ index e7fb73e875..454ad1ecda 100644
          if ctx.is_runtime() {
              // To simulate short-circuiting behavior, we want to generate IR
              // like the following for `&&`. For `||`, the condition is `!_lhs`
-@@ -2649,13 +3278,23 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2649,13 +3285,23 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                  op == crate::BinaryOperator::LogicalAnd && !left_val
                      || op == crate::BinaryOperator::LogicalOr && left_val
              }) {
@@ -10155,7 +10278,7 @@ index e7fb73e875..454ad1ecda 100644
  
                  Ok(Typed::Plain(ctx.get(left).clone()))
              } else {
-@@ -2672,6 +3311,43 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2672,6 +3318,43 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          }
      }
  
@@ -10199,7 +10322,7 @@ index e7fb73e875..454ad1ecda 100644
      fn type_expression(
          &mut self,
          expr: Handle<ast::Expression<'source>>,
-@@ -2710,6 +3386,13 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2710,6 +3393,13 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
          };
  
@@ -10213,7 +10336,7 @@ index e7fb73e875..454ad1ecda 100644
          let mut tl = TemplateListIter::new(ident_span, template_list);
  
          if let Some(global) = ctx.globals.get(ident) {
-@@ -2823,6 +3506,21 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2823,6 +3513,21 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
  
                          ir::TypeInner::Array { base, size, stride }
                      }
@@ -10235,7 +10358,7 @@ index e7fb73e875..454ad1ecda 100644
                      conv::TypeGenerator::Atomic => {
                          let (scalar, _) = tl.scalar_ty(self, ctx)?;
                          ir::TypeInner::Atomic(scalar)
-@@ -3007,9 +3705,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3007,9 +3712,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
          } else if let Some((axis, ctrl)) = conv::map_derivative(function_name) {
              let mut args = ctx.prepare_args(arguments, 1, function_span);
@@ -10265,7 +10388,7 @@ index e7fb73e875..454ad1ecda 100644
              (
                  ir::Expression::Derivative { axis, ctrl, expr },
                  MustUse::Yes,
-@@ -3040,34 +3757,89 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3040,34 +3764,89 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                  .map(|result| (result, MustUse::No)));
          } else {
              match function_name {
@@ -10372,7 +10495,7 @@ index e7fb73e875..454ad1ecda 100644
                  }
                  "coopLoad" | "coopLoadT" => {
                      let row_major = function_name.ends_with("T");
-@@ -3193,6 +3965,47 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3193,6 +3972,47 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
  
                      (ir::Expression::ArrayLength(expr), MustUse::Yes)
                  }
@@ -10420,7 +10543,7 @@ index e7fb73e875..454ad1ecda 100644
                  "atomicLoad" => {
                      let mut args = ctx.prepare_args(arguments, 1, function_span);
                      let (pointer, _scalar) = self.atomic_pointer(args.next()?, ctx)?;
-@@ -4023,6 +4836,29 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4023,6 +4843,29 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              lowered_arguments.push(lowered);
          }
  
@@ -10450,7 +10573,7 @@ index e7fb73e875..454ad1ecda 100644
          let fun_overloads = fun.overloads();
          let rule = self.resolve_overloads(span, fun, fun_overloads, &lowered_arguments, ctx)?;
          self.apply_automatic_conversions_for_call(&rule, &mut lowered_arguments, ctx)?;
-@@ -4344,6 +5180,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4344,6 +5187,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          let image;
          let image_span;
          let gather;
@@ -10458,7 +10581,7 @@ index e7fb73e875..454ad1ecda 100644
          match fun {
              Texture::Gather => {
                  let image_or_component = args.next()?;
-@@ -4359,6 +5196,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4359,6 +5203,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                          image = lowered_image_or_component;
                          image_span = image_or_component_span;
                          gather = Some(ir::SwizzleComponent::X);
@@ -10466,7 +10589,7 @@ index e7fb73e875..454ad1ecda 100644
                      }
                      _ => {
                          (image, image_span) = get_image_and_span(self, &mut args, ctx)?;
-@@ -4367,17 +5205,20 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4367,17 +5212,20 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                              image_or_component_span,
                              span,
                          )?);
@@ -10487,7 +10610,7 @@ index e7fb73e875..454ad1ecda 100644
              }
          };
  
-@@ -4387,6 +5228,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4387,6 +5235,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          let clamp_to_edge = matches!(fun, Texture::SampleBaseClampToEdge);
  
          let (class, arrayed) = ctx.image_data(image, image_span)?;
@@ -10497,7 +10620,7 @@ index e7fb73e875..454ad1ecda 100644
          let array_index = arrayed
              .then(|| self.expression(args.next()?, ctx))
              .transpose()?;
-@@ -4411,6 +5255,22 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4411,6 +5262,22 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
              Texture::SampleBias => {
                  let bias = self.expression_with_leaf_scalar(args.next()?, ir::Scalar::F32, ctx)?;
@@ -10520,7 +10643,7 @@ index e7fb73e875..454ad1ecda 100644
                  level = ir::SampleLevel::Bias(bias);
                  depth_ref = None;
              }
-@@ -4525,7 +5385,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4525,7 +5392,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          let mode = if let Sg::BroadcastFirst = mode {
              ir::GatherMode::BroadcastFirst
          } else {
@@ -10529,7 +10652,17 @@ index e7fb73e875..454ad1ecda 100644
              match mode {
                  Sg::BroadcastFirst => unreachable!(),
                  Sg::Broadcast => ir::GatherMode::Broadcast(index),
-@@ -4816,7 +5676,12 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4796,6 +5663,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+     ) -> Result<'source, Option<ir::Binding>> {
+         Ok(match *binding {
+             Some(ast::Binding::BuiltIn(b)) => Some(ir::Binding::BuiltIn(b)),
++            Some(ast::Binding::BuiltInFragDepth(_)) => {
++                Some(ir::Binding::BuiltIn(ir::BuiltIn::FragDepth))
++            }
+             Some(ast::Binding::Location {
+                 location,
+                 interpolation,
+@@ -4816,7 +5686,12 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      blend_src,
                      per_primitive,
                  };
@@ -10558,7 +10691,7 @@ index 3ad1eeaf9d..d4d9e09c30 100644
              } else {
                  // defaulting to `read`
 diff --git a/naga/src/front/wgsl/parse/ast.rs b/naga/src/front/wgsl/parse/ast.rs
-index 40230242a3..599e5b1f59 100644
+index 40230242a3..206606cb5a 100644
 --- a/naga/src/front/wgsl/parse/ast.rs
 +++ b/naga/src/front/wgsl/parse/ast.rs
 @@ -1,14 +1,16 @@
@@ -10597,7 +10730,15 @@ index 40230242a3..599e5b1f59 100644
  pub struct TemplateElaboratedIdent<'a> {
      pub ident: IdentExpr<'a>,
      pub ident_span: Span,
-@@ -316,12 +318,14 @@ pub struct Override<'a> {
+@@ -240,6 +242,7 @@ pub struct Function<'a> {
+ #[derive(Debug)]
+ pub enum Binding<'a> {
+     BuiltIn(crate::BuiltIn),
++    BuiltInFragDepth(crate::ConservativeDepth),
+     Location {
+         location: Handle<Expression<'a>>,
+         interpolation: Option<crate::Interpolation>,
+@@ -316,12 +319,14 @@ pub struct Override<'a> {
  #[derive(Debug, Default)]
  pub struct Block<'a> {
      pub stmts: Vec<Statement<'a>>,
@@ -10612,7 +10753,7 @@ index 40230242a3..599e5b1f59 100644
  }
  
  #[derive(Debug)]
-@@ -336,6 +340,7 @@ pub enum StatementKind<'a> {
+@@ -336,6 +341,7 @@ pub enum StatementKind<'a> {
      Switch {
          selector: Handle<Expression<'a>>,
          cases: Vec<SwitchCase<'a>>,
@@ -10620,7 +10761,7 @@ index 40230242a3..599e5b1f59 100644
      },
      Loop {
          body: Block<'a>,
-@@ -397,6 +402,7 @@ pub enum Expression<'a> {
+@@ -397,6 +403,7 @@ pub enum Expression<'a> {
          left: Handle<Expression<'a>>,
          right: Handle<Expression<'a>>,
      },
@@ -10939,7 +11080,7 @@ index e11d1815c5..35542f548b 100644
  
  #[test]
 diff --git a/naga/src/front/wgsl/parse/mod.rs b/naga/src/front/wgsl/parse/mod.rs
-index 7da8f4db14..36720936f6 100644
+index 7da8f4db14..d7b70aa33d 100644
 --- a/naga/src/front/wgsl/parse/mod.rs
 +++ b/naga/src/front/wgsl/parse/mod.rs
 @@ -83,6 +83,59 @@ struct ExpressionContext<'input, 'temp, 'out> {
@@ -11023,7 +11164,50 @@ index 7da8f4db14..36720936f6 100644
              accumulator = self.expressions.append(
                  ast::Expression::Binary { op, left, right },
                  lexer.span_from(start),
-@@ -201,7 +265,9 @@ impl<'a> BindingParser<'a> {
+@@ -162,6 +226,7 @@ impl<T> ParsedAttribute<T> {
+ struct BindingParser<'a> {
+     location: ParsedAttribute<Handle<ast::Expression<'a>>>,
+     built_in: ParsedAttribute<crate::BuiltIn>,
++    frag_depth_mode: ParsedAttribute<crate::ConservativeDepth>,
+     interpolation: ParsedAttribute<crate::Interpolation>,
+     sampling: ParsedAttribute<crate::Sampling>,
+     invariant: ParsedAttribute<bool>,
+@@ -189,11 +254,29 @@ impl<'a> BindingParser<'a> {
+             "builtin" => {
+                 lexer.expect(Token::Paren('('))?;
+                 let (raw, span) = lexer.next_ident_with_span()?;
+-                self.built_in.set(
+-                    conv::map_built_in(&lexer.enable_extensions, raw, span)?,
+-                    name_span,
+-                )?;
+-                lexer.next_if(Token::Separator(','));
++                let built_in = conv::map_built_in(&lexer.enable_extensions, raw, span)?;
++                self.built_in.set(built_in, name_span)?;
++                if lexer.next_if(Token::Separator(','))
++                    && !matches!(lexer.peek().0, Token::Paren(')'))
++                {
++                    let (mode, mode_span) = lexer.next_ident_with_span()?;
++                    let mode = match (built_in, mode) {
++                        (crate::BuiltIn::FragDepth, "less") => {
++                            crate::ConservativeDepth::LessEqual
++                        }
++                        (crate::BuiltIn::FragDepth, "greater") => {
++                            crate::ConservativeDepth::GreaterEqual
++                        }
++                        _ => return Err(Box::new(Error::UnknownAttribute(mode_span))),
++                    };
++                    self.frag_depth_mode.set(mode, name_span)?;
++                    if lexer.next_if(Token::Separator(','))
++                        && !matches!(lexer.peek().0, Token::Paren(')'))
++                    {
++                        let (_, extra_span) = lexer.next_ident_with_span()?;
++                        return Err(Box::new(Error::UnknownAttribute(extra_span)));
++                    }
++                }
+                 lexer.expect(Token::Paren(')'))?;
+             }
+             "interpolate" => {
+@@ -201,7 +284,9 @@ impl<'a> BindingParser<'a> {
                  let (raw, span) = lexer.next_ident_with_span()?;
                  self.interpolation
                      .set(conv::map_interpolation(raw, span)?, name_span)?;
@@ -11034,7 +11218,47 @@ index 7da8f4db14..36720936f6 100644
                      let (raw, span) = lexer.next_ident_with_span()?;
                      self.sampling
                          .set(conv::map_sampling(raw, span)?, name_span)?;
-@@ -432,11 +498,13 @@ impl Parser {
+@@ -241,14 +326,15 @@ impl<'a> BindingParser<'a> {
+         match (
+             self.location.value,
+             self.built_in.value,
++            self.frag_depth_mode.value,
+             self.interpolation.value,
+             self.sampling.value,
+             self.invariant.value.unwrap_or_default(),
+             self.blend_src.value,
+             self.per_primitive.value,
+         ) {
+-            (None, None, None, None, false, None, None) => Ok(None),
+-            (Some(location), None, interpolation, sampling, false, blend_src, per_primitive) => {
++            (None, None, None, None, None, false, None, None) => Ok(None),
++            (Some(location), None, None, interpolation, sampling, false, blend_src, per_primitive) => {
+                 // Before handing over the completed `Module`, we call
+                 // `apply_default_interpolation` to ensure that the interpolation and
+                 // sampling have been explicitly specified on all vertex shader output and fragment
+@@ -261,15 +347,18 @@ impl<'a> BindingParser<'a> {
+                     per_primitive: per_primitive.is_some(),
+                 }))
+             }
+-            (None, Some(crate::BuiltIn::Position { .. }), None, None, invariant, None, None) => {
++            (None, Some(crate::BuiltIn::Position { .. }), None, None, None, invariant, None, None) => {
+                 Ok(Some(ast::Binding::BuiltIn(crate::BuiltIn::Position {
+                     invariant,
+                 })))
+             }
+-            (None, Some(built_in), None, None, false, None, None) => {
++            (None, Some(crate::BuiltIn::FragDepth), Some(mode), None, None, false, None, None) => {
++                Ok(Some(ast::Binding::BuiltInFragDepth(mode)))
++            }
++            (None, Some(built_in), None, None, None, false, None, None) => {
+                 Ok(Some(ast::Binding::BuiltIn(built_in)))
+             }
+-            (_, _, _, _, _, _, _) => Err(Box::new(Error::InconsistentBinding(span))),
++            (_, _, _, _, _, _, _, _) => Err(Box::new(Error::InconsistentBinding(span))),
+         }
+     }
+ }
+@@ -432,11 +521,13 @@ impl Parser {
          }
  
          let expr = match token {
@@ -11050,7 +11274,7 @@ index 7da8f4db14..36720936f6 100644
              }
              (Token::Word("true"), _) => ast::Expression::Literal(ast::Literal::Bool(true)),
              (Token::Word("false"), _) => ast::Expression::Literal(ast::Literal::Bool(false)),
-@@ -507,7 +575,7 @@ impl Parser {
+@@ -507,7 +598,7 @@ impl Parser {
                  return Err(Box::new(Error::Unexpected(
                      other.1,
                      ExpectedToken::PrimaryExpression,
@@ -11059,7 +11283,7 @@ index 7da8f4db14..36720936f6 100644
              }
          };
  
-@@ -655,15 +723,20 @@ impl Parser {
+@@ -655,15 +746,20 @@ impl Parser {
                      this.component_or_swizzle_specifier(span, lexer, ctx, expr)?
                  }
                  (Token::Word(word), span) => {
@@ -11088,7 +11312,7 @@ index 7da8f4db14..36720936f6 100644
                  }
                  (_, span) => {
                      return Err(Box::new(Error::Unexpected(span, expected_token)));
-@@ -1036,13 +1109,24 @@ impl Parser {
+@@ -1036,13 +1132,24 @@ impl Parser {
                  block.stmts.push(ast::Statement {
                      kind: ast::StatementKind::Phony(expr),
                      span,
@@ -11113,7 +11337,7 @@ index 7da8f4db14..36720936f6 100644
          let (op, value) = match lexer.next() {
              (Token::Operation('='), _) => {
                  let value = self.expression(lexer, ctx)?;
-@@ -1075,20 +1159,22 @@ impl Parser {
+@@ -1075,20 +1182,22 @@ impl Parser {
                      _ => unreachable!(),
                  };
  
@@ -11138,7 +11362,7 @@ index 7da8f4db14..36720936f6 100644
          });
          Ok(())
      }
-@@ -1120,12 +1206,30 @@ impl Parser {
+@@ -1120,12 +1229,30 @@ impl Parser {
          let arguments = self.arguments(lexer, context)?;
          let span = lexer.span_with_start(name_span);
  
@@ -11169,7 +11393,7 @@ index 7da8f4db14..36720936f6 100644
          });
  
          self.pop_rule_span(lexer);
-@@ -1236,6 +1340,7 @@ impl Parser {
+@@ -1236,6 +1363,7 @@ impl Parser {
          block.stmts.push(ast::Statement {
              kind: ast::StatementKind::LocalDecl(local_decl),
              span,
@@ -11177,7 +11401,7 @@ index 7da8f4db14..36720936f6 100644
          });
  
          Ok(())
-@@ -1251,6 +1356,22 @@ impl Parser {
+@@ -1251,6 +1379,22 @@ impl Parser {
          self.track_recursion(|this| {
              this.push_rule_span(Rule::Statement, lexer);
  
@@ -11200,7 +11424,7 @@ index 7da8f4db14..36720936f6 100644
              // We peek here instead of eagerly getting the next token since
              // `Parser::block` expects its first token to be `{`.
              //
-@@ -1258,10 +1379,14 @@ impl Parser {
+@@ -1258,10 +1402,14 @@ impl Parser {
              // `statement` is the only exception where there are multiple choices.
              match lexer.peek() {
                  (token, _) if is_start_of_compound_statement(token) => {
@@ -11216,7 +11440,7 @@ index 7da8f4db14..36720936f6 100644
                      });
                      this.pop_rule_span(lexer);
                      return Ok(());
-@@ -1271,6 +1396,12 @@ impl Parser {
+@@ -1271,6 +1419,12 @@ impl Parser {
  
              let kind = match lexer.next() {
                  (Token::Separator(';'), _) => {
@@ -11229,7 +11453,7 @@ index 7da8f4db14..36720936f6 100644
                      this.pop_rule_span(lexer);
                      return Ok(());
                  }
-@@ -1322,6 +1453,7 @@ impl Parser {
+@@ -1322,6 +1476,7 @@ impl Parser {
                          reject.stmts.push(ast::Statement {
                              kind: sub_stmt,
                              span,
@@ -11237,7 +11461,7 @@ index 7da8f4db14..36720936f6 100644
                          })
                      }
  
-@@ -1333,6 +1465,21 @@ impl Parser {
+@@ -1333,6 +1488,21 @@ impl Parser {
                  }
                  (Token::Word("switch"), _) => {
                      let selector = this.expression(lexer, ctx)?;
@@ -11259,7 +11483,7 @@ index 7da8f4db14..36720936f6 100644
                      let brace_span = lexer.expect_span(Token::Paren('{'))?;
                      let brace_nesting_level =
                          Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
-@@ -1387,12 +1534,16 @@ impl Parser {
+@@ -1387,12 +1557,16 @@ impl Parser {
                                  return Err(Box::new(Error::Unexpected(
                                      span,
                                      ExpectedToken::SwitchItem,
@@ -11278,7 +11502,7 @@ index 7da8f4db14..36720936f6 100644
                  }
                  (Token::Word("loop"), _) => this.r#loop(lexer, ctx, brace_nesting_level)?,
                  (Token::Word("while"), _) => {
-@@ -1404,6 +1555,7 @@ impl Parser {
+@@ -1404,6 +1578,7 @@ impl Parser {
                      reject.stmts.push(ast::Statement {
                          kind: ast::StatementKind::Break,
                          span,
@@ -11286,7 +11510,7 @@ index 7da8f4db14..36720936f6 100644
                      });
  
                      body.stmts.push(ast::Statement {
-@@ -1413,12 +1565,14 @@ impl Parser {
+@@ -1413,12 +1588,14 @@ impl Parser {
                              reject,
                          },
                          span,
@@ -11301,7 +11525,7 @@ index 7da8f4db14..36720936f6 100644
                      });
  
                      ast::StatementKind::Loop {
-@@ -1455,6 +1609,7 @@ impl Parser {
+@@ -1455,6 +1632,7 @@ impl Parser {
                          reject.stmts.push(ast::Statement {
                              kind: ast::StatementKind::Break,
                              span,
@@ -11309,7 +11533,7 @@ index 7da8f4db14..36720936f6 100644
                          });
                          body.stmts.push(ast::Statement {
                              kind: ast::StatementKind::If {
-@@ -1463,6 +1618,7 @@ impl Parser {
+@@ -1463,6 +1641,7 @@ impl Parser {
                                  reject,
                              },
                              span,
@@ -11317,7 +11541,7 @@ index 7da8f4db14..36720936f6 100644
                          });
                      };
  
-@@ -1483,6 +1639,7 @@ impl Parser {
+@@ -1483,6 +1662,7 @@ impl Parser {
                      body.stmts.push(ast::Statement {
                          kind: ast::StatementKind::Block(block),
                          span,
@@ -11325,7 +11549,7 @@ index 7da8f4db14..36720936f6 100644
                      });
  
                      ctx.local_table.pop_scope();
-@@ -1527,6 +1684,12 @@ impl Parser {
+@@ -1527,6 +1707,12 @@ impl Parser {
                      ast::StatementKind::ConstAssert(condition)
                  }
                  token => {
@@ -11338,7 +11562,7 @@ index 7da8f4db14..36720936f6 100644
                      this.variable_or_value_or_func_call_or_variable_updating_statement(
                          lexer,
                          ctx,
-@@ -1540,8 +1703,26 @@ impl Parser {
+@@ -1540,8 +1726,26 @@ impl Parser {
                  }
              };
  
@@ -11366,7 +11590,7 @@ index 7da8f4db14..36720936f6 100644
  
              Ok(())
          })
-@@ -1557,6 +1738,21 @@ impl Parser {
+@@ -1557,6 +1761,21 @@ impl Parser {
          let mut continuing = ast::Block::default();
          let mut break_if = None;
  
@@ -11388,7 +11612,7 @@ index 7da8f4db14..36720936f6 100644
          let brace_span = lexer.expect_span(Token::Paren('{'))?;
          let brace_nesting_level = Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
  
-@@ -1567,6 +1763,22 @@ impl Parser {
+@@ -1567,6 +1786,22 @@ impl Parser {
                  // Branch for the `continuing` block, this must be
                  // the last thing in the loop body
  
@@ -11411,7 +11635,7 @@ index 7da8f4db14..36720936f6 100644
                  // Expect a opening brace to start the continuing block
                  let brace_span = lexer.expect_span(Token::Paren('{'))?;
                  let brace_nesting_level =
-@@ -1656,15 +1868,6 @@ impl Parser {
+@@ -1656,15 +1891,6 @@ impl Parser {
          }
          self.pop_rule_span(lexer);
  
@@ -11427,7 +11651,7 @@ index 7da8f4db14..36720936f6 100644
          let brace_span = lexer.expect_span(Token::Paren('{'))?;
          let brace_nesting_level = Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
          let mut block = ast::Block::default();
-@@ -1675,7 +1878,13 @@ impl Parser {
+@@ -1675,7 +1901,13 @@ impl Parser {
          ctx.local_table.pop_scope();
  
          let span = self.pop_rule_span(lexer);
@@ -11442,7 +11666,7 @@ index 7da8f4db14..36720936f6 100644
      }
  
      fn varying_binding<'a>(
-@@ -1997,7 +2206,7 @@ impl Parser {
+@@ -1997,7 +2229,7 @@ impl Parser {
                                  return Err(Box::new(Error::Unexpected(
                                      other.1,
                                      ExpectedToken::WorkgroupSizeSeparator,
@@ -11451,7 +11675,7 @@ index 7da8f4db14..36720936f6 100644
                              }
                          }
                      }
-@@ -2038,7 +2247,7 @@ impl Parser {
+@@ -2038,7 +2270,7 @@ impl Parser {
                  });
              }
              (Some(_), None) => {
@@ -11460,7 +11684,7 @@ index 7da8f4db14..36720936f6 100644
              }
              (None, Some(_)) => return Err(Box::new(Error::MissingAttribute("group", attrib_span))),
              (None, None) => {}
-@@ -2084,6 +2293,12 @@ impl Parser {
+@@ -2084,6 +2316,12 @@ impl Parser {
              }
              (Token::Word("const"), _) => {
                  ensure_no_diag_attrs("`const`s".into(), diagnostic_filters)?;
@@ -11473,7 +11697,7 @@ index 7da8f4db14..36720936f6 100644
  
                  let (name, ty) = self.optionally_typed_ident(lexer, &mut ctx)?;
  
-@@ -2120,6 +2335,9 @@ impl Parser {
+@@ -2120,6 +2358,9 @@ impl Parser {
              }
              (Token::Word("var"), _) => {
                  ensure_no_diag_attrs("`var`s".into(), diagnostic_filters)?;
@@ -11483,7 +11707,7 @@ index 7da8f4db14..36720936f6 100644
  
                  let mut var = self.variable_decl(lexer, &mut ctx)?;
                  var.binding = binding.take();
-@@ -2141,6 +2359,15 @@ impl Parser {
+@@ -2141,6 +2382,15 @@ impl Parser {
                      out,
                      &mut dependencies,
                  )?;
@@ -11499,7 +11723,7 @@ index 7da8f4db14..36720936f6 100644
                  Some(ast::GlobalDeclKind::Fn(ast::Function {
                      entry_point: if let Some(stage) = stage.value {
                          if stage.compute_like() && workgroup_size.value.is_none() {
-@@ -2194,7 +2421,7 @@ impl Parser {
+@@ -2194,7 +2444,7 @@ impl Parser {
                  return Err(Box::new(Error::Unexpected(
                      other.1,
                      ExpectedToken::GlobalItem,
@@ -11508,7 +11732,7 @@ index 7da8f4db14..36720936f6 100644
              }
          };
  
-@@ -2254,10 +2481,9 @@ impl Parser {
+@@ -2254,10 +2504,9 @@ impl Parser {
                              let extension = match kind {
                                  EnableExtension::Implemented(kind) => kind,
                                  EnableExtension::Unimplemented(kind) => {
@@ -11522,7 +11746,7 @@ index 7da8f4db14..36720936f6 100644
                                  }
                              };
                              // Check if the required capability is supported
-@@ -2275,11 +2501,10 @@ impl Parser {
+@@ -2275,11 +2524,10 @@ impl Parser {
                      DirectiveKind::Requires => {
                          self.directive_ident_list(&mut lexer, |ident, span| {
                              match LanguageExtension::from_ident(ident) {
@@ -13252,7 +13476,7 @@ index c94ea1d0ae..333a07afc5 100644
          use crate::front::wgsl::assert_parse_err;
  
 diff --git a/naga/src/ir/mod.rs b/naga/src/ir/mod.rs
-index f63ebf3ae7..7fd440ae49 100644
+index f63ebf3ae7..3f658e417f 100644
 --- a/naga/src/ir/mod.rs
 +++ b/naga/src/ir/mod.rs
 @@ -453,6 +453,10 @@ pub enum BuiltIn {
@@ -13337,6 +13561,15 @@ index f63ebf3ae7..7fd440ae49 100644
      /// Conditionally executes one of two blocks, based on the value of the condition.
      ///
      /// Naga IR does not have "phi" instructions. If you need to use
+@@ -2538,6 +2585,8 @@ pub struct EntryPoint {
+     pub stage: ShaderStage,
+     /// Early depth test for fragment stages.
+     pub early_depth_test: Option<EarlyDepthTest>,
++    /// Optional WGSL `frag_depth` monotonicity promise.
++    pub frag_depth_mode: Option<ConservativeDepth>,
+     /// Workgroup size for compute stages
+     pub workgroup_size: [u32; 3],
+     /// Override expressions for workgroup size in the global_expressions arena
 diff --git a/naga/src/proc/constant_evaluator.rs b/naga/src/proc/constant_evaluator.rs
 index f14d7026f4..4ae881a3a4 100644
 --- a/naga/src/proc/constant_evaluator.rs
@@ -19848,6 +20081,18 @@ index b78a18c51b..fa2e08a5c3 100644
          })
      }
  }
+diff --git a/naga/tests/naga/validation.rs b/naga/tests/naga/validation.rs
+index 8b4852a081..c74799733a 100644
+--- a/naga/tests/naga/validation.rs
++++ b/naga/tests/naga/validation.rs
+@@ -1645,6 +1645,7 @@ fn unexpected_task_payload() {
+         name: "main".into(),
+         stage: ir::ShaderStage::Compute,
+         early_depth_test: None,
++        frag_depth_mode: None,
+         workgroup_size: [1, 1, 1],
+         workgroup_size_overrides: None,
+         function: ir::Function::default(),
 diff --git a/naga/tests/naga/wgsl_errors.rs b/naga/tests/naga/wgsl_errors.rs
 index d0ffd36db2..4ceb253b0c 100644
 --- a/naga/tests/naga/wgsl_errors.rs
