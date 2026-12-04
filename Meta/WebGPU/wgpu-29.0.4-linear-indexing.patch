@@ -25,10 +25,19 @@ index 2426827ef4..890ea39b14 100644
  env_logger = { version = "0.11", git = "https://github.com/rust-cli/env_logger.git", rev = "d550741" }
  libtest-mimic = { version = "0.8", git = "https://github.com/cwfitzgerald/libtest-mimic.git", rev = "9979b3c" }
 diff --git a/cts_runner/fail.lst b/cts_runner/fail.lst
-index 112eba6a5a..7d408b506c 100644
+index 112eba6a5a..5eba52645e 100644
 --- a/cts_runner/fail.lst
 +++ b/cts_runner/fail.lst
-@@ -45,7 +45,6 @@ webgpu:api,validation,encoding,render_bundle:* // 81%, readonly flag normalizati
+@@ -18,8 +18,6 @@ webgpu:api,validation,buffer,create:new_usages,* // https://github.com/denoland/
+ webgpu:api,validation,buffer,mapping:* // crash
+ webgpu:api,validation,capability_checks,features,* // 21%, TypeError not thrown for missing features (needs deno_webgpu fix)
+ webgpu:api,validation,capability_checks,limits,* // 60%, workgroup storage size validation unimplemented; interstage vars counting; bind group timing on dx12
+-webgpu:api,validation,compute_pipeline:limits,workgroup_storage_size:* // 0%
+-webgpu:api,validation,compute_pipeline:overrides,workgroup_size,limits,workgroup_storage_size:* // 0%, missing workgroup storage size validation
+ webgpu:api,validation,compute_pipeline:overrides,workgroup_size,limits:* // 0%
+ webgpu:api,validation,createBindGroup:buffer,resource_state:* // 0%, https://github.com/gfx-rs/wgpu/issues/7881
+ webgpu:api,validation,createBindGroup:external_texture,* // 0%, no external external texture in deno
+@@ -45,7 +43,6 @@ webgpu:api,validation,encoding,render_bundle:* // 81%, readonly flag normalizati
  webgpu:api,validation,image_copy,buffer_texture_copies:* // https://github.com/gfx-rs/wgpu/issues/7946
  webgpu:api,validation,layout_shader_compat:pipeline_layout_shader_exact_match:* // dx12, https://bugzilla.mozilla.org/show_bug.cgi?id=2017725
  webgpu:api,validation,non_filterable_texture:non_filterable_texture_with_filtering_sampler:* // 80%, depth textures with filtering samplers
@@ -37,10 +46,25 @@ index 112eba6a5a..7d408b506c 100644
  webgpu:api,validation,queue,destroyed,* // 71%, writeBuffer/writeTexture return value, destroyed query set
  webgpu:api,validation,queue,writeBuffer:ranges:* // 0%, missing OperationError for invalid ranges
 diff --git a/cts_runner/test.lst b/cts_runner/test.lst
-index 331532250d..c867dca46e 100644
+index 331532250d..de5ed9eb8a 100644
 --- a/cts_runner/test.lst
 +++ b/cts_runner/test.lst
-@@ -218,6 +218,7 @@ webgpu:api,validation,image_copy,layout_related:required_bytes_in_copy:*
+@@ -78,12 +78,14 @@ webgpu:api,validation,capability_checks,limits,minUniformBufferOffsetAlignment:v
+ webgpu:api,validation,compute_pipeline:basic:*
+ webgpu:api,validation,compute_pipeline:limits,invocations_per_workgroup,each_component:*
+ webgpu:api,validation,compute_pipeline:limits,invocations_per_workgroup:*
++webgpu:api,validation,compute_pipeline:limits,workgroup_storage_size:*
+ webgpu:api,validation,compute_pipeline:overrides,entry_point,validation_error:*
+ webgpu:api,validation,compute_pipeline:overrides,identifier:*
+ webgpu:api,validation,compute_pipeline:overrides,uninitialized:*
+ webgpu:api,validation,compute_pipeline:overrides,value,type_error:*
+ webgpu:api,validation,compute_pipeline:overrides,value,validation_error,f16:*
+ webgpu:api,validation,compute_pipeline:overrides,value,validation_error:*
++webgpu:api,validation,compute_pipeline:overrides,workgroup_size,limits,workgroup_storage_size:*
+ webgpu:api,validation,compute_pipeline:overrides,workgroup_size:*
+ webgpu:api,validation,compute_pipeline:pipeline_layout,device_mismatch:*
+ webgpu:api,validation,compute_pipeline:resource_compatibility:*
+@@ -218,6 +220,7 @@ webgpu:api,validation,image_copy,layout_related:required_bytes_in_copy:*
  webgpu:api,validation,image_copy,layout_related:rows_per_image_alignment:*
  webgpu:api,validation,image_copy,texture_related:*
  fails-if(dx12) webgpu:api,validation,layout_shader_compat:pipeline_layout_shader_exact_match:*
