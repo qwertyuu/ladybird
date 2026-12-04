@@ -25,7 +25,7 @@ index 2426827ef4..890ea39b14 100644
  env_logger = { version = "0.11", git = "https://github.com/rust-cli/env_logger.git", rev = "d550741" }
  libtest-mimic = { version = "0.8", git = "https://github.com/cwfitzgerald/libtest-mimic.git", rev = "9979b3c" }
 diff --git a/cts_runner/fail.lst b/cts_runner/fail.lst
-index 112eba6a5a..c27c3e9437 100644
+index 112eba6a5a..bba115cc5b 100644
 --- a/cts_runner/fail.lst
 +++ b/cts_runner/fail.lst
 @@ -16,18 +16,11 @@ webgpu:api,operation,rendering,3d_texture_slices:* // https://github.com/gfx-rs/
@@ -48,7 +48,7 @@ index 112eba6a5a..c27c3e9437 100644
  webgpu:api,validation,createView:texture_state:* // 0%, https://github.com/gfx-rs/wgpu/issues/7881
  webgpu:api,validation,encoding,cmds,copyTextureToTexture:copy_ranges:* // ***, https://github.com/gfx-rs/wgpu/issues/8118
  webgpu:api,validation,encoding,cmds,debug:* // 92%, https://github.com/gfx-rs/wgpu/issues/8039
-@@ -45,12 +38,9 @@ webgpu:api,validation,encoding,render_bundle:* // 81%, readonly flag normalizati
+@@ -45,20 +38,14 @@ webgpu:api,validation,encoding,render_bundle:* // 81%, readonly flag normalizati
  webgpu:api,validation,image_copy,buffer_texture_copies:* // https://github.com/gfx-rs/wgpu/issues/7946
  webgpu:api,validation,layout_shader_compat:pipeline_layout_shader_exact_match:* // dx12, https://bugzilla.mozilla.org/show_bug.cgi?id=2017725
  webgpu:api,validation,non_filterable_texture:non_filterable_texture_with_filtering_sampler:* // 80%, depth textures with filtering samplers
@@ -59,9 +59,17 @@ index 112eba6a5a..c27c3e9437 100644
  webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle_and_pipeline,depth_stencil_read_only_write_state:* // fails on dx12
 -webgpu:api,validation,render_pass,render_pass_descriptor:depth_stencil_attachment,loadOp_storeOp_match_depthReadOnly_stencilReadOnly:* // 33%, missing validation: depth/stencil load/store ops provided for missing texture format aspects
  webgpu:api,validation,render_pipeline,fragment_state:dual_source_blending,color_target_count:*
- webgpu:api,validation,render_pipeline,fragment_state:pipeline_output_targets,blend:* // 95%, blend factors reading source alpha require vec4
- webgpu:api,validation,render_pipeline,fragment_state:pipeline_output_targets:* // 3%, color target without shader output requires writeMask=0
-@@ -70,113 +60,3 @@ webgpu:api,validation,texture,destroy:submit_a_destroyed_texture_as_attachment:*
+-webgpu:api,validation,render_pipeline,fragment_state:pipeline_output_targets,blend:* // 95%, blend factors reading source alpha require vec4
+-webgpu:api,validation,render_pipeline,fragment_state:pipeline_output_targets:* // 3%, color target without shader output requires writeMask=0
+ webgpu:api,validation,render_pipeline,inter_stage:* // 15%, inter-stage type validation gaps and interpolation default handling
+ webgpu:api,validation,render_pipeline,misc:external_texture:* // 0%, no external texture in deno
+ webgpu:api,validation,render_pipeline,misc:storage_texture,format:* // 8%, similar to compute pipeline issue
+ webgpu:api,validation,render_pipeline,multisample_state:* // 60%, https://github.com/gfx-rs/wgpu/issues/8779
+-webgpu:api,validation,render_pipeline,overrides:* // 17%, missing validation: invalid pipeline constant identifiers silently ignored
+ webgpu:api,validation,render_pipeline,vertex_state:max_vertex_attribute_limit:* // 0%, empty vertex buffers not counted, GPUInternalError no message
+ webgpu:api,validation,render_pipeline,vertex_state:max_vertex_buffer_limit:* // 0%, empty vertex buffers not counted toward limit
+ webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_contained_in_stride:* // fails on metal in CI https://github.com/gfx-rs/wgpu/issues/8312
+@@ -70,113 +57,3 @@ webgpu:api,validation,texture,destroy:submit_a_destroyed_texture_as_attachment:*
  
  webgpu:shader,execution,expression,call,builtin,atan2:f16:* // dx12, fails with dxc, passes with fxc, https://github.com/gfx-rs/wgpu/issues/9179
  
@@ -176,7 +184,7 @@ index 112eba6a5a..c27c3e9437 100644
 -webgpu:shader,validation,types,* // 95%, texture_external not supported (2 tests), atomic validation gaps (8 tests), pointer validation gaps (5 tests), 16-bit normalized storage texture formats (36 tests)
 -webgpu:shader,validation,uniformity,* // 21%, https://github.com/gfx-rs/wgpu/issues/4369
 diff --git a/cts_runner/test.lst b/cts_runner/test.lst
-index 331532250d..a9e8baefab 100644
+index 331532250d..4edbd54beb 100644
 --- a/cts_runner/test.lst
 +++ b/cts_runner/test.lst
 @@ -58,6 +58,7 @@ webgpu:api,operation,vertex_state,correctness:setVertexBuffer_offset_and_attribu
@@ -237,7 +245,24 @@ index 331532250d..a9e8baefab 100644
  webgpu:api,validation,render_pass,render_pass_descriptor:depth_stencil_attachment,sample_counts_mismatch:*
  webgpu:api,validation,render_pass,render_pass_descriptor:occlusionQuerySet,query_set_type:*
  webgpu:api,validation,render_pass,render_pass_descriptor:resolveTarget,*
-@@ -347,118 +357,8 @@ webgpu:shader,execution,shader_io,fragment_builtins:subgroup_invocation_id:*
+@@ -251,6 +261,8 @@ webgpu:api,validation,render_pipeline,float32_blendable:*
+ webgpu:api,validation,render_pipeline,fragment_state:color_target_exists:*
+ webgpu:api,validation,render_pipeline,fragment_state:dual_source_blending,*
+ webgpu:api,validation,render_pipeline,fragment_state:limits,*
++webgpu:api,validation,render_pipeline,fragment_state:pipeline_output_targets,blend:*
++webgpu:api,validation,render_pipeline,fragment_state:pipeline_output_targets:*
+ webgpu:api,validation,render_pipeline,fragment_state:targets_blend:*
+ webgpu:api,validation,render_pipeline,fragment_state:targets_format_filterable:*
+ webgpu:api,validation,render_pipeline,fragment_state:targets_format_is_color_format:*
+@@ -264,6 +276,7 @@ fails-if(vulkan) webgpu:api,validation,render_pipeline,misc:external_texture:*
+ webgpu:api,validation,render_pipeline,misc:no_attachment:*
+ webgpu:api,validation,render_pipeline,misc:pipeline_layout,device_mismatch:*
+ webgpu:api,validation,render_pipeline,misc:vertex_state_only:*
++webgpu:api,validation,render_pipeline,overrides:*
+ webgpu:api,validation,render_pipeline,primitive_state:*
+ webgpu:api,validation,render_pipeline,resource_compatibility:*
+ webgpu:api,validation,render_pipeline,shader_module:*
+@@ -347,118 +360,8 @@ webgpu:shader,execution,shader_io,fragment_builtins:subgroup_invocation_id:*
  webgpu:shader,execution,shader_io,fragment_builtins:subgroup_size:*
  webgpu:shader,execution,statement,compound:*
  
@@ -58828,7 +58853,7 @@ index b9a69e9b7a..e666630611 100644
      Ok(())
  }
 diff --git a/wgpu-core/src/command/render.rs b/wgpu-core/src/command/render.rs
-index 0af7634028..4fe3169ec7 100644
+index 0af7634028..196e724e0d 100644
 --- a/wgpu-core/src/command/render.rs
 +++ b/wgpu-core/src/command/render.rs
 @@ -19,8 +19,9 @@ use crate::{
@@ -58843,7 +58868,18 @@ index 0af7634028..4fe3169ec7 100644
          },
          render_command::ArcRenderCommand,
          ArcCommand, ArcPassTimestampWrites, BasePass, BindGroupStateChange,
-@@ -230,6 +231,10 @@ pub struct ResolvedRenderPassDepthStencilAttachment<TV> {
+@@ -153,10 +154,6 @@ impl<V: Copy + Default> ResolvedPassChannel<V> {
+         }
+     }
+ 
+-    fn is_readonly(&self) -> bool {
+-        matches!(self, Self::ReadOnly)
+-    }
+-
+     fn hal_ops(&self) -> hal::AttachmentOps {
+         load_hal_ops(self.load_op()) | store_hal_ops(self.store_op())
+     }
+@@ -230,6 +227,10 @@ pub struct ResolvedRenderPassDepthStencilAttachment<TV> {
      pub depth: ResolvedPassChannel<f32>,
      /// What operations will be performed on the stencil part of the attachment.
      pub stencil: ResolvedPassChannel<u32>,
@@ -58854,7 +58890,7 @@ index 0af7634028..4fe3169ec7 100644
  }
  
  /// Describes the attachments of a render pass.
-@@ -423,6 +428,9 @@ impl VertexLimits {
+@@ -423,6 +424,9 @@ impl VertexLimits {
          let mut instance_limit_slot = 0;
  
          for (idx, (buffer_size, step)) in buffer_sizes.zip(pipeline_steps).enumerate() {
@@ -58864,25 +58900,25 @@ index 0af7634028..4fe3169ec7 100644
              let Some(buffer_size) = buffer_size else {
                  // Missing required vertex buffer
                  return Self::default();
-@@ -543,17 +551,38 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
+@@ -543,17 +547,38 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
              }
  
              // Determine how many vertex buffers have already been bound
 -            let vertex_buffer_count = self
 +            let missing_vertex_buffer = self
-+                .vertex
-+                .buffer_sizes
-+                .iter()
-+                .zip(&pipeline.vertex_steps)
-+                .position(|(buffer, step)| step.required && buffer.is_none());
-+
-+            let bind_group_slots = self.pass.binder.bind_group_space_used() as u32;
-+            let vertex_buffer_slots = self
                  .vertex
                  .buffer_sizes
                  .iter()
 -                .take_while(|v| v.is_some())
 -                .count() as u32;
++                .zip(&pipeline.vertex_steps)
++                .position(|(buffer, step)| step.required && buffer.is_none());
++
++            let bind_group_slots = self.pass.binder.bind_group_space_used() as u32;
++            let vertex_buffer_slots = self
++                .vertex
++                .buffer_sizes
++                .iter()
 +                .rposition(Option::is_some)
 +                .map_or(0, |index| index as u32 + 1);
 +            let max_slots = self
@@ -58908,7 +58944,7 @@ index 0af7634028..4fe3169ec7 100644
                  });
              }
  
-@@ -655,6 +684,10 @@ pub enum ColorAttachmentError {
+@@ -655,6 +680,10 @@ pub enum ColorAttachmentError {
      },
      #[error("Color attachment's usage contains {0:?}. This can only be used with StoreOp::{1:?}, but StoreOp::{2:?} was provided")]
      InvalidUsageForStoreOp(TextureUsages, StoreOp, StoreOp),
@@ -58919,7 +58955,7 @@ index 0af7634028..4fe3169ec7 100644
  }
  
  impl WebGpuError for ColorAttachmentError {
-@@ -672,6 +705,14 @@ pub enum AttachmentError {
+@@ -672,6 +701,14 @@ pub enum AttachmentError {
      ReadOnlyWithLoad,
      #[error("StoreOp must be None for read-only attachments")]
      ReadOnlyWithStore,
@@ -58934,7 +58970,7 @@ index 0af7634028..4fe3169ec7 100644
      #[error("Attachment without load")]
      NoLoad,
      #[error("Attachment without store")]
-@@ -952,9 +993,23 @@ impl RenderPassInfo {
+@@ -952,9 +989,23 @@ impl RenderPassInfo {
          store_op: StoreOp,
          texture_memory_actions: &mut CommandBufferTextureMemoryActions,
          view: &TextureView,
@@ -58959,7 +58995,7 @@ index 0af7634028..4fe3169ec7 100644
              pending_discard_init_fixups.extend(texture_memory_actions.register_init_action(
                  &TextureInitTrackerAction {
                      texture: view.parent.clone(),
-@@ -997,6 +1052,7 @@ impl RenderPassInfo {
+@@ -997,6 +1048,7 @@ impl RenderPassInfo {
          pending_query_resets: &mut QueryResetMap,
          pending_discard_init_fixups: &mut SurfacesInDiscardState,
          snatch_guard: &SnatchGuard<'_>,
@@ -58967,7 +59003,7 @@ index 0af7634028..4fe3169ec7 100644
          multiview_mask: Option<NonZeroU32>,
      ) -> Result<Self, RenderPassErrorInner> {
          profiling::scope!("RenderPassInfo::start");
-@@ -1102,6 +1158,7 @@ impl RenderPassInfo {
+@@ -1102,6 +1154,7 @@ impl RenderPassInfo {
                      at.depth.store_op(),
                      texture_memory_actions,
                      view,
@@ -58975,7 +59011,7 @@ index 0af7634028..4fe3169ec7 100644
                      pending_discard_init_fixups,
                  );
              } else if !ds_aspects.contains(hal::FormatAspects::DEPTH) {
-@@ -1110,6 +1167,7 @@ impl RenderPassInfo {
+@@ -1110,6 +1163,7 @@ impl RenderPassInfo {
                      at.stencil.store_op(),
                      texture_memory_actions,
                      view,
@@ -58983,7 +59019,7 @@ index 0af7634028..4fe3169ec7 100644
                      pending_discard_init_fixups,
                  );
              } else {
-@@ -1179,8 +1237,12 @@ impl RenderPassInfo {
+@@ -1179,8 +1233,12 @@ impl RenderPassInfo {
                  }
              }
  
@@ -58998,7 +59034,7 @@ index 0af7634028..4fe3169ec7 100644
  
              let usage = if device
                  .downlevel
-@@ -1337,6 +1399,7 @@ impl RenderPassInfo {
+@@ -1337,6 +1395,7 @@ impl RenderPassInfo {
                  at.store_op,
                  texture_memory_actions,
                  color_view,
@@ -59006,7 +59042,7 @@ index 0af7634028..4fe3169ec7 100644
                  pending_discard_init_fixups,
              );
              render_attachments
-@@ -1354,6 +1417,12 @@ impl RenderPassInfo {
+@@ -1354,6 +1413,12 @@ impl RenderPassInfo {
                      resolve: true,
                  };
  
@@ -59019,7 +59055,7 @@ index 0af7634028..4fe3169ec7 100644
                  let render_extent = resolve_view.render_extent.map_err(|reason| {
                      RenderPassErrorInner::TextureViewIsNotRenderable {
                          location: resolve_location,
-@@ -1471,6 +1540,8 @@ impl RenderPassInfo {
+@@ -1471,6 +1536,8 @@ impl RenderPassInfo {
                  pending_query_resets.use_query_set(query_set, index);
              }
  
@@ -59028,7 +59064,7 @@ index 0af7634028..4fe3169ec7 100644
              Some(hal::PassTimestampWrites {
                  query_set: query_set.raw(),
                  beginning_of_pass_write_index: tw.beginning_of_pass_write_index,
-@@ -1674,6 +1745,13 @@ impl Global {
+@@ -1674,6 +1741,13 @@ impl Global {
                              ),
                          ));
                      }
@@ -59042,7 +59078,7 @@ index 0af7634028..4fe3169ec7 100644
  
                      let resolve_target = if let Some(resolve_target_id) = resolve_target {
                          let rt_arc = texture_views.get(*resolve_target_id).get()?;
-@@ -1711,8 +1789,49 @@ impl Global {
+@@ -1711,8 +1785,49 @@ impl Global {
                          )));
                      }
  
@@ -59092,7 +59128,7 @@ index 0af7634028..4fe3169ec7 100644
                          depth: if format.has_depth_aspect() {
                              depth_stencil_attachment.depth.resolve(|clear| if let Some(clear) = clear {
                                  // If this.depthLoadOp is "clear", this.depthClearValue must be provided and must be between 0.0 and 1.0, inclusive.
-@@ -1925,6 +2044,7 @@ pub(super) fn encode_render_pass(
+@@ -1925,6 +2040,7 @@ pub(super) fn encode_render_pass(
              &mut pending_query_resets,
              &mut pending_discard_init_fixups,
              parent_state.snatch_guard,
@@ -59100,7 +59136,7 @@ index 0af7634028..4fe3169ec7 100644
              multiview_mask,
          )
          .map_pass_err(pass_scope)?;
-@@ -1964,6 +2084,8 @@ pub(super) fn encode_render_pass(
+@@ -1964,6 +2080,8 @@ pub(super) fn encode_render_pass(
                          .indirect_draw_validation_resources,
                      snatch_guard: parent_state.snatch_guard,
                      debug_scope_depth: &mut debug_scope_depth,
@@ -59109,7 +59145,7 @@ index 0af7634028..4fe3169ec7 100644
                  },
                  pending_discard_init_fixups,
                  scope: device.new_usage_scope(),
-@@ -2022,6 +2144,10 @@ pub(super) fn encode_render_pass(
+@@ -2022,6 +2140,10 @@ pub(super) fn encode_render_pass(
                      set_vertex_buffer(&mut state, device, slot, buffer, offset, size)
                          .map_pass_err(scope)?;
                  }
@@ -59120,7 +59156,7 @@ index 0af7634028..4fe3169ec7 100644
                  ArcRenderCommand::SetBlendConstant(ref color) => {
                      set_blend_constant(&mut state, color);
                  }
-@@ -2211,6 +2337,7 @@ pub(super) fn encode_render_pass(
+@@ -2211,6 +2333,7 @@ pub(super) fn encode_render_pass(
                      end_occlusion_query(
                          state.pass.base.raw_encoder,
                          &mut state.active_occlusion_query,
@@ -59128,7 +59164,7 @@ index 0af7634028..4fe3169ec7 100644
                      )
                      .map_pass_err(scope)?;
                  }
-@@ -2242,6 +2369,7 @@ pub(super) fn encode_render_pass(
+@@ -2242,6 +2365,7 @@ pub(super) fn encode_render_pass(
                      end_pipeline_statistics_query(
                          state.pass.base.raw_encoder,
                          &mut state.active_pipeline_statistics_query,
@@ -59136,7 +59172,7 @@ index 0af7634028..4fe3169ec7 100644
                      )
                      .map_pass_err(scope)?;
                  }
-@@ -2339,7 +2467,9 @@ pub(super) fn encode_render_pass(
+@@ -2339,7 +2463,9 @@ pub(super) fn encode_render_pass(
          }
      }
  
@@ -59147,7 +59183,7 @@ index 0af7634028..4fe3169ec7 100644
  
      Ok(())
  }
-@@ -2523,6 +2653,22 @@ fn set_vertex_buffer(
+@@ -2523,6 +2649,22 @@ fn set_vertex_buffer(
      Ok(())
  }
  
@@ -59170,7 +59206,7 @@ index 0af7634028..4fe3169ec7 100644
  fn set_blend_constant(state: &mut State, color: &Color) {
      api_log!("RenderPass::set_blend_constant");
  
-@@ -2541,6 +2687,10 @@ fn set_blend_constant(state: &mut State, color: &Color) {
+@@ -2541,6 +2683,10 @@ fn set_blend_constant(state: &mut State, color: &Color) {
  fn set_stencil_reference(state: &mut State, value: u32) {
      api_log!("RenderPass::set_stencil_reference {value}");
  
@@ -59181,7 +59217,7 @@ index 0af7634028..4fe3169ec7 100644
      state.stencil_reference = value;
      if state
          .pipeline_flags
-@@ -3144,6 +3294,11 @@ fn execute_bundle(
+@@ -3144,6 +3290,11 @@ fn execute_bundle(
      }
  
      unsafe {
@@ -59193,7 +59229,7 @@ index 0af7634028..4fe3169ec7 100644
          bundle.execute(
              state.pass.base.raw_encoder,
              state.pass.base.indirect_draw_validation_resources,
-@@ -3273,19 +3428,24 @@ impl Global {
+@@ -3273,19 +3424,24 @@ impl Global {
          &self,
          pass: &mut RenderPass,
          slot: u32,
@@ -59418,7 +59454,7 @@ index 30008354fe..c3545b0495 100644
                          if let Err(e) = baked.encoder.open_pass(hal_label(
                              Some("(wgpu internal) Transit"),
 diff --git a/wgpu-core/src/device/resource.rs b/wgpu-core/src/device/resource.rs
-index e6f0a929ae..d20c5584a5 100644
+index e6f0a929ae..1cd0fbcf43 100644
 --- a/wgpu-core/src/device/resource.rs
 +++ b/wgpu-core/src/device/resource.rs
 @@ -1500,6 +1500,17 @@ impl Device {
@@ -59661,7 +59697,59 @@ index e6f0a929ae..d20c5584a5 100644
                          )
                          .map_err(stage_err)?;
                      validated_stages |= stage_bit;
-@@ -4622,6 +4682,19 @@ impl Device {
+@@ -4594,6 +4654,30 @@ impl Device {
+                                 )
+                             },
+                         )?;
++
++                        let color_blend_reads_source_alpha = state.blend.is_some_and(|blend| {
++                            [blend.color.src_factor, blend.color.dst_factor]
++                                .into_iter()
++                                .any(|factor| {
++                                    matches!(
++                                        factor,
++                                        wgt::BlendFactor::SrcAlpha
++                                            | wgt::BlendFactor::OneMinusSrcAlpha
++                                            | wgt::BlendFactor::SrcAlphaSaturated
++                                            | wgt::BlendFactor::Src1Alpha
++                                            | wgt::BlendFactor::OneMinusSrc1Alpha
++                                    )
++                                })
++                        });
++                        if color_blend_reads_source_alpha && !output.ty.is_vec4() {
++                            return Err(pipeline::CreateRenderPipelineError::ColorState(
++                                *i as u8,
++                                ColorStateError::BlendRequiresVec4Output {
++                                    target: *i,
++                                    shader: output.ty,
++                                },
++                            ));
++                        }
+                     }
+                     _ => {
+                         log::debug!(
+@@ -4606,6 +4690,20 @@ impl Device {
+                     }
+                 }
+             }
++
++            for (i, target) in color_targets.iter().enumerate() {
++                let Some(target) = target else {
++                    continue;
++                };
++                if !io.varyings.contains_key(&(i as wgt::ShaderLocation))
++                    && !target.write_mask.is_empty()
++                {
++                    return Err(pipeline::CreateRenderPipelineError::ColorState(
++                        i as u8,
++                        ColorStateError::MissingFragmentOutput { target: i as u32 },
++                    ));
++                }
++            }
+         }
+         let last_stage = match desc.fragment {
+             Some(_) => wgt::ShaderStages::FRAGMENT,
+@@ -4622,6 +4720,19 @@ impl Device {
              }
          };
  
@@ -59681,7 +59769,7 @@ index e6f0a929ae..d20c5584a5 100644
          // Multiview is only supported if the feature is enabled
          if let Some(mv_mask) = desc.multiview_mask {
              self.require_features(wgt::Features::MULTIVIEW)?;
-@@ -4918,10 +4991,6 @@ impl Device {
+@@ -4918,10 +5029,6 @@ impl Device {
              }
          }
  
@@ -59692,7 +59780,7 @@ index e6f0a929ae..d20c5584a5 100644
          if desc.count > wgt::QUERY_SET_MAX_QUERIES {
              return Err(Error::TooManyQueries {
                  count: desc.count,
-@@ -4940,6 +5009,10 @@ impl Device {
+@@ -4940,6 +5047,10 @@ impl Device {
              label: desc.label.to_string(),
              tracking_data: TrackingData::new(self.tracker_indices.query_sets.clone()),
              desc: desc.map_label(|_| ()),
@@ -59920,7 +60008,7 @@ index 527abf684e..f52a290ef4 100644
      rank TEXTURE_BIND_GROUPS "Texture::bind_groups" followed by { }
      rank TEXTURE_INITIALIZATION_STATUS "Texture::initialization_status" followed by { }
 diff --git a/wgpu-core/src/pipeline.rs b/wgpu-core/src/pipeline.rs
-index a9d3ad0a8e..ba29d7a4e0 100644
+index a9d3ad0a8e..368e6d7f20 100644
 --- a/wgpu-core/src/pipeline.rs
 +++ b/wgpu-core/src/pipeline.rs
 @@ -24,6 +24,8 @@ use crate::{
@@ -59990,7 +60078,21 @@ index a9d3ad0a8e..ba29d7a4e0 100644
      pub(crate) late_sized_buffer_groups: ArrayVec<LateSizedBufferGroup, { hal::MAX_BIND_GROUPS }>,
      /// The `label` from the descriptor used to create the resource.
      pub(crate) label: String,
-@@ -671,6 +671,12 @@ pub enum CreateRenderPipelineError {
+@@ -617,6 +617,13 @@ pub enum ColorStateError {
+         pipeline: validation::NumericType,
+         shader: validation::NumericType,
+     },
++    #[error("Color target {target} has a non-zero write mask but no corresponding fragment output")]
++    MissingFragmentOutput { target: u32 },
++    #[error("Blend factors for color target {target} read source alpha, requiring a vec4 fragment output; shader output is {shader}")]
++    BlendRequiresVec4Output {
++        target: u32,
++        shader: validation::NumericType,
++    },
+     #[error("Invalid write mask {0:?}")]
+     InvalidWriteMask(wgt::ColorWrites),
+     #[error("Using the blend factor {factor:?} for render target {target} is not possible. Only the first render target may be used when dual-source blending.")]
+@@ -671,6 +678,12 @@ pub enum CreateRenderPipelineError {
      InvalidSampleCount(u32),
      #[error("The number of vertex buffers {given} exceeds the limit {limit}")]
      TooManyVertexBuffers { given: u32, limit: u32 },
@@ -60003,7 +60105,7 @@ index a9d3ad0a8e..ba29d7a4e0 100644
      #[error("The total number of vertex attributes {given} exceeds the limit {limit}")]
      TooManyVertexAttributes { given: u32, limit: u32 },
      #[error("Vertex attribute location {given} must be less than limit {limit}")]
-@@ -751,6 +757,7 @@ impl WebGpuError for CreateRenderPipelineError {
+@@ -751,6 +764,7 @@ impl WebGpuError for CreateRenderPipelineError {
              | Self::DepthStencilState(_)
              | Self::InvalidSampleCount(_)
              | Self::TooManyVertexBuffers { .. }
@@ -60011,7 +60113,7 @@ index a9d3ad0a8e..ba29d7a4e0 100644
              | Self::TooManyVertexAttributes { .. }
              | Self::VertexAttributeLocationTooLarge { .. }
              | Self::VertexStrideTooLarge { .. }
-@@ -783,6 +790,8 @@ bitflags::bitflags! {
+@@ -783,6 +797,8 @@ bitflags::bitflags! {
  /// How a render pipeline will retrieve attributes from a particular vertex buffer.
  #[derive(Clone, Copy, Debug)]
  pub struct VertexStep {
@@ -60020,7 +60122,7 @@ index a9d3ad0a8e..ba29d7a4e0 100644
      /// The byte stride in the buffer between one attribute value and the next.
      pub stride: wgt::BufferAddress,
  
-@@ -796,6 +805,7 @@ pub struct VertexStep {
+@@ -796,6 +812,7 @@ pub struct VertexStep {
  impl Default for VertexStep {
      fn default() -> Self {
          Self {
@@ -60076,7 +60178,7 @@ index e609b9686a..3de4473577 100644
  
  impl Drop for QuerySet {
 diff --git a/wgpu-core/src/validation.rs b/wgpu-core/src/validation.rs
-index ff467be6ea..c7e539d6e2 100644
+index ff467be6ea..450859d2bc 100644
 --- a/wgpu-core/src/validation.rs
 +++ b/wgpu-core/src/validation.rs
 @@ -25,7 +25,7 @@ pub mod shader_io_deductions;
@@ -60088,7 +60190,20 @@ index ff467be6ea..c7e539d6e2 100644
      },
      Texture {
          dim: naga::ImageDimension,
-@@ -154,6 +154,7 @@ impl fmt::Display for InterfaceVar {
+@@ -109,6 +109,12 @@ pub struct NumericType {
+     scalar: naga::Scalar,
+ }
+ 
++impl NumericType {
++    pub fn is_vec4(&self) -> bool {
++        matches!(self.dim, NumericDimension::Vector(naga::VectorSize::Quad))
++    }
++}
++
+ impl fmt::Display for NumericType {
+     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+         write!(
+@@ -154,6 +160,7 @@ impl fmt::Display for InterfaceVar {
  enum Varying {
      Local { location: u32, iv: InterfaceVar },
      BuiltIn(naga::BuiltIn),
@@ -60096,7 +60211,7 @@ index ff467be6ea..c7e539d6e2 100644
  }
  
  #[allow(unused)]
-@@ -178,6 +179,8 @@ struct EntryPoint {
+@@ -178,6 +185,8 @@ struct EntryPoint {
      spec_constants: Vec<SpecializationConstant>,
      sampling_pairs: FastHashSet<(naga::Handle<Resource>, naga::Handle<Resource>)>,
      workgroup_size: [u32; 3],
@@ -60105,7 +60220,7 @@ index ff467be6ea..c7e539d6e2 100644
      dual_source_blending: bool,
      task_payload_size: Option<u32>,
      mesh_info: Option<EntryPointMeshInfo>,
-@@ -188,6 +191,11 @@ pub struct Interface {
+@@ -188,6 +197,11 @@ pub struct Interface {
      limits: wgt::Limits,
      resources: naga::Arena<Resource>,
      entry_points: FastHashMap<(naga::ShaderStage, String), EntryPoint>,
@@ -60117,7 +60232,7 @@ index ff467be6ea..c7e539d6e2 100644
  }
  
  #[derive(Clone, Debug, Error)]
-@@ -481,9 +489,9 @@ impl Resource {
+@@ -481,9 +495,9 @@ impl Resource {
                      }
                  };
                  match min_size {
@@ -60129,7 +60244,7 @@ index ff467be6ea..c7e539d6e2 100644
                              min_binding_size: non_zero,
                          })
                      }
-@@ -660,7 +668,7 @@ impl Resource {
+@@ -660,7 +674,7 @@ impl Resource {
                      _ => return Err(BindingError::WrongBufferAddressSpace { space: self.class }),
                  },
                  has_dynamic_offset: false,
@@ -60138,7 +60253,7 @@ index ff467be6ea..c7e539d6e2 100644
              },
              ResourceType::Sampler { comparison } => BindingType::Sampler(if comparison {
                  wgt::SamplerBindingType::Comparison
-@@ -772,7 +780,8 @@ impl NumericType {
+@@ -772,7 +786,8 @@ impl NumericType {
              | Vf::Float16x4
              | Vf::Float32x4
              | Vf::Unorm10_10_10_2
@@ -60148,7 +60263,7 @@ index ff467be6ea..c7e539d6e2 100644
              Vf::Float64 => (NumericDimension::Scalar, Scalar::F64),
              Vf::Float64x2 => (NumericDimension::Vector(Vs::Bi), Scalar::F64),
              Vf::Float64x3 => (NumericDimension::Vector(Vs::Tri), Scalar::F64),
-@@ -944,6 +953,20 @@ impl Interface {
+@@ -944,6 +959,20 @@ impl Interface {
          ty: naga::Handle<naga::Type>,
          arena: &naga::UniqueArena<naga::Type>,
      ) {
@@ -60169,7 +60284,7 @@ index ff467be6ea..c7e539d6e2 100644
          let numeric_ty = match arena[ty].inner {
              naga::TypeInner::Scalar(scalar) => NumericType {
                  dim: NumericDimension::Scalar,
-@@ -1003,7 +1026,42 @@ impl Interface {
+@@ -1003,7 +1032,42 @@ impl Interface {
          list.push(varying);
      }
  
@@ -60213,7 +60328,7 @@ index ff467be6ea..c7e539d6e2 100644
          let mut resources = naga::Arena::new();
          let mut resource_mapping = FastHashMap::default();
          for (var_handle, var) in module.global_variables.iter() {
-@@ -1033,7 +1091,7 @@ impl Interface {
+@@ -1033,7 +1097,7 @@ impl Interface {
                      ResourceType::AccelerationStructure { vertex_return }
                  }
                  ref other => ResourceType::Buffer {
@@ -60222,7 +60337,7 @@ index ff467be6ea..c7e539d6e2 100644
                  },
              };
              let handle = resources.append(
-@@ -1050,11 +1108,40 @@ impl Interface {
+@@ -1050,11 +1114,40 @@ impl Interface {
  
          let mut entry_points = FastHashMap::default();
          entry_points.reserve(module.entry_points.len());
@@ -60263,7 +60378,7 @@ index ff467be6ea..c7e539d6e2 100644
              }
              if let Some(ref result) = entry_point.function.result {
                  Self::populate(
-@@ -1112,6 +1199,80 @@ impl Interface {
+@@ -1112,6 +1205,80 @@ impl Interface {
              limits,
              resources,
              entry_points,
@@ -60344,7 +60459,7 @@ index ff467be6ea..c7e539d6e2 100644
          }
      }
  
-@@ -1145,6 +1306,7 @@ impl Interface {
+@@ -1145,6 +1312,7 @@ impl Interface {
          entry_point_name: &str,
          shader_stage: ShaderStageForValidation,
          inputs: StageIo,
@@ -60352,7 +60467,7 @@ index ff467be6ea..c7e539d6e2 100644
      ) -> Result<StageIo, StageError> {
          // Since a shader module can have multiple entry points with the same name,
          // we need to look for one with the right execution model.
-@@ -1164,7 +1326,7 @@ impl Interface {
+@@ -1164,7 +1332,7 @@ impl Interface {
                  match layouts {
                      BindingLayoutSource::Provided(pipeline_layout) => {
                          // update the required binding size for this buffer
@@ -60361,7 +60476,7 @@ index ff467be6ea..c7e539d6e2 100644
                              match shader_binding_sizes.entry(res.bind) {
                                  Entry::Occupied(e) => {
                                      *e.into_mut() = size.max(*e.get());
-@@ -1277,6 +1439,7 @@ impl Interface {
+@@ -1277,6 +1445,7 @@ impl Interface {
  
          // check workgroup size limits
          if shader_stage.to_naga().compute_like() {
@@ -60369,7 +60484,7 @@ index ff467be6ea..c7e539d6e2 100644
              let (
                  max_workgroup_size_limits,
                  max_workgroup_size_total,
-@@ -1316,26 +1479,21 @@ impl Interface {
+@@ -1316,26 +1485,21 @@ impl Interface {
                  _ => unreachable!(),
              };
  
@@ -60400,7 +60515,7 @@ index ff467be6ea..c7e539d6e2 100644
                      total: total_invocations,
                      per_dimension_limits: max_workgroup_size_limits,
                      total_limit: max_workgroup_size_total,
-@@ -1419,6 +1577,7 @@ impl Interface {
+@@ -1419,6 +1583,7 @@ impl Interface {
                      has_draw_id = true;
                  }
                  Varying::BuiltIn(_) => {}
@@ -60408,7 +60523,7 @@ index ff467be6ea..c7e539d6e2 100644
              }
          }
  
-@@ -1437,7 +1596,20 @@ impl Interface {
+@@ -1437,7 +1602,20 @@ impl Interface {
                      None
                  };
  
@@ -60430,7 +60545,7 @@ index ff467be6ea..c7e539d6e2 100644
  
                  for deduction in deductions.clone() {
                      // NOTE: Deductions, in the current version of the spec. we implement, do not
-@@ -1465,7 +1637,7 @@ impl Interface {
+@@ -1465,7 +1643,7 @@ impl Interface {
                              }
                              num_user_defined_outputs += 1;
                          }
@@ -60439,7 +60554,7 @@ index ff467be6ea..c7e539d6e2 100644
                      };
  
                      if let Some(
-@@ -1509,7 +1681,7 @@ impl Interface {
+@@ -1509,7 +1687,7 @@ impl Interface {
                      self.limits.max_inter_stage_shader_variables;
  
                  let deductions = entry_point.inputs.iter().filter_map(|output| match output {
@@ -60448,7 +60563,7 @@ index ff467be6ea..c7e539d6e2 100644
                      Varying::BuiltIn(builtin) => {
                          MaxFragmentShaderInputDeduction::from_inter_stage_builtin(*builtin).or_else(
                              || {
-@@ -1548,7 +1720,7 @@ impl Interface {
+@@ -1548,7 +1726,7 @@ impl Interface {
                              }
                              num_user_defined_inputs += 1;
                          }
@@ -60457,7 +60572,7 @@ index ff467be6ea..c7e539d6e2 100644
                      };
                  }
  
-@@ -1654,7 +1826,7 @@ impl Interface {
+@@ -1654,7 +1832,7 @@ impl Interface {
              .iter()
              .filter_map(|output| match *output {
                  Varying::Local { location, ref iv } => Some((location, iv.clone())),
@@ -60466,7 +60581,7 @@ index ff467be6ea..c7e539d6e2 100644
              })
              .collect();
  
-@@ -1679,6 +1851,57 @@ impl Interface {
+@@ -1679,6 +1857,57 @@ impl Interface {
              .ok_or(StageError::MissingEntryPoint(pair.1))
              .map(|ep| ep.dual_source_blending)
      }
@@ -60524,7 +60639,7 @@ index ff467be6ea..c7e539d6e2 100644
  }
  
  /// Validate a list of color attachment formats against `maxColorAttachmentBytesPerSample`.
-@@ -1746,3 +1969,32 @@ impl ShaderStageForValidation {
+@@ -1746,3 +1975,32 @@ impl ShaderStageForValidation {
          }
      }
  }
