@@ -1833,7 +1833,7 @@ index 5b5e7dd8f1..2e2827f57f 100644
    }
  
 diff --git a/deno_webgpu/queue.rs b/deno_webgpu/queue.rs
-index dee47927f4..8dcf303a5a 100644
+index dee47927f4..162c212acf 100644
 --- a/deno_webgpu/queue.rs
 +++ b/deno_webgpu/queue.rs
 @@ -7,6 +7,7 @@ use std::time::Duration;
@@ -1844,7 +1844,7 @@ index dee47927f4..8dcf303a5a 100644
  use deno_core::GarbageCollected;
  use deno_core::WebIDL;
  use deno_error::JsErrorBox;
-@@ -20,6 +21,104 @@ use crate::webidl::GPUExtent3D;
+@@ -20,6 +21,111 @@ use crate::webidl::GPUExtent3D;
  use crate::webidl::GPUOrigin3D;
  use crate::Instance;
  
@@ -1938,7 +1938,14 @@ index dee47927f4..8dcf303a5a 100644
 +    )
 +  })?;
 +
-+  Ok(source[data_offset..end].to_vec())
++  let data = source[data_offset..end].to_vec();
++  if data.len() % 4 != 0 {
++    return Err(JsErrorBox::new(
++      "DOMExceptionOperationError",
++      "setImmediates data size must be a multiple of 4 bytes",
++    ));
++  }
++  Ok(data)
 +}
 +
 +fn undefined_value(scope: &mut v8::HandleScope) -> v8::Global<v8::Value> {
@@ -1949,7 +1956,7 @@ index dee47927f4..8dcf303a5a 100644
  pub struct GPUQueue {
    pub instance: Instance,
    pub error_handler: super::error::ErrorHandler,
-@@ -87,9 +186,14 @@ impl GPUQueue {
+@@ -87,9 +193,14 @@ impl GPUQueue {
    #[async_method]
    async fn on_submitted_work_done(&self) -> Result<(), JsErrorBox> {
      let (sender, receiver) = oneshot::channel::<()>();
@@ -1965,7 +1972,7 @@ index dee47927f4..8dcf303a5a 100644
      });
  
      self
-@@ -98,13 +202,21 @@ impl GPUQueue {
+@@ -98,13 +209,21 @@ impl GPUQueue {
  
      let done = Rc::new(RefCell::new(false));
      let done_ = done.clone();
@@ -1991,7 +1998,7 @@ index dee47927f4..8dcf303a5a 100644
          }
          tokio::time::sleep(Duration::from_millis(10)).await;
        }
-@@ -120,45 +232,161 @@ impl GPUQueue {
+@@ -120,45 +239,161 @@ impl GPUQueue {
        Ok::<(), JsErrorBox>(())
      };
  
@@ -2163,7 +2170,7 @@ index dee47927f4..8dcf303a5a 100644
      let destination = wgpu_types::TexelCopyTextureInfo {
        texture: destination.texture.id,
        mip_level: destination.mip_level,
-@@ -184,6 +412,7 @@ impl GPUQueue {
+@@ -184,6 +419,7 @@ impl GPUQueue {
        .err();
  
      self.error_handler.push_error(err);
@@ -2172,7 +2179,7 @@ index dee47927f4..8dcf303a5a 100644
  }
  
 diff --git a/deno_webgpu/render_bundle.rs b/deno_webgpu/render_bundle.rs
-index 964d72413f..bd504867b6 100644
+index 964d72413f..4f241554cb 100644
 --- a/deno_webgpu/render_bundle.rs
 +++ b/deno_webgpu/render_bundle.rs
 @@ -32,6 +32,7 @@ fn c_string_truncated_at_first_nul<T: Into<Vec<u8>>>(
@@ -2183,7 +2190,7 @@ index 964d72413f..bd504867b6 100644
    pub error_handler: super::error::ErrorHandler,
  
    pub encoder: RefCell<Option<wgpu_core::command::RenderBundleEncoder>>,
-@@ -63,6 +64,41 @@ impl GPURenderBundleEncoder {
+@@ -63,6 +64,34 @@ impl GPURenderBundleEncoder {
      // TODO(@crowlKats): no-op, needs wpgu to implement changing the label
    }
  
@@ -2204,13 +2211,6 @@ index 964d72413f..bd504867b6 100644
 +    let encoder = encoder.as_mut().ok_or_else(|| {
 +      JsErrorBox::generic("Encoder has already been finished")
 +    })?;
-+    if range_offset & (wgpu_types::IMMEDIATE_DATA_ALIGNMENT - 1) != 0
-+      || size_bytes & (wgpu_types::IMMEDIATE_DATA_ALIGNMENT - 1) != 0
-+    {
-+      return Err(JsErrorBox::generic(
-+        "setImmediates offset and data size must be aligned to 4 bytes",
-+      ));
-+    }
 +    unsafe {
 +      wgpu_core::command::bundle_ffi::wgpu_render_bundle_set_immediates(
 +        encoder,
@@ -2225,7 +2225,7 @@ index 964d72413f..bd504867b6 100644
    #[cppgc]
    fn finish(
      &self,
-@@ -72,8 +108,17 @@ impl GPURenderBundleEncoder {
+@@ -72,8 +101,17 @@ impl GPURenderBundleEncoder {
        label: crate::transform_label(descriptor.label.clone()),
      };
  
@@ -2244,7 +2244,7 @@ index 964d72413f..bd504867b6 100644
        &wgpu_descriptor,
        None,
      );
-@@ -182,15 +227,27 @@ impl GPURenderBundleEncoder {
+@@ -182,15 +220,27 @@ impl GPURenderBundleEncoder {
          },
        )? as usize;
  
@@ -2280,7 +2280,7 @@ index 964d72413f..bd504867b6 100644
  
        // SAFETY: wgpu FFI call
        unsafe {
-@@ -275,7 +332,7 @@ impl GPURenderBundleEncoder {
+@@ -275,7 +325,7 @@ impl GPURenderBundleEncoder {
    fn set_vertex_buffer(
      &self,
      #[webidl(options(enforce_range = true))] slot: u32,
@@ -2289,7 +2289,7 @@ index 964d72413f..bd504867b6 100644
      #[webidl(default = 0, options(enforce_range = true))] offset: u64,
      #[webidl(options(enforce_range = true))] size: Option<u64>,
    ) -> Result<(), JsErrorBox> {
-@@ -287,7 +344,7 @@ impl GPURenderBundleEncoder {
+@@ -287,7 +337,7 @@ impl GPURenderBundleEncoder {
      wgpu_core::command::bundle_ffi::wgpu_render_bundle_set_vertex_buffer(
        encoder,
        slot,
@@ -21449,10 +21449,18 @@ index 98924cbc5c..b0a1fe1179 100644
                      if !matches!(
                          ep.stage,
 diff --git a/naga/src/valid/mod.rs b/naga/src/valid/mod.rs
-index d772bf04f9..f5cdee4849 100644
+index d772bf04f9..0bb0949056 100644
 --- a/naga/src/valid/mod.rs
 +++ b/naga/src/valid/mod.rs
-@@ -18,7 +18,7 @@ use bit_set::BitSet;
+@@ -8,6 +8,7 @@ mod expression;
+ mod function;
+ mod handles;
+ mod interface;
++mod immediates;
+ mod r#type;
+ 
+ use alloc::{boxed::Box, string::String, vec, vec::Vec};
+@@ -18,7 +19,7 @@ use bit_set::BitSet;
  use crate::{
      arena::{Handle, HandleSet},
      proc::{ExpressionKindTracker, LayoutError, Layouter, TypeResolution},
@@ -21461,7 +21469,13 @@ index d772bf04f9..f5cdee4849 100644
  };
  
  //TODO: analyze the model at the same time as we validate it,
-@@ -36,7 +36,7 @@ pub use r#type::{Disalignment, ImmediateError, TypeError, TypeFlags, WidthError}
+@@ -31,12 +32,13 @@ pub use expression::{check_literal_value, LiteralError};
+ pub use expression::{ConstExpressionError, ExpressionError};
+ pub use function::{CallError, FunctionError, LocalVariableError, SubgroupError};
+ pub use interface::{EntryPointError, GlobalVariableError, VaryingError};
++pub use immediates::{ImmediateSlots, ImmediateSlotsOverflowError, ImmediateUsage};
+ pub use r#type::{Disalignment, ImmediateError, TypeError, TypeFlags, WidthError};
+ 
  use self::handles::InvalidHandleError;
  
  /// Maximum size of a type, in bytes.
@@ -21470,7 +21484,7 @@ index d772bf04f9..f5cdee4849 100644
  
  bitflags::bitflags! {
      /// Validation flags.
-@@ -214,6 +214,12 @@ bitflags::bitflags! {
+@@ -214,6 +216,12 @@ bitflags::bitflags! {
          const MEMORY_DECORATION_COHERENT = 1 << 41;
          /// Support for the `@volatile` memory decoration on storage buffers.
          const MEMORY_DECORATION_VOLATILE = 1 << 42;
@@ -21483,7 +21497,7 @@ index d772bf04f9..f5cdee4849 100644
      }
  }
  
-@@ -327,10 +333,36 @@ bitflags::bitflags! {
+@@ -327,10 +335,36 @@ bitflags::bitflags! {
  pub struct ModuleInfo {
      type_flags: Vec<TypeFlags>,
      functions: Vec<FunctionInfo>,
@@ -21520,7 +21534,7 @@ index d772bf04f9..f5cdee4849 100644
  impl ops::Index<Handle<crate::Type>> for ModuleInfo {
      type Output = TypeFlags;
      fn index(&self, handle: Handle<crate::Type>) -> &Self::Output {
-@@ -524,6 +556,14 @@ impl crate::TypeInner {
+@@ -524,6 +558,14 @@ impl crate::TypeInner {
              | Self::Pointer { .. }
              | Self::ValuePointer { .. }
              | Self::Struct { .. } => true,
@@ -21535,7 +21549,7 @@ index d772bf04f9..f5cdee4849 100644
              Self::Array { .. }
              | Self::Image { .. }
              | Self::Sampler { .. }
-@@ -757,7 +797,9 @@ impl Validator {
+@@ -757,7 +799,9 @@ impl Validator {
          let mut mod_info = ModuleInfo {
              type_flags: Vec::with_capacity(module.types.len()),
              functions: Vec::with_capacity(module.functions.len()),
@@ -21545,7 +21559,7 @@ index d772bf04f9..f5cdee4849 100644
              const_expression_types: vec![placeholder; module.global_expressions.len()]
                  .into_boxed_slice(),
          };
-@@ -847,9 +889,41 @@ impl Validator {
+@@ -847,9 +891,41 @@ impl Validator {
                  })?;
          }
  
@@ -21589,7 +21603,7 @@ index d772bf04f9..f5cdee4849 100644
                  Err(error) => {
                      return Err(error.and_then(|source| {
                          ValidationError::Function {
-@@ -858,7 +932,7 @@ impl Validator {
+@@ -858,7 +934,7 @@ impl Validator {
                              source,
                          }
                          .with_span_handle(handle, &module.functions)
@@ -21598,7 +21612,7 @@ index d772bf04f9..f5cdee4849 100644
                  }
              }
          }
-@@ -875,7 +949,37 @@ impl Validator {
+@@ -875,7 +951,37 @@ impl Validator {
              }
  
              match self.validate_entry_point(ep, module, &mod_info) {
@@ -21637,7 +21651,7 @@ index d772bf04f9..f5cdee4849 100644
                  Err(error) => {
                      return Err(error.and_then(|source| {
                          ValidationError::EntryPoint {
-@@ -893,6 +997,194 @@ impl Validator {
+@@ -893,6 +999,194 @@ impl Validator {
      }
  }
  
@@ -21832,7 +21846,7 @@ index d772bf04f9..f5cdee4849 100644
  fn validate_atomic_compare_exchange_struct(
      types: &crate::UniqueArena<crate::Type>,
      members: &[crate::StructMember],
-@@ -904,3 +1196,57 @@ fn validate_atomic_compare_exchange_struct(
+@@ -904,3 +1198,57 @@ fn validate_atomic_compare_exchange_struct(
          && members[1].name.as_deref() == Some("exchanged")
          && types[members[1].ty].inner == crate::TypeInner::Scalar(crate::Scalar::BOOL)
  }
@@ -58784,10 +58798,16 @@ index c073393455..deb8cfae66 100644
          self.pipeline_layout = None;
          self.manager = compat::BoundBindGroupLayouts::new();
 diff --git a/wgpu-core/src/command/bundle.rs b/wgpu-core/src/command/bundle.rs
-index d26dae86a3..72c2643358 100644
+index d26dae86a3..0a1f35735a 100644
 --- a/wgpu-core/src/command/bundle.rs
 +++ b/wgpu-core/src/command/bundle.rs
-@@ -104,7 +104,10 @@ use crate::{
+@@ -99,12 +99,15 @@ use wgt::error::{ErrorType, WebGpuError};
+ #[cfg(feature = "trace")]
+ use crate::command::ArcReferences;
+ use crate::{
+-    binding_model::{BindError, BindGroup, PipelineLayout},
++    binding_model::{BindError, BindGroup, ImmediateUploadError, PipelineLayout},
+     command::{
          bind::Binder, BasePass, BindGroupStateChange, ColorAttachmentError, DrawError,
          IdReferences, MapPassErr, PassErrorScope, RenderCommand, RenderCommandError, StateChange,
      },
@@ -58892,7 +58912,15 @@ index d26dae86a3..72c2643358 100644
                          return Err(CreateRenderBundleError::InvalidSampleCount(sc));
                      }
                      sc
-@@ -351,6 +377,10 @@ impl RenderBundleEncoder {
+@@ -286,6 +312,7 @@ impl RenderBundleEncoder {
+             texture_memory_init_actions: Vec::new(),
+             next_dynamic_offset: 0,
+             binder: Binder::new(),
++            immediate_slots_set: naga::valid::ImmediateSlots::default(),
+         };
+ 
+         let indices = &state.device.tracker_indices;
+@@ -351,6 +378,10 @@ impl RenderBundleEncoder {
                      set_vertex_buffer(&mut state, &buffer_guard, slot, buffer, offset, size)
                          .map_pass_err(scope)?;
                  }
@@ -58903,7 +58931,7 @@ index d26dae86a3..72c2643358 100644
                  &RenderCommand::SetImmediate {
                      offset,
                      size_bytes,
-@@ -694,6 +724,19 @@ fn set_vertex_buffer(
+@@ -694,18 +725,41 @@ fn set_vertex_buffer(
      Ok(())
  }
  
@@ -58923,7 +58951,34 @@ index d26dae86a3..72c2643358 100644
  fn set_immediates(
      state: &mut State,
      offset: u32,
-@@ -835,9 +878,29 @@ fn multi_draw_indirect(
+     size_bytes: u32,
+     values_offset: Option<u32>,
+ ) -> Result<(), RenderBundleErrorInner> {
+-    let pipeline_state = state.pipeline()?;
++    if !offset.is_multiple_of(wgt::IMMEDIATE_DATA_ALIGNMENT) {
++        return Err(ImmediateUploadError::StartOffsetUnaligned(offset).into());
++    }
++    if !size_bytes.is_multiple_of(wgt::IMMEDIATE_DATA_ALIGNMENT) {
++        return Err(ImmediateUploadError::SizeUnaligned(size_bytes).into());
++    }
++    let end = offset.checked_add(size_bytes).filter(|end| *end <= state.device.limits.max_immediate_size)
++        .ok_or(ImmediateUploadError::EndOffsetOverrun {
++            start_offset: offset,
++            size: size_bytes,
++            immediate_size: state.device.limits.max_immediate_size,
++        })?;
++    let _ = end;
+ 
+-    pipeline_state
+-        .pipeline
+-        .layout
+-        .validate_immediates_ranges(offset, size_bytes)?;
++    state.immediate_slots_set |= naga::valid::ImmediateSlots::from_range(offset, size_bytes)
++        .expect("device maxImmediateSize must fit the immediate slot mask");
+ 
+     state.commands.push(ArcRenderCommand::SetImmediate {
+         offset,
+@@ -835,9 +889,29 @@ fn multi_draw_indirect(
      buffer.same_device(&state.device)?;
      buffer.check_usage(wgt::BufferUsages::INDIRECT)?;
  
@@ -58953,7 +59008,7 @@ index d26dae86a3..72c2643358 100644
      state
          .buffer_memory_init_actions
          .extend(buffer.initialization_status.read().create_action(
-@@ -885,6 +948,14 @@ pub enum CreateRenderBundleError {
+@@ -885,6 +959,14 @@ pub enum CreateRenderBundleError {
      ColorAttachment(#[from] ColorAttachmentError),
      #[error("Invalid number of samples {0}")]
      InvalidSampleCount(u32),
@@ -58968,7 +59023,7 @@ index d26dae86a3..72c2643358 100644
  }
  
  impl WebGpuError for CreateRenderBundleError {
-@@ -892,6 +963,10 @@ impl WebGpuError for CreateRenderBundleError {
+@@ -892,6 +974,10 @@ impl WebGpuError for CreateRenderBundleError {
          match self {
              Self::ColorAttachment(e) => e.webgpu_error_type(),
              Self::InvalidSampleCount(_) => ErrorType::Validation,
@@ -58979,7 +59034,109 @@ index d26dae86a3..72c2643358 100644
          }
      }
  }
-@@ -1144,7 +1219,8 @@ impl RenderBundle {
+@@ -967,6 +1053,22 @@ impl RenderBundle {
+     ) -> Result<(), ExecutionError> {
+         let mut offsets = self.base.dynamic_offsets.as_slice();
+         let mut pipeline_layout = None::<Arc<PipelineLayout>>;
++        let mut immediates = Vec::<u32>::new();
++        let mut immediates_dirty = false;
++        macro_rules! flush_immediates {
++            () => {
++                if immediates_dirty {
++                    if let Some(layout) = pipeline_layout.as_ref() {
++                        let len = immediates.len().min(layout.immediate_size as usize / 4);
++                        if len != 0 {
++                            // SAFETY: the data is clipped to the active layout's immediate range.
++                            unsafe { raw.set_immediates(layout.raw(), 0, &immediates[..len]); }
++                        }
++                    }
++                    immediates_dirty = false;
++                }
++            };
++        }
+         if !self.discard_hal_labels {
+             if let Some(ref label) = self.base.label {
+                 unsafe { raw.begin_debug_marker(label) };
+@@ -996,6 +1098,7 @@ impl RenderBundle {
+                     unsafe { raw.set_render_pipeline(pipeline.raw()) };
+ 
+                     pipeline_layout = Some(pipeline.layout.clone());
++                    immediates_dirty = true;
+                 }
+                 Cmd::SetIndexBuffer {
+                     buffer,
+@@ -1026,30 +1129,17 @@ impl RenderBundle {
+                     size_bytes,
+                     values_offset,
+                 } => {
+-                    let pipeline_layout = pipeline_layout.as_ref().unwrap();
+-
++                    let start = *offset as usize / 4;
++                    let count = *size_bytes as usize / 4;
++                    immediates.resize(immediates.len().max(start + count), 0);
+                     if let Some(values_offset) = *values_offset {
+-                        let values_end_offset =
+-                            (values_offset + size_bytes / wgt::IMMEDIATE_DATA_ALIGNMENT) as usize;
+-                        let data_slice =
+-                            &self.base.immediates_data[(values_offset as usize)..values_end_offset];
+-
+-                        unsafe { raw.set_immediates(pipeline_layout.raw(), *offset, data_slice) }
++                        let end = values_offset as usize + count;
++                        immediates[start..start + count]
++                            .copy_from_slice(&self.base.immediates_data[values_offset as usize..end]);
+                     } else {
+-                        super::immediates_clear(
+-                            *offset,
+-                            *size_bytes,
+-                            |clear_offset, clear_data| {
+-                                unsafe {
+-                                    raw.set_immediates(
+-                                        pipeline_layout.raw(),
+-                                        clear_offset,
+-                                        clear_data,
+-                                    )
+-                                };
+-                            },
+-                        );
++                        immediates[start..start + count].fill(0);
+                     }
++                    immediates_dirty = true;
+                 }
+                 Cmd::Draw {
+                     vertex_count,
+@@ -1057,6 +1147,7 @@ impl RenderBundle {
+                     first_vertex,
+                     first_instance,
+                 } => {
++                    flush_immediates!();
+                     unsafe {
+                         raw.draw(
+                             *first_vertex,
+@@ -1073,6 +1164,7 @@ impl RenderBundle {
+                     base_vertex,
+                     first_instance,
+                 } => {
++                    flush_immediates!();
+                     unsafe {
+                         raw.draw_indexed(
+                             *first_index,
+@@ -1088,6 +1180,7 @@ impl RenderBundle {
+                     group_count_y,
+                     group_count_z,
+                 } => unsafe {
++                    flush_immediates!();
+                     raw.draw_mesh_tasks(*group_count_x, *group_count_y, *group_count_z);
+                 },
+                 Cmd::DrawIndirect {
+@@ -1099,6 +1192,7 @@ impl RenderBundle {
+                     vertex_or_index_limit,
+                     instance_limit,
+                 } => {
++                    flush_immediates!();
+                     let (buffer, offset) = if self.device.indirect_validation.is_some() {
+                         let (dst_resource_index, offset) = indirect_draw_validation_batcher.add(
+                             indirect_draw_validation_resources,
+@@ -1144,7 +1238,8 @@ impl RenderBundle {
                  | Cmd::SetBlendConstant(_)
                  | Cmd::SetStencilReference(_)
                  | Cmd::SetViewport { .. }
@@ -58989,10 +59146,25 @@ index d26dae86a3..72c2643358 100644
              }
          }
  
-@@ -1407,6 +1483,21 @@ impl State {
+@@ -1346,6 +1441,7 @@ struct State {
+     texture_memory_init_actions: Vec<TextureInitTrackerAction>,
+     next_dynamic_offset: usize,
+     binder: Binder,
++    immediate_slots_set: naga::valid::ImmediateSlots,
+ }
+ 
+ impl State {
+@@ -1406,6 +1502,27 @@ impl State {
+             self.binder
                  .check_compatibility(pipeline.pipeline.as_ref())?;
              self.binder.check_late_buffer_bindings()?;
- 
++            if !self.immediate_slots_set.contains(pipeline.pipeline.immediate_slots_required) {
++                return Err(DrawError::MissingImmediateData {
++                    required: pipeline.pipeline.immediate_slots_required,
++                    provided: self.immediate_slots_set,
++                });
++            }
++
 +            let bind_group_slots = self.binder.bind_group_space_used() as u32;
 +            let vertex_buffer_slots = self
 +                .vertex
@@ -59007,11 +59179,10 @@ index d26dae86a3..72c2643358 100644
 +                    max: max_slots,
 +                });
 +            }
-+
+ 
              if family == DrawCommandFamily::DrawIndexed {
                  let pipeline = &pipeline.pipeline;
-                 let index_format = match &self.index {
-@@ -1585,16 +1676,23 @@ pub mod bundle_ffi {
+@@ -1585,16 +1702,23 @@ pub mod bundle_ffi {
      pub fn wgpu_render_bundle_set_vertex_buffer(
          bundle: &mut RenderBundleEncoder,
          slot: u32,
@@ -59042,8 +59213,25 @@ index d26dae86a3..72c2643358 100644
      }
  
      pub fn wgpu_render_bundle_set_index_buffer(
+@@ -1617,16 +1741,6 @@ pub mod bundle_ffi {
+         size_bytes: u32,
+         data: *const u8,
+     ) {
+-        assert_eq!(
+-            offset & (wgt::IMMEDIATE_DATA_ALIGNMENT - 1),
+-            0,
+-            "Immediate data offset must be aligned to 4 bytes."
+-        );
+-        assert_eq!(
+-            size_bytes & (wgt::IMMEDIATE_DATA_ALIGNMENT - 1),
+-            0,
+-            "Immediate data size must be aligned to 4 bytes."
+-        );
+         let data_slice = unsafe { slice::from_raw_parts(data, size_bytes as usize) };
+         let value_offset = pass.base.immediates_data.len().try_into().expect(
+             "Ran out of immediate data space. Don't set 4gb of immediates per RenderBundle.",
 diff --git a/wgpu-core/src/command/compute.rs b/wgpu-core/src/command/compute.rs
-index 7ae15dd535..3c556221ee 100644
+index 7ae15dd535..83dc070c44 100644
 --- a/wgpu-core/src/command/compute.rs
 +++ b/wgpu-core/src/command/compute.rs
 @@ -17,7 +17,10 @@ use crate::{
@@ -59058,7 +59246,15 @@ index 7ae15dd535..3c556221ee 100644
          ArcCommand, ArcPassTimestampWrites, BasePass, BindGroupStateChange, CommandEncoder,
          CommandEncoderError, DebugGroupError, EncoderStateError, InnerCommandEncoder, MapPassErr,
          PassErrorScope, PassStateError, PassTimestampWrites, QueryUseError, StateChange,
-@@ -127,6 +130,8 @@ pub enum DispatchError {
+@@ -121,12 +124,16 @@ type ArcComputePassDescriptor<'a> = ComputePassDescriptor<'a, ArcPassTimestampWr
+ pub enum DispatchError {
+     #[error("Compute pipeline must be set")]
+     MissingPipeline(pass::MissingPipeline),
++    #[error("Compute pipeline requires immediate data slots {required}, but only {provided} are set")]
++    MissingImmediateData { required: naga::valid::ImmediateSlots, provided: naga::valid::ImmediateSlots },
+     #[error(transparent)]
+     IncompatibleBindGroup(#[from] Box<BinderError>),
+     #[error(
          "Each current dispatch group size dimension ({current:?}) must be less or equal to {limit}"
      )]
      InvalidGroupSize { current: [u32; 3], limit: u32 },
@@ -59067,7 +59263,21 @@ index 7ae15dd535..3c556221ee 100644
      #[error(transparent)]
      BindingSizeTooSmall(#[from] LateMinBufferBindingSizeMismatch),
  }
-@@ -319,7 +324,17 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
+@@ -270,6 +277,13 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
+         if let Some(pipeline) = self.pipeline.as_ref() {
+             self.pass.binder.check_compatibility(pipeline.as_ref())?;
+             self.pass.binder.check_late_buffer_bindings()?;
++            let provided = self.pass.immediate_state.immediate_slots_set;
++            if !provided.contains(pipeline.immediate_slots_required) {
++                return Err(DispatchError::MissingImmediateData {
++                    required: pipeline.immediate_slots_required,
++                    provided,
++                });
++            }
+             Ok(())
+         } else {
+             Err(DispatchError::MissingPipeline(pass::MissingPipeline))
+@@ -319,7 +333,17 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
          indirect_buffer: Option<&Arc<Buffer>>,
          track_indirect_buffer: bool,
      ) -> Result<(), ComputePassErrorInner> {
@@ -59086,7 +59296,7 @@ index 7ae15dd535..3c556221ee 100644
              unsafe { self.pass.scope.merge_bind_group(&bind_group.used)? };
          }
  
-@@ -338,7 +353,7 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
+@@ -338,7 +362,7 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
          // dropping `UsageScope`s is significant (even with the pool), we
          // add and then remove usage from a single usage scope.
  
@@ -59095,7 +59305,17 @@ index 7ae15dd535..3c556221ee 100644
              self.intermediate_trackers
                  .set_and_remove_from_usage_scope_sparse(&mut self.pass.scope, &bind_group.used);
          }
-@@ -508,6 +523,31 @@ impl Global {
+@@ -358,6 +382,9 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
+         }
+ 
+         flush_bindings_helper(&mut self.pass)?;
++        if let Some(pipeline) = self.pipeline.as_ref() {
++            self.pass.immediate_state.flush(&pipeline.layout, self.pass.base.raw_encoder);
++        }
+ 
+         CommandEncoder::drain_barriers(
+             self.pass.base.raw_encoder,
+@@ -508,6 +535,31 @@ impl Global {
      }
  }
  
@@ -59127,7 +59347,7 @@ index 7ae15dd535..3c556221ee 100644
  pub(super) fn encode_compute_pass(
      parent_state: &mut EncodingState<InnerCommandEncoder>,
      mut base: BasePass<ArcComputeCommand, Infallible>,
-@@ -546,6 +586,8 @@ pub(super) fn encode_compute_pass(
+@@ -546,6 +598,8 @@ pub(super) fn encode_compute_pass(
                  indirect_draw_validation_resources: parent_state.indirect_draw_validation_resources,
                  snatch_guard: parent_state.snatch_guard,
                  debug_scope_depth: &mut debug_scope_depth,
@@ -59136,7 +59356,15 @@ index 7ae15dd535..3c556221ee 100644
              },
              binder: Binder::new(),
              temp_offsets: Vec::new(),
-@@ -582,6 +624,8 @@ pub(super) fn encode_compute_pass(
+@@ -553,6 +607,7 @@ pub(super) fn encode_compute_pass(
+             pending_discard_init_fixups: SurfacesInDiscardState::new(),
+             scope: device.new_usage_scope(),
+             string_offset: 0,
++            immediate_state: pass::ImmediateState::default(),
+         },
+         active_query: None,
+ 
+@@ -582,6 +637,8 @@ pub(super) fn encode_compute_pass(
          if let Some(tw) = timestamp_writes.take() {
              tw.query_set.same_device(device).map_pass_err(pass_scope)?;
  
@@ -59145,7 +59373,16 @@ index 7ae15dd535..3c556221ee 100644
              let query_set = state
                  .pass
                  .base
-@@ -726,8 +770,12 @@ pub(super) fn encode_compute_pass(
+@@ -669,6 +726,8 @@ pub(super) fn encode_compute_pass(
+                         let offset_in_elements = (offset / wgt::IMMEDIATE_DATA_ALIGNMENT) as usize;
+                         let size_in_elements =
+                             (size_bytes / wgt::IMMEDIATE_DATA_ALIGNMENT) as usize;
++                        let end = offset_in_elements + size_in_elements;
++                        state.immediates.resize(state.immediates.len().max(end), 0);
+                         state.immediates[offset_in_elements..][..size_in_elements]
+                             .copy_from_slice(data_slice);
+                     },
+@@ -726,8 +785,12 @@ pub(super) fn encode_compute_pass(
              }
              ArcComputeCommand::EndPipelineStatisticsQuery => {
                  let scope = PassErrorScope::EndPipelineStatisticsQuery;
@@ -59160,7 +59397,7 @@ index 7ae15dd535..3c556221ee 100644
              }
          }
      }
-@@ -781,7 +829,7 @@ pub(super) fn encode_compute_pass(
+@@ -781,7 +844,7 @@ pub(super) fn encode_compute_pass(
      // Close the command encoder, and swap it with the previous.
      parent_state
          .raw_encoder
@@ -59169,7 +59406,7 @@ index 7ae15dd535..3c556221ee 100644
          .map_pass_err(pass_scope)?;
  
      Ok(())
-@@ -855,12 +903,50 @@ fn dispatch(state: &mut State, groups: [u32; 3]) -> Result<(), ComputePassErrorI
+@@ -855,12 +918,50 @@ fn dispatch(state: &mut State, groups: [u32; 3]) -> Result<(), ComputePassErrorI
          ));
      }
  
@@ -59220,7 +59457,7 @@ index 7ae15dd535..3c556221ee 100644
  fn dispatch_indirect(
      state: &mut State,
      device: &Arc<Device>,
-@@ -910,6 +996,7 @@ fn dispatch_indirect(
+@@ -910,6 +1011,7 @@ fn dispatch_indirect(
              &state.pass.base.device.limits,
              offset,
              buffer.size,
@@ -59228,7 +59465,7 @@ index 7ae15dd535..3c556221ee 100644
          );
  
          unsafe {
-@@ -924,7 +1011,7 @@ fn dispatch_indirect(
+@@ -924,7 +1026,7 @@ fn dispatch_indirect(
              state.pass.base.raw_encoder.set_immediates(
                  params.pipeline_layout,
                  0,
@@ -59238,10 +59475,19 @@ index 7ae15dd535..3c556221ee 100644
          }
  
 diff --git a/wgpu-core/src/command/draw.rs b/wgpu-core/src/command/draw.rs
-index 642ba95c60..79956f67fe 100644
+index 642ba95c60..4331818e07 100644
 --- a/wgpu-core/src/command/draw.rs
 +++ b/wgpu-core/src/command/draw.rs
-@@ -75,6 +75,14 @@ pub enum DrawError {
+@@ -23,6 +23,8 @@ pub enum DrawError {
+     MissingBlendConstant,
+     #[error("Render pipeline must be set")]
+     MissingPipeline(#[from] pass::MissingPipeline),
++    #[error("Render pipeline requires immediate data slots {required}, but only {provided} are set")]
++    MissingImmediateData { required: naga::valid::ImmediateSlots, provided: naga::valid::ImmediateSlots },
+     #[error("Currently set {pipeline} requires vertex buffer {index} to be set")]
+     MissingVertexBuffer {
+         pipeline: ResourceErrorIdent,
+@@ -75,6 +77,14 @@ pub enum DrawError {
          highest_view_index: u32,
          max_multiviews: u32,
      },
@@ -59256,7 +59502,7 @@ index 642ba95c60..79956f67fe 100644
  }
  
  impl WebGpuError for DrawError {
-@@ -98,6 +106,14 @@ pub enum RenderCommandError {
+@@ -98,6 +108,14 @@ pub enum RenderCommandError {
      UnalignedVertexBuffer { slot: u32, offset: u64 },
      #[error("Offset {offset} for index buffer is not a multiple of {alignment}")]
      UnalignedIndexBuffer { offset: u64, alignment: usize },
@@ -59271,7 +59517,7 @@ index 642ba95c60..79956f67fe 100644
      #[error("Render pipeline targets are incompatible with render pass")]
      IncompatiblePipelineTargets(#[from] crate::device::RenderPassCompatibilityError),
      #[error("{0} writes to depth, while the pass has read-only depth access")]
-@@ -142,6 +158,8 @@ impl WebGpuError for RenderCommandError {
+@@ -142,6 +160,8 @@ impl WebGpuError for RenderCommandError {
              Self::BindGroupIndexOutOfRange { .. }
              | Self::VertexBufferIndexOutOfRange { .. }
              | Self::UnalignedIndexBuffer { .. }
@@ -59576,10 +59822,144 @@ index 9160cdb1e5..bf9f0edf48 100644
                      }
                  }
 diff --git a/wgpu-core/src/command/pass.rs b/wgpu-core/src/command/pass.rs
-index 67ba4ba6db..a0d07100ee 100644
+index 67ba4ba6db..8b3a3a77c8 100644
 --- a/wgpu-core/src/command/pass.rs
 +++ b/wgpu-core/src/command/pass.rs
-@@ -306,6 +306,7 @@ where
+@@ -41,6 +41,49 @@ impl WebGpuError for InvalidValuesOffset {
+     }
+ }
+ 
++#[derive(Debug, Default)]
++pub(crate) struct ImmediateState {
++    pub(crate) immediates: Vec<u32>,
++    pub(crate) immediates_dirty: bool,
++    pub(crate) immediate_slots_set: naga::valid::ImmediateSlots,
++}
++
++impl ImmediateState {
++    fn set<E>(&mut self, limits: &wgt::Limits, offset: u32, values: &[u32]) -> Result<(), E>
++    where
++        E: From<ImmediateUploadError>,
++    {
++        let byte_len = values.len().saturating_mul(size_of::<u32>());
++        if !offset.is_multiple_of(wgt::IMMEDIATE_DATA_ALIGNMENT) {
++            return Err(ImmediateUploadError::StartOffsetUnaligned(offset).into());
++        }
++        if !(byte_len as u32).is_multiple_of(wgt::IMMEDIATE_DATA_ALIGNMENT) {
++            return Err(ImmediateUploadError::SizeUnaligned(byte_len as u32).into());
++        }
++        let end = (offset as usize).checked_add(byte_len).filter(|end| *end <= limits.max_immediate_size as usize)
++            .ok_or(ImmediateUploadError::EndOffsetOverrun {
++                start_offset: offset,
++                size: byte_len as u32,
++                immediate_size: limits.max_immediate_size,
++            })?;
++        self.immediates.resize(self.immediates.len().max(end / 4), 0);
++        self.immediates[offset as usize / 4..end / 4].copy_from_slice(values);
++        self.immediate_slots_set |= naga::valid::ImmediateSlots::from_range(offset, byte_len as u32)
++            .expect("maxImmediateSize must fit the immediate slot mask");
++        self.immediates_dirty = true;
++        Ok(())
++    }
++
++    pub(crate) fn flush(&mut self, layout: &binding_model::PipelineLayout, encoder: &mut dyn hal::DynCommandEncoder) {
++        if !core::mem::take(&mut self.immediates_dirty) { return; }
++        let len = self.immediates.len().min(layout.immediate_size as usize / 4);
++        if len != 0 {
++            // SAFETY: values are clipped to the active pipeline layout's immediate range.
++            unsafe { encoder.set_immediates(layout.raw(), 0, &self.immediates[..len]); }
++        }
++    }
++}
++
+ pub(crate) struct PassState<'scope, 'snatch_guard, 'cmd_enc> {
+     pub(crate) base: EncodingState<'snatch_guard, 'cmd_enc>,
+ 
+@@ -57,6 +100,8 @@ pub(crate) struct PassState<'scope, 'snatch_guard, 'cmd_enc> {
+     pub(crate) dynamic_offset_count: usize,
+ 
+     pub(crate) string_offset: usize,
++
++    pub(crate) immediate_state: ImmediateState,
+ }
+ 
+ pub(crate) fn set_bind_group<E>(
+@@ -201,18 +246,7 @@ where
+         .change_pipeline_layout(pipeline_layout, late_sized_buffer_groups)
+     {
+         f();
+-
+-        super::immediates_clear(
+-            0,
+-            pipeline_layout.immediate_size,
+-            |clear_offset, clear_data| unsafe {
+-                state.base.raw_encoder.set_immediates(
+-                    pipeline_layout.raw(),
+-                    clear_offset,
+-                    clear_data,
+-                );
+-            },
+-        );
++        state.immediate_state.immediates_dirty = true;
+     }
+     Ok(())
+ }
+@@ -226,22 +260,13 @@ pub(crate) fn set_immediates<E, F: FnOnce(&[u32])>(
+     f: F,
+ ) -> Result<(), E>
+ where
+-    E: From<ImmediateUploadError> + From<InvalidValuesOffset> + From<MissingPipeline>,
++    E: From<ImmediateUploadError>,
+ {
+     api_log!("Pass::set_immediates");
+ 
+-    let values_offset = values_offset.ok_or(InvalidValuesOffset)?;
+-
+-    let pipeline_layout = state
+-        .binder
+-        .pipeline_layout
+-        .as_ref()
+-        .ok_or(MissingPipeline)?;
+-
+-    pipeline_layout.validate_immediates_ranges(offset, size_bytes)?;
+-
+-    let values_offset_usize = usize::try_from(values_offset)
+-        .expect("`values_offset` is outside the bounds of `usize` (!?)");
++    let zeroes;
++    if let Some(values_offset) = values_offset {
++    let values_offset_usize = values_offset as usize;
+     if values_offset_usize > immediates_data.len() {
+         return Err(ImmediateUploadError::ValueStartIndexOverrun {
+             start_index: values_offset,
+@@ -250,7 +275,6 @@ where
+         .into());
+     }
+ 
+-    // NOTE: The `validate_immediates_ranges` call above validates `size_bytes` is aligned.
+     let size_immediate_elements = size_bytes / wgt::IMMEDIATE_DATA_ALIGNMENT;
+     let size_immediate_elements_usize = usize::try_from(size_immediate_elements)
+         .expect("`size_immediate_elements` is outside the bounds of `usize` (!?)");
+@@ -266,14 +290,12 @@ where
+     // NOTE: These additions are will not overflow, because we've validated the range above.
+     let values_end_offset = values_offset_usize + size_immediate_elements_usize;
+     let data_slice = &immediates_data[(values_offset_usize)..values_end_offset];
+-
++    state.immediate_state.set::<E>(&state.base.device.limits, offset, data_slice)?;
+     f(data_slice);
+-
+-    unsafe {
+-        state
+-            .base
+-            .raw_encoder
+-            .set_immediates(pipeline_layout.raw(), offset, data_slice)
++    } else {
++        zeroes = alloc::vec![0; (size_bytes / wgt::IMMEDIATE_DATA_ALIGNMENT) as usize];
++        state.immediate_state.set::<E>(&state.base.device.limits, offset, &zeroes)?;
++        f(&zeroes);
+     }
+     Ok(())
+ }
+@@ -306,6 +328,7 @@ where
          state.base.raw_encoder,
          query_index,
          pending_query_resets,
@@ -59809,7 +60189,7 @@ index b9a69e9b7a..bef6c0b869 100644
      Ok(())
  }
 diff --git a/wgpu-core/src/command/render.rs b/wgpu-core/src/command/render.rs
-index 0af7634028..196e724e0d 100644
+index 0af7634028..373a2c7e8b 100644
 --- a/wgpu-core/src/command/render.rs
 +++ b/wgpu-core/src/command/render.rs
 @@ -19,8 +19,9 @@ use crate::{
@@ -59856,25 +60236,38 @@ index 0af7634028..196e724e0d 100644
              let Some(buffer_size) = buffer_size else {
                  // Missing required vertex buffer
                  return Self::default();
-@@ -543,17 +547,38 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
+@@ -537,23 +541,51 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
+         if let Some(pipeline) = self.pipeline.as_ref() {
+             self.pass.binder.check_compatibility(pipeline.as_ref())?;
+             self.pass.binder.check_late_buffer_bindings()?;
++            let provided = self.pass.immediate_state.immediate_slots_set;
++            if !provided.contains(pipeline.immediate_slots_required) {
++                return Err(DrawError::MissingImmediateData {
++                    required: pipeline.immediate_slots_required,
++                    provided,
++                });
++            }
+ 
+             if self.blend_constant == OptionalState::Required {
+                 return Err(DrawError::MissingBlendConstant);
              }
  
              // Determine how many vertex buffers have already been bound
 -            let vertex_buffer_count = self
 +            let missing_vertex_buffer = self
-                 .vertex
-                 .buffer_sizes
-                 .iter()
--                .take_while(|v| v.is_some())
--                .count() as u32;
++                .vertex
++                .buffer_sizes
++                .iter()
 +                .zip(&pipeline.vertex_steps)
 +                .position(|(buffer, step)| step.required && buffer.is_none());
 +
 +            let bind_group_slots = self.pass.binder.bind_group_space_used() as u32;
 +            let vertex_buffer_slots = self
-+                .vertex
-+                .buffer_sizes
-+                .iter()
+                 .vertex
+                 .buffer_sizes
+                 .iter()
+-                .take_while(|v| v.is_some())
+-                .count() as u32;
 +                .rposition(Option::is_some)
 +                .map_or(0, |index| index as u32 + 1);
 +            let max_slots = self
@@ -59900,7 +60293,25 @@ index 0af7634028..196e724e0d 100644
                  });
              }
  
-@@ -655,6 +680,10 @@ pub enum ColorAttachmentError {
+@@ -592,6 +624,9 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
+     /// `flush_bindings` differs between the two types of passes.
+     fn flush_bindings(&mut self) -> Result<(), RenderPassErrorInner> {
+         flush_bindings_helper(&mut self.pass)?;
++        if let Some(pipeline) = self.pipeline.as_ref() {
++            self.pass.immediate_state.flush(&pipeline.layout, self.pass.base.raw_encoder);
++        }
+         Ok(())
+     }
+ 
+@@ -599,6 +634,7 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
+     fn reset_bundle(&mut self) {
+         self.pass.binder.reset();
+         self.pipeline = None;
++        self.pass.immediate_state.immediate_slots_set = naga::valid::ImmediateSlots::default();
+         self.index.reset();
+         self.vertex = Default::default();
+     }
+@@ -655,6 +691,10 @@ pub enum ColorAttachmentError {
      },
      #[error("Color attachment's usage contains {0:?}. This can only be used with StoreOp::{1:?}, but StoreOp::{2:?} was provided")]
      InvalidUsageForStoreOp(TextureUsages, StoreOp, StoreOp),
@@ -59911,7 +60322,7 @@ index 0af7634028..196e724e0d 100644
  }
  
  impl WebGpuError for ColorAttachmentError {
-@@ -672,6 +701,14 @@ pub enum AttachmentError {
+@@ -672,6 +712,14 @@ pub enum AttachmentError {
      ReadOnlyWithLoad,
      #[error("StoreOp must be None for read-only attachments")]
      ReadOnlyWithStore,
@@ -59926,7 +60337,7 @@ index 0af7634028..196e724e0d 100644
      #[error("Attachment without load")]
      NoLoad,
      #[error("Attachment without store")]
-@@ -952,9 +989,23 @@ impl RenderPassInfo {
+@@ -952,9 +1000,23 @@ impl RenderPassInfo {
          store_op: StoreOp,
          texture_memory_actions: &mut CommandBufferTextureMemoryActions,
          view: &TextureView,
@@ -59951,7 +60362,7 @@ index 0af7634028..196e724e0d 100644
              pending_discard_init_fixups.extend(texture_memory_actions.register_init_action(
                  &TextureInitTrackerAction {
                      texture: view.parent.clone(),
-@@ -997,6 +1048,7 @@ impl RenderPassInfo {
+@@ -997,6 +1059,7 @@ impl RenderPassInfo {
          pending_query_resets: &mut QueryResetMap,
          pending_discard_init_fixups: &mut SurfacesInDiscardState,
          snatch_guard: &SnatchGuard<'_>,
@@ -59959,7 +60370,7 @@ index 0af7634028..196e724e0d 100644
          multiview_mask: Option<NonZeroU32>,
      ) -> Result<Self, RenderPassErrorInner> {
          profiling::scope!("RenderPassInfo::start");
-@@ -1102,6 +1154,7 @@ impl RenderPassInfo {
+@@ -1102,6 +1165,7 @@ impl RenderPassInfo {
                      at.depth.store_op(),
                      texture_memory_actions,
                      view,
@@ -59967,7 +60378,7 @@ index 0af7634028..196e724e0d 100644
                      pending_discard_init_fixups,
                  );
              } else if !ds_aspects.contains(hal::FormatAspects::DEPTH) {
-@@ -1110,6 +1163,7 @@ impl RenderPassInfo {
+@@ -1110,6 +1174,7 @@ impl RenderPassInfo {
                      at.stencil.store_op(),
                      texture_memory_actions,
                      view,
@@ -59975,7 +60386,7 @@ index 0af7634028..196e724e0d 100644
                      pending_discard_init_fixups,
                  );
              } else {
-@@ -1179,8 +1233,12 @@ impl RenderPassInfo {
+@@ -1179,8 +1244,12 @@ impl RenderPassInfo {
                  }
              }
  
@@ -59990,7 +60401,7 @@ index 0af7634028..196e724e0d 100644
  
              let usage = if device
                  .downlevel
-@@ -1337,6 +1395,7 @@ impl RenderPassInfo {
+@@ -1337,6 +1406,7 @@ impl RenderPassInfo {
                  at.store_op,
                  texture_memory_actions,
                  color_view,
@@ -59998,7 +60409,7 @@ index 0af7634028..196e724e0d 100644
                  pending_discard_init_fixups,
              );
              render_attachments
-@@ -1354,6 +1413,12 @@ impl RenderPassInfo {
+@@ -1354,6 +1424,12 @@ impl RenderPassInfo {
                      resolve: true,
                  };
  
@@ -60011,7 +60422,7 @@ index 0af7634028..196e724e0d 100644
                  let render_extent = resolve_view.render_extent.map_err(|reason| {
                      RenderPassErrorInner::TextureViewIsNotRenderable {
                          location: resolve_location,
-@@ -1471,6 +1536,8 @@ impl RenderPassInfo {
+@@ -1471,6 +1547,8 @@ impl RenderPassInfo {
                  pending_query_resets.use_query_set(query_set, index);
              }
  
@@ -60020,7 +60431,7 @@ index 0af7634028..196e724e0d 100644
              Some(hal::PassTimestampWrites {
                  query_set: query_set.raw(),
                  beginning_of_pass_write_index: tw.beginning_of_pass_write_index,
-@@ -1674,6 +1741,13 @@ impl Global {
+@@ -1674,6 +1752,13 @@ impl Global {
                              ),
                          ));
                      }
@@ -60034,7 +60445,7 @@ index 0af7634028..196e724e0d 100644
  
                      let resolve_target = if let Some(resolve_target_id) = resolve_target {
                          let rt_arc = texture_views.get(*resolve_target_id).get()?;
-@@ -1711,8 +1785,49 @@ impl Global {
+@@ -1711,8 +1796,49 @@ impl Global {
                          )));
                      }
  
@@ -60084,7 +60495,7 @@ index 0af7634028..196e724e0d 100644
                          depth: if format.has_depth_aspect() {
                              depth_stencil_attachment.depth.resolve(|clear| if let Some(clear) = clear {
                                  // If this.depthLoadOp is "clear", this.depthClearValue must be provided and must be between 0.0 and 1.0, inclusive.
-@@ -1925,6 +2040,7 @@ pub(super) fn encode_render_pass(
+@@ -1925,6 +2051,7 @@ pub(super) fn encode_render_pass(
              &mut pending_query_resets,
              &mut pending_discard_init_fixups,
              parent_state.snatch_guard,
@@ -60092,7 +60503,7 @@ index 0af7634028..196e724e0d 100644
              multiview_mask,
          )
          .map_pass_err(pass_scope)?;
-@@ -1964,6 +2080,8 @@ pub(super) fn encode_render_pass(
+@@ -1964,6 +2091,8 @@ pub(super) fn encode_render_pass(
                          .indirect_draw_validation_resources,
                      snatch_guard: parent_state.snatch_guard,
                      debug_scope_depth: &mut debug_scope_depth,
@@ -60101,7 +60512,15 @@ index 0af7634028..196e724e0d 100644
                  },
                  pending_discard_init_fixups,
                  scope: device.new_usage_scope(),
-@@ -2022,6 +2140,10 @@ pub(super) fn encode_render_pass(
+@@ -1973,6 +2102,7 @@ pub(super) fn encode_render_pass(
+                 dynamic_offset_count: 0,
+ 
+                 string_offset: 0,
++                immediate_state: pass::ImmediateState::default(),
+             },
+ 
+             active_occlusion_query: None,
+@@ -2022,6 +2152,10 @@ pub(super) fn encode_render_pass(
                      set_vertex_buffer(&mut state, device, slot, buffer, offset, size)
                          .map_pass_err(scope)?;
                  }
@@ -60112,7 +60531,7 @@ index 0af7634028..196e724e0d 100644
                  ArcRenderCommand::SetBlendConstant(ref color) => {
                      set_blend_constant(&mut state, color);
                  }
-@@ -2211,6 +2333,7 @@ pub(super) fn encode_render_pass(
+@@ -2211,6 +2345,7 @@ pub(super) fn encode_render_pass(
                      end_occlusion_query(
                          state.pass.base.raw_encoder,
                          &mut state.active_occlusion_query,
@@ -60120,7 +60539,7 @@ index 0af7634028..196e724e0d 100644
                      )
                      .map_pass_err(scope)?;
                  }
-@@ -2242,6 +2365,7 @@ pub(super) fn encode_render_pass(
+@@ -2242,6 +2377,7 @@ pub(super) fn encode_render_pass(
                      end_pipeline_statistics_query(
                          state.pass.base.raw_encoder,
                          &mut state.active_pipeline_statistics_query,
@@ -60128,7 +60547,7 @@ index 0af7634028..196e724e0d 100644
                      )
                      .map_pass_err(scope)?;
                  }
-@@ -2339,7 +2463,9 @@ pub(super) fn encode_render_pass(
+@@ -2339,7 +2475,9 @@ pub(super) fn encode_render_pass(
          }
      }
  
@@ -60139,7 +60558,7 @@ index 0af7634028..196e724e0d 100644
  
      Ok(())
  }
-@@ -2523,6 +2649,22 @@ fn set_vertex_buffer(
+@@ -2523,6 +2661,22 @@ fn set_vertex_buffer(
      Ok(())
  }
  
@@ -60162,7 +60581,7 @@ index 0af7634028..196e724e0d 100644
  fn set_blend_constant(state: &mut State, color: &Color) {
      api_log!("RenderPass::set_blend_constant");
  
-@@ -2541,6 +2683,10 @@ fn set_blend_constant(state: &mut State, color: &Color) {
+@@ -2541,6 +2695,10 @@ fn set_blend_constant(state: &mut State, color: &Color) {
  fn set_stencil_reference(state: &mut State, value: u32) {
      api_log!("RenderPass::set_stencil_reference {value}");
  
@@ -60173,7 +60592,7 @@ index 0af7634028..196e724e0d 100644
      state.stencil_reference = value;
      if state
          .pipeline_flags
-@@ -3144,6 +3290,11 @@ fn execute_bundle(
+@@ -3144,6 +3302,11 @@ fn execute_bundle(
      }
  
      unsafe {
@@ -60185,7 +60604,7 @@ index 0af7634028..196e724e0d 100644
          bundle.execute(
              state.pass.base.raw_encoder,
              state.pass.base.indirect_draw_validation_resources,
-@@ -3273,19 +3424,24 @@ impl Global {
+@@ -3273,19 +3436,24 @@ impl Global {
          &self,
          pass: &mut RenderPass,
          slot: u32,
@@ -60459,7 +60878,7 @@ index 30008354fe..dc9c546ae1 100644
              profiling::scope!("textures");
              for texture in cmd_buf_data.trackers.textures.used_resources() {
 diff --git a/wgpu-core/src/device/resource.rs b/wgpu-core/src/device/resource.rs
-index e6f0a929ae..10b80e506c 100644
+index e6f0a929ae..859181da2b 100644
 --- a/wgpu-core/src/device/resource.rs
 +++ b/wgpu-core/src/device/resource.rs
 @@ -1500,6 +1500,17 @@ impl Device {
@@ -60793,7 +61212,32 @@ index e6f0a929ae..10b80e506c 100644
              device: self.clone(),
              layout,
              label: desc.label.to_string(),
-@@ -3878,16 +3948,46 @@ impl Device {
+@@ -3790,6 +3860,7 @@ impl Device {
+     fn create_derived_pipeline_layout(
+         self: &Arc<Self>,
+         mut derived_group_layouts: Box<ArrayVec<bgl::EntryMap, { hal::MAX_BIND_GROUPS }>>,
++        immediate_size: u32,
+     ) -> Result<Arc<binding_model::PipelineLayout>, pipeline::ImplicitLayoutError> {
+         while derived_group_layouts
+             .last()
+@@ -3830,7 +3901,7 @@ impl Device {
+         let layout_desc = binding_model::ResolvedPipelineLayoutDescriptor {
+             label: None,
+             bind_group_layouts: Cow::Owned(bind_group_layouts),
+-            immediate_size: 0, //TODO?
++            immediate_size,
+         };
+ 
+         let layout = self.create_pipeline_layout_impl(&layout_desc, true)?;
+@@ -3865,6 +3936,7 @@ impl Device {
+             None => validation::BindingLayoutSource::new_derived(&self.limits),
+         };
+         let mut shader_binding_sizes = FastHashMap::default();
++        let mut immediate_usage = naga::valid::ImmediateUsage::default();
+         let io = validation::StageIo::default();
+ 
+         let final_entry_point_name;
+@@ -3878,20 +3950,51 @@ impl Device {
              )?;
  
              if let Some(ref interface) = shader_module.interface {
@@ -60805,6 +61249,7 @@ index e6f0a929ae..10b80e506c 100644
                  let _ = interface.check_stage(
                      &mut binding_layout_source,
                      &mut shader_binding_sizes,
++                    &mut immediate_usage,
                      &final_entry_point_name,
                      stage,
                      io,
@@ -60840,15 +61285,21 @@ index e6f0a929ae..10b80e506c 100644
          let pipeline_layout = match binding_layout_source {
              validation::BindingLayoutSource::Provided(pipeline_layout) => pipeline_layout,
              validation::BindingLayoutSource::Derived(entries) => {
-@@ -3943,6 +4043,7 @@ impl Device {
+-                self.create_derived_pipeline_layout(entries)?
++                self.create_derived_pipeline_layout(entries, immediate_usage.size())?
+             }
+         };
+ 
+@@ -3943,6 +4046,8 @@ impl Device {
              layout: pipeline_layout,
              device: self.clone(),
              _shader_module: shader_module,
 +            linear_indexing,
++            immediate_slots_required: immediate_usage.slots(),
              late_sized_buffer_groups,
              label: desc.label.to_string(),
              tracking_data: TrackingData::new(self.tracker_indices.compute_pipelines.clone()),
-@@ -4078,13 +4179,11 @@ impl Device {
+@@ -4078,13 +4183,11 @@ impl Device {
                      last_stride = last_stride.max(attribute_stride);
                  }
                  vertex_steps.push(pipeline::VertexStep {
@@ -60863,7 +61314,11 @@ index e6f0a929ae..10b80e506c 100644
                  vertex_buffers.push(hal::VertexBufferLayout {
                      array_stride: vb_state.array_stride,
                      step_mode: vb_state.step_mode,
-@@ -4382,9 +4481,14 @@ impl Device {
+@@ -4379,12 +4482,18 @@ impl Device {
+             Some(pipeline_layout) => validation::BindingLayoutSource::Provided(pipeline_layout),
+             None => validation::BindingLayoutSource::new_derived(&self.limits),
+         };
++        let mut immediate_usage = naga::valid::ImmediateUsage::default();
  
          let samples = {
              let sc = desc.multisample.count;
@@ -60879,7 +61334,11 @@ index e6f0a929ae..10b80e506c 100644
              sc
          };
  
-@@ -4427,6 +4531,7 @@ impl Device {
+@@ -4424,9 +4533,11 @@ impl Device {
+                             .check_stage(
+                                 &mut binding_layout_source,
+                                 &mut shader_binding_sizes,
++                                &mut immediate_usage,
                                  &_vertex_entry_point_name,
                                  stage,
                                  io,
@@ -60887,7 +61346,7 @@ index e6f0a929ae..10b80e506c 100644
                              )
                              .map_err(stage_err)?;
                          validated_stages |= stage_bit;
-@@ -4463,6 +4568,11 @@ impl Device {
+@@ -4463,13 +4574,20 @@ impl Device {
                          .map_err(stage_err)?;
  
                      if let Some(ref interface) = task_shader_module.interface {
@@ -60899,7 +61358,8 @@ index e6f0a929ae..10b80e506c 100644
                          io = interface
                              .check_stage(
                                  &mut binding_layout_source,
-@@ -4470,6 +4580,7 @@ impl Device {
+                                 &mut shader_binding_sizes,
++                                &mut immediate_usage,
                                  &_task_entry_point_name,
                                  stage,
                                  io,
@@ -60907,7 +61367,7 @@ index e6f0a929ae..10b80e506c 100644
                              )
                              .map_err(stage_err)?;
                          validated_stages |= stage_bit;
-@@ -4504,6 +4615,11 @@ impl Device {
+@@ -4504,13 +4622,20 @@ impl Device {
                          .map_err(stage_err)?;
  
                      if let Some(ref interface) = mesh_shader_module.interface {
@@ -60919,7 +61379,8 @@ index e6f0a929ae..10b80e506c 100644
                          io = interface
                              .check_stage(
                                  &mut binding_layout_source,
-@@ -4511,6 +4627,7 @@ impl Device {
+                                 &mut shader_binding_sizes,
++                                &mut immediate_usage,
                                  &_mesh_entry_point_name,
                                  stage,
                                  io,
@@ -60927,7 +61388,11 @@ index e6f0a929ae..10b80e506c 100644
                              )
                              .map_err(stage_err)?;
                          validated_stages |= stage_bit;
-@@ -4562,6 +4679,7 @@ impl Device {
+@@ -4559,9 +4684,11 @@ impl Device {
+                         .check_stage(
+                             &mut binding_layout_source,
+                             &mut shader_binding_sizes,
++                            &mut immediate_usage,
                              &fragment_entry_point_name,
                              stage,
                              io,
@@ -60935,7 +61400,7 @@ index e6f0a929ae..10b80e506c 100644
                          )
                          .map_err(stage_err)?;
                      validated_stages |= stage_bit;
-@@ -4579,6 +4697,42 @@ impl Device {
+@@ -4579,6 +4706,42 @@ impl Device {
              None => None,
          };
  
@@ -60978,7 +61443,7 @@ index e6f0a929ae..10b80e506c 100644
          if validated_stages.contains(wgt::ShaderStages::FRAGMENT) {
              for (i, output) in io.varyings.iter() {
                  match color_targets.get(*i as usize) {
-@@ -4594,6 +4748,30 @@ impl Device {
+@@ -4594,6 +4757,30 @@ impl Device {
                                  )
                              },
                          )?;
@@ -61009,7 +61474,7 @@ index e6f0a929ae..10b80e506c 100644
                      }
                      _ => {
                          log::debug!(
-@@ -4606,6 +4784,20 @@ impl Device {
+@@ -4606,6 +4793,20 @@ impl Device {
                      }
                  }
              }
@@ -61030,7 +61495,12 @@ index e6f0a929ae..10b80e506c 100644
          }
          let last_stage = match desc.fragment {
              Some(_) => wgt::ShaderStages::FRAGMENT,
-@@ -4622,6 +4814,19 @@ impl Device {
+@@ -4618,10 +4819,23 @@ impl Device {
+         let pipeline_layout = match binding_layout_source {
+             validation::BindingLayoutSource::Provided(pipeline_layout) => pipeline_layout,
+             validation::BindingLayoutSource::Derived(entries) => {
+-                self.create_derived_pipeline_layout(entries)?
++                self.create_derived_pipeline_layout(entries, immediate_usage.size())?
              }
          };
  
@@ -61050,7 +61520,15 @@ index e6f0a929ae..10b80e506c 100644
          // Multiview is only supported if the feature is enabled
          if let Some(mv_mask) = desc.multiview_mask {
              self.require_features(wgt::Features::MULTIVIEW)?;
-@@ -4854,7 +5059,7 @@ impl Device {
+@@ -4764,6 +4978,7 @@ impl Device {
+             label: desc.label.to_string(),
+             tracking_data: TrackingData::new(self.tracker_indices.render_pipelines.clone()),
+             is_mesh,
++            immediate_slots_required: immediate_usage.slots(),
+         };
+ 
+         let pipeline = Arc::new(pipeline);
+@@ -4854,7 +5069,7 @@ impl Device {
          format_features
      }
  
@@ -61059,7 +61537,7 @@ index e6f0a929ae..10b80e506c 100644
          &self,
          format: TextureFormat,
      ) -> Result<wgt::TextureFormatFeatures, MissingFeatures> {
-@@ -4918,10 +5123,6 @@ impl Device {
+@@ -4918,10 +5133,6 @@ impl Device {
              }
          }
  
@@ -61070,7 +61548,7 @@ index e6f0a929ae..10b80e506c 100644
          if desc.count > wgt::QUERY_SET_MAX_QUERIES {
              return Err(Error::TooManyQueries {
                  count: desc.count,
-@@ -4940,6 +5141,11 @@ impl Device {
+@@ -4940,6 +5151,11 @@ impl Device {
              label: desc.label.to_string(),
              tracking_data: TrackingData::new(self.tracker_indices.query_sets.clone()),
              desc: desc.map_label(|_| ()),
@@ -61299,7 +61777,7 @@ index 527abf684e..f52a290ef4 100644
      rank TEXTURE_BIND_GROUPS "Texture::bind_groups" followed by { }
      rank TEXTURE_INITIALIZATION_STATUS "Texture::initialization_status" followed by { }
 diff --git a/wgpu-core/src/pipeline.rs b/wgpu-core/src/pipeline.rs
-index a9d3ad0a8e..716df54f6e 100644
+index a9d3ad0a8e..0081db7da4 100644
 --- a/wgpu-core/src/pipeline.rs
 +++ b/wgpu-core/src/pipeline.rs
 @@ -24,6 +24,8 @@ use crate::{
@@ -61361,15 +61839,16 @@ index a9d3ad0a8e..716df54f6e 100644
          }
      }
  }
-@@ -277,6 +276,7 @@ pub struct ComputePipeline {
+@@ -277,6 +276,8 @@ pub struct ComputePipeline {
      pub(crate) layout: Arc<PipelineLayout>,
      pub(crate) device: Arc<Device>,
      pub(crate) _shader_module: Arc<ShaderModule>,
 +    pub(crate) linear_indexing: ([u32; 3], bool, bool),
++    pub(crate) immediate_slots_required: naga::valid::ImmediateSlots,
      pub(crate) late_sized_buffer_groups: ArrayVec<LateSizedBufferGroup, { hal::MAX_BIND_GROUPS }>,
      /// The `label` from the descriptor used to create the resource.
      pub(crate) label: String,
-@@ -617,6 +617,13 @@ pub enum ColorStateError {
+@@ -617,6 +618,13 @@ pub enum ColorStateError {
          pipeline: validation::NumericType,
          shader: validation::NumericType,
      },
@@ -61383,7 +61862,7 @@ index a9d3ad0a8e..716df54f6e 100644
      #[error("Invalid write mask {0:?}")]
      InvalidWriteMask(wgt::ColorWrites),
      #[error("Using the blend factor {factor:?} for render target {target} is not possible. Only the first render target may be used when dual-source blending.")]
-@@ -669,8 +676,24 @@ pub enum CreateRenderPipelineError {
+@@ -669,8 +677,24 @@ pub enum CreateRenderPipelineError {
      DepthStencilState(#[from] DepthStencilStateError),
      #[error("Invalid sample count {0}")]
      InvalidSampleCount(u32),
@@ -61408,7 +61887,7 @@ index a9d3ad0a8e..716df54f6e 100644
      #[error("The total number of vertex attributes {given} exceeds the limit {limit}")]
      TooManyVertexAttributes { given: u32, limit: u32 },
      #[error("Vertex attribute location {given} must be less than limit {limit}")]
-@@ -750,7 +773,13 @@ impl WebGpuError for CreateRenderPipelineError {
+@@ -750,7 +774,13 @@ impl WebGpuError for CreateRenderPipelineError {
              | Self::ColorState(_, _)
              | Self::DepthStencilState(_)
              | Self::InvalidSampleCount(_)
@@ -61422,7 +61901,7 @@ index a9d3ad0a8e..716df54f6e 100644
              | Self::TooManyVertexAttributes { .. }
              | Self::VertexAttributeLocationTooLarge { .. }
              | Self::VertexStrideTooLarge { .. }
-@@ -783,6 +812,8 @@ bitflags::bitflags! {
+@@ -783,6 +813,8 @@ bitflags::bitflags! {
  /// How a render pipeline will retrieve attributes from a particular vertex buffer.
  #[derive(Clone, Copy, Debug)]
  pub struct VertexStep {
@@ -61431,7 +61910,7 @@ index a9d3ad0a8e..716df54f6e 100644
      /// The byte stride in the buffer between one attribute value and the next.
      pub stride: wgt::BufferAddress,
  
-@@ -796,6 +827,7 @@ pub struct VertexStep {
+@@ -796,6 +828,7 @@ pub struct VertexStep {
  impl Default for VertexStep {
      fn default() -> Self {
          Self {
@@ -61439,6 +61918,14 @@ index a9d3ad0a8e..716df54f6e 100644
              stride: 0,
              last_stride: 0,
              mode: wgt::VertexStepMode::Vertex,
+@@ -820,6 +853,7 @@ pub struct RenderPipeline {
+     pub(crate) tracking_data: TrackingData,
+     /// Whether this is a mesh shader pipeline
+     pub(crate) is_mesh: bool,
++    pub(crate) immediate_slots_required: naga::valid::ImmediateSlots,
+ }
+ 
+ impl Drop for RenderPipeline {
 diff --git a/wgpu-core/src/resource.rs b/wgpu-core/src/resource.rs
 index e609b9686a..41467383a4 100644
 --- a/wgpu-core/src/resource.rs
@@ -61594,7 +62081,7 @@ index 8738caea5c..afdde8ba9f 100644
              unsafe { self.merge_single(&view.parent, Some(view.selector.clone()), *usage)? };
          }
 diff --git a/wgpu-core/src/validation.rs b/wgpu-core/src/validation.rs
-index ff467be6ea..dfc0193acc 100644
+index ff467be6ea..744348b8d0 100644
 --- a/wgpu-core/src/validation.rs
 +++ b/wgpu-core/src/validation.rs
 @@ -25,7 +25,7 @@ pub mod shader_io_deductions;
@@ -61627,7 +62114,7 @@ index ff467be6ea..dfc0193acc 100644
  }
  
  #[allow(unused)]
-@@ -174,10 +181,13 @@ struct EntryPoint {
+@@ -174,11 +181,15 @@ struct EntryPoint {
      inputs: Vec<Varying>,
      outputs: Vec<Varying>,
      resources: Vec<naga::Handle<Resource>>,
@@ -61639,9 +62126,11 @@ index ff467be6ea..dfc0193acc 100644
 +    uses_global_invocation_index: bool,
 +    uses_workgroup_index: bool,
      dual_source_blending: bool,
++    immediate_usage: naga::valid::ImmediateUsage,
      task_payload_size: Option<u32>,
      mesh_info: Option<EntryPointMeshInfo>,
-@@ -188,6 +198,11 @@ pub struct Interface {
+ }
+@@ -188,6 +199,11 @@ pub struct Interface {
      limits: wgt::Limits,
      resources: naga::Arena<Resource>,
      entry_points: FastHashMap<(naga::ShaderStage, String), EntryPoint>,
@@ -61653,7 +62142,7 @@ index ff467be6ea..dfc0193acc 100644
  }
  
  #[derive(Clone, Debug, Error)]
-@@ -246,6 +261,8 @@ impl WebGpuError for BindingError {
+@@ -246,6 +262,8 @@ impl WebGpuError for BindingError {
  pub enum FilteringError {
      #[error("Integer textures can't be sampled with a filtering sampler")]
      Integer,
@@ -61662,7 +62151,28 @@ index ff467be6ea..dfc0193acc 100644
      #[error("Non-filterable float textures can't be sampled with a filtering sampler")]
      Float,
  }
-@@ -481,9 +498,9 @@ impl Resource {
+@@ -323,6 +341,10 @@ pub enum StageError {
+         but no entry point was specified"
+     )]
+     MultipleEntryPointsFound,
++    #[error(
++        "Pipeline layout immediate size {layout} is smaller than the shader requirement {required}"
++    )]
++    LayoutImmediateSize { layout: u32, required: u32 },
+     #[error(transparent)]
+     InvalidResource(#[from] InvalidResourceError),
+     #[error(
+@@ -437,7 +459,8 @@ impl WebGpuError for StageError {
+             | Self::MissingPrimitiveIndex
+             | Self::DrawIdError
+             | Self::InvalidDualSourceBlending
+-            | Self::MissingFragDepthAttachment => ErrorType::Validation,
++            | Self::MissingFragDepthAttachment
++            | Self::LayoutImmediateSize { .. } => ErrorType::Validation,
+         }
+     }
+ }
+@@ -481,9 +504,9 @@ impl Resource {
                      }
                  };
                  match min_size {
@@ -61674,7 +62184,7 @@ index ff467be6ea..dfc0193acc 100644
                              min_binding_size: non_zero,
                          })
                      }
-@@ -660,7 +677,7 @@ impl Resource {
+@@ -660,7 +683,7 @@ impl Resource {
                      _ => return Err(BindingError::WrongBufferAddressSpace { space: self.class }),
                  },
                  has_dynamic_offset: false,
@@ -61683,7 +62193,7 @@ index ff467be6ea..dfc0193acc 100644
              },
              ResourceType::Sampler { comparison } => BindingType::Sampler(if comparison {
                  wgt::SamplerBindingType::Comparison
-@@ -772,7 +789,8 @@ impl NumericType {
+@@ -772,7 +795,8 @@ impl NumericType {
              | Vf::Float16x4
              | Vf::Float32x4
              | Vf::Unorm10_10_10_2
@@ -61693,7 +62203,7 @@ index ff467be6ea..dfc0193acc 100644
              Vf::Float64 => (NumericDimension::Scalar, Scalar::F64),
              Vf::Float64x2 => (NumericDimension::Vector(Vs::Bi), Scalar::F64),
              Vf::Float64x3 => (NumericDimension::Vector(Vs::Tri), Scalar::F64),
-@@ -927,6 +945,7 @@ impl BindingLayoutSource {
+@@ -927,6 +951,7 @@ impl BindingLayoutSource {
  #[derive(Debug, Clone, Default)]
  pub struct StageIo {
      pub varyings: FastHashMap<wgt::ShaderLocation, InterfaceVar>,
@@ -61701,7 +62211,7 @@ index ff467be6ea..dfc0193acc 100644
      /// This must match between mesh & task shaders
      pub task_payload_size: Option<u32>,
      /// Fragment shaders cannot input primitive index on mesh shaders that don't output it on DX12.
-@@ -944,6 +963,20 @@ impl Interface {
+@@ -944,6 +969,20 @@ impl Interface {
          ty: naga::Handle<naga::Type>,
          arena: &naga::UniqueArena<naga::Type>,
      ) {
@@ -61722,7 +62232,7 @@ index ff467be6ea..dfc0193acc 100644
          let numeric_ty = match arena[ty].inner {
              naga::TypeInner::Scalar(scalar) => NumericType {
                  dim: NumericDimension::Scalar,
-@@ -1003,7 +1036,42 @@ impl Interface {
+@@ -1003,7 +1042,42 @@ impl Interface {
          list.push(varying);
      }
  
@@ -61766,7 +62276,7 @@ index ff467be6ea..dfc0193acc 100644
          let mut resources = naga::Arena::new();
          let mut resource_mapping = FastHashMap::default();
          for (var_handle, var) in module.global_variables.iter() {
-@@ -1033,7 +1101,7 @@ impl Interface {
+@@ -1033,7 +1107,7 @@ impl Interface {
                      ResourceType::AccelerationStructure { vertex_return }
                  }
                  ref other => ResourceType::Buffer {
@@ -61775,7 +62285,7 @@ index ff467be6ea..dfc0193acc 100644
                  },
              };
              let handle = resources.append(
-@@ -1050,11 +1118,41 @@ impl Interface {
+@@ -1050,11 +1124,41 @@ impl Interface {
  
          let mut entry_points = FastHashMap::default();
          entry_points.reserve(module.entry_points.len());
@@ -61818,7 +62328,19 @@ index ff467be6ea..dfc0193acc 100644
              }
              if let Some(ref result) = entry_point.function.result {
                  Self::populate(
-@@ -1070,6 +1168,16 @@ impl Interface {
+@@ -1067,9 +1171,28 @@ impl Interface {
+ 
+             for (var_handle, var) in module.global_variables.iter() {
+                 let usage = info[var_handle];
++                if var.space == naga::AddressSpace::Immediate && !usage.is_empty() {
++                    ep.immediate_usage = ep.immediate_usage.merge(
++                        &naga::valid::ImmediateUsage::from_type(
++                            &module.types[var.ty].inner,
++                            &module.types,
++                            module.to_ctx(),
++                        ),
++                    );
++                }
                  if !usage.is_empty() && var.binding.is_some() {
                      ep.resources.push(resource_mapping[&var_handle]);
                  }
@@ -61835,7 +62357,7 @@ index ff467be6ea..dfc0193acc 100644
              }
  
              for key in info.sampling_set.iter() {
-@@ -1112,6 +1220,80 @@ impl Interface {
+@@ -1112,6 +1235,80 @@ impl Interface {
              limits,
              resources,
              entry_points,
@@ -61916,7 +62438,11 @@ index ff467be6ea..dfc0193acc 100644
          }
      }
  
-@@ -1145,6 +1327,7 @@ impl Interface {
+@@ -1142,9 +1339,11 @@ impl Interface {
+         &self,
+         layouts: &mut BindingLayoutSource,
+         shader_binding_sizes: &mut FastHashMap<naga::ResourceBinding, wgt::BufferSize>,
++        immediates: &mut naga::valid::ImmediateUsage,
          entry_point_name: &str,
          shader_stage: ShaderStageForValidation,
          inputs: StageIo,
@@ -61924,7 +62450,25 @@ index ff467be6ea..dfc0193acc 100644
      ) -> Result<StageIo, StageError> {
          // Since a shader module can have multiple entry points with the same name,
          // we need to look for one with the right execution model.
-@@ -1164,7 +1347,16 @@ impl Interface {
+@@ -1155,6 +1354,17 @@ impl Interface {
+         };
+         let (_, entry_point_name) = pair;
+ 
++        let immediate_usage = entry_point.immediate_usage.merge(immediates);
++        if let BindingLayoutSource::Provided(pipeline_layout) = layouts {
++            if pipeline_layout.immediate_size < immediate_usage.size() {
++                return Err(StageError::LayoutImmediateSize {
++                    layout: pipeline_layout.immediate_size,
++                    required: immediate_usage.size(),
++                });
++            }
++        }
++        *immediates = immediate_usage;
++
+         let stage_bit = shader_stage.to_wgt_bit();
+ 
+         // check resources visibility
+@@ -1164,7 +1374,16 @@ impl Interface {
                  match layouts {
                      BindingLayoutSource::Provided(pipeline_layout) => {
                          // update the required binding size for this buffer
@@ -61942,7 +62486,7 @@ index ff467be6ea..dfc0193acc 100644
                              match shader_binding_sizes.entry(res.bind) {
                                  Entry::Occupied(e) => {
                                      *e.into_mut() = size.max(*e.get());
-@@ -1192,7 +1384,7 @@ impl Interface {
+@@ -1192,7 +1411,7 @@ impl Interface {
                              break 'err Err(BindingError::Missing);
                          };
  
@@ -61951,7 +62495,7 @@ index ff467be6ea..dfc0193acc 100644
                              entry_point
                                  .sampling_pairs
                                  .iter()
-@@ -1201,13 +1393,58 @@ impl Interface {
+@@ -1201,13 +1420,58 @@ impl Interface {
                              Ok(ty) => ty,
                              Err(error) => break 'err Err(error),
                          };
@@ -62014,7 +62558,7 @@ index ff467be6ea..dfc0193acc 100644
                              }
                              indexmap::map::Entry::Vacant(e) => {
                                  e.insert(BindGroupLayoutEntry {
-@@ -1262,6 +1499,7 @@ impl Interface {
+@@ -1262,6 +1526,7 @@ impl Interface {
                      }
                      (true, wgt::TextureSampleType::Sint) => Some(FilteringError::Integer),
                      (true, wgt::TextureSampleType::Uint) => Some(FilteringError::Integer),
@@ -62022,7 +62566,7 @@ index ff467be6ea..dfc0193acc 100644
                      _ => None,
                  };
  
-@@ -1277,6 +1515,7 @@ impl Interface {
+@@ -1277,6 +1542,7 @@ impl Interface {
  
          // check workgroup size limits
          if shader_stage.to_naga().compute_like() {
@@ -62030,7 +62574,7 @@ index ff467be6ea..dfc0193acc 100644
              let (
                  max_workgroup_size_limits,
                  max_workgroup_size_total,
-@@ -1316,26 +1555,21 @@ impl Interface {
+@@ -1316,26 +1582,21 @@ impl Interface {
                  _ => unreachable!(),
              };
  
@@ -62061,7 +62605,7 @@ index ff467be6ea..dfc0193acc 100644
                      total: total_invocations,
                      per_dimension_limits: max_workgroup_size_limits,
                      total_limit: max_workgroup_size_total,
-@@ -1419,6 +1653,7 @@ impl Interface {
+@@ -1419,6 +1680,7 @@ impl Interface {
                      has_draw_id = true;
                  }
                  Varying::BuiltIn(_) => {}
@@ -62069,7 +62613,7 @@ index ff467be6ea..dfc0193acc 100644
              }
          }
  
-@@ -1437,7 +1672,20 @@ impl Interface {
+@@ -1437,7 +1699,20 @@ impl Interface {
                      None
                  };
  
@@ -62091,7 +62635,7 @@ index ff467be6ea..dfc0193acc 100644
  
                  for deduction in deductions.clone() {
                      // NOTE: Deductions, in the current version of the spec. we implement, do not
-@@ -1465,7 +1713,7 @@ impl Interface {
+@@ -1465,7 +1740,7 @@ impl Interface {
                              }
                              num_user_defined_outputs += 1;
                          }
@@ -62100,7 +62644,7 @@ index ff467be6ea..dfc0193acc 100644
                      };
  
                      if let Some(
-@@ -1509,7 +1757,7 @@ impl Interface {
+@@ -1509,7 +1784,7 @@ impl Interface {
                      self.limits.max_inter_stage_shader_variables;
  
                  let deductions = entry_point.inputs.iter().filter_map(|output| match output {
@@ -62109,7 +62653,7 @@ index ff467be6ea..dfc0193acc 100644
                      Varying::BuiltIn(builtin) => {
                          MaxFragmentShaderInputDeduction::from_inter_stage_builtin(*builtin).or_else(
                              || {
-@@ -1548,7 +1796,7 @@ impl Interface {
+@@ -1548,7 +1823,7 @@ impl Interface {
                              }
                              num_user_defined_inputs += 1;
                          }
@@ -62118,7 +62662,7 @@ index ff467be6ea..dfc0193acc 100644
                      };
                  }
  
-@@ -1654,13 +1902,18 @@ impl Interface {
+@@ -1654,13 +1929,18 @@ impl Interface {
              .iter()
              .filter_map(|output| match *output {
                  Varying::Local { location, ref iv } => Some((location, iv.clone())),
@@ -62138,7 +62682,7 @@ index ff467be6ea..dfc0193acc 100644
              primitive_index: if shader_stage.to_naga() == naga::ShaderStage::Mesh {
                  Some(this_stage_primitive_index)
              } else {
-@@ -1679,6 +1932,57 @@ impl Interface {
+@@ -1679,6 +1959,57 @@ impl Interface {
              .ok_or(StageError::MissingEntryPoint(pair.1))
              .map(|ep| ep.dual_source_blending)
      }
@@ -62196,7 +62740,7 @@ index ff467be6ea..dfc0193acc 100644
  }
  
  /// Validate a list of color attachment formats against `maxColorAttachmentBytesPerSample`.
-@@ -1746,3 +2050,32 @@ impl ShaderStageForValidation {
+@@ -1746,3 +2077,32 @@ impl ShaderStageForValidation {
          }
      }
  }
@@ -63345,4 +63889,345 @@ index 0000000000..b5d44f94da
 +            .map_err(Error::InvalidControlFlowBehavior)?;
 +    }
 +    Ok(())
++}
+diff --git a/naga/src/valid/immediates.rs b/naga/src/valid/immediates.rs
+new file mode 100644
+index 0000000000..58eb15edd0
+--- /dev/null
++++ b/naga/src/valid/immediates.rs
+@@ -0,0 +1,335 @@
++use core::{
++    fmt::{self, Debug},
++    ops,
++};
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
++#[error("Immediate size {0} overflows the bitmask")]
++pub struct ImmediateSlotsOverflowError(pub u64);
++
++/// A bitmask, tracking which 4-byte slots have been written via `set_immediates`.
++/// Bit N corresponds to bytes [N*4 .. N*4+4).
++#[derive(Clone, Copy, Default, PartialEq, Eq)]
++pub struct ImmediateSlots(u64);
++
++#[derive(Clone, Copy, Debug)]
++pub enum ImmediateUsage {
++    Valid { slots: ImmediateSlots, size: u32 },
++    // Used when a shader's immediate data type exceeds the maximum of 256 bytes and cannot
++    // be represented in the `ImmediateSlots` bitmask.
++    Invalid { size: u32 },
++}
++
++impl Default for ImmediateUsage {
++    fn default() -> Self {
++        ImmediateUsage::Valid {
++            slots: ImmediateSlots::default(),
++            size: 0,
++        }
++    }
++}
++
++impl ImmediateUsage {
++    pub const fn size(&self) -> u32 {
++        match *self {
++            ImmediateUsage::Valid { size, .. } => size,
++            ImmediateUsage::Invalid { size } => size,
++        }
++    }
++
++    pub const fn slots(&self) -> ImmediateSlots {
++        match *self {
++            ImmediateUsage::Valid { slots, .. } => slots,
++            ImmediateUsage::Invalid { .. } => ImmediateSlots::from_raw(u64::MAX),
++        }
++    }
++
++    pub fn from_type(
++        ty: &crate::TypeInner,
++        types: &crate::UniqueArena<crate::Type>,
++        gctx: crate::proc::GlobalCtx,
++    ) -> Self {
++        let size = ty.size(gctx);
++        ImmediateSlots::from_type(ty, types, gctx)
++            .map(|slots| Self::Valid { slots, size })
++            .unwrap_or(Self::Invalid { size })
++    }
++
++    pub fn merge(&self, other: &ImmediateUsage) -> Self {
++        let size = self.size().max(other.size());
++        match (*self, *other) {
++            (
++                ImmediateUsage::Valid { slots, .. },
++                ImmediateUsage::Valid {
++                    slots: other_slots, ..
++                },
++            ) => Self::Valid {
++                slots: slots | other_slots,
++                size,
++            },
++            _ => Self::Invalid { size },
++        }
++    }
++}
++
++impl ImmediateSlots {
++    pub const fn from_raw(raw: u64) -> Self {
++        Self(raw)
++    }
++
++    /// Compute the bitmask for a byte range [offset .. offset + size_bytes).
++    pub const fn from_range(
++        offset: u32,
++        size_bytes: u32,
++    ) -> Result<Self, ImmediateSlotsOverflowError> {
++        let Some(end) = offset.checked_add(size_bytes) else {
++            return Err(ImmediateSlotsOverflowError(
++                offset as u64 + size_bytes as u64,
++            ));
++        };
++        if end > u64::BITS * 4 {
++            return Err(ImmediateSlotsOverflowError(end as u64));
++        }
++        if size_bytes == 0 {
++            return Ok(Self(0));
++        }
++        let lo = offset / 4;
++        let hi = (offset + size_bytes).div_ceil(4);
++        Ok(Self(u64::MAX << lo & u64::MAX >> (64 - hi)))
++    }
++
++    /// Compute the slots occupied by a type,
++    /// excluding padding between matrix columns or struct members.
++    pub fn from_type(
++        ty: &crate::TypeInner,
++        types: &crate::UniqueArena<crate::Type>,
++        gctx: crate::proc::GlobalCtx,
++    ) -> Result<Self, ImmediateSlotsOverflowError> {
++        fn from_type_recursive(
++            ty: &crate::TypeInner,
++            offset: u32,
++            types: &crate::UniqueArena<crate::Type>,
++            gctx: crate::proc::GlobalCtx,
++        ) -> Result<ImmediateSlots, ImmediateSlotsOverflowError> {
++            // <https://www.w3.org/TR/WGSL/#accessible-bytes>
++            match *ty {
++                crate::TypeInner::Matrix {
++                    columns,
++                    rows,
++                    scalar,
++                } => {
++                    let mut slots = ImmediateSlots::default();
++                    let stride = crate::proc::Alignment::from(rows) * u32::from(scalar.width);
++                    for col in 0..u32::from(columns) {
++                        slots |= ImmediateSlots::from_range(
++                            offset + col * stride,
++                            u32::from(rows) * u32::from(scalar.width),
++                        )?;
++                    }
++                    Ok(slots)
++                }
++                crate::TypeInner::Struct { ref members, .. } => {
++                    let mut slots = ImmediateSlots::default();
++                    for member in members {
++                        let member_ty = &types[member.ty].inner;
++                        slots |=
++                            from_type_recursive(member_ty, offset + member.offset, types, gctx)?;
++                    }
++                    Ok(slots)
++                }
++                _ => ImmediateSlots::from_range(offset, ty.size(gctx)),
++            }
++        }
++        from_type_recursive(ty, 0, types, gctx)
++    }
++
++    /// Returns true if `self` contains all bits in `other`.
++    pub const fn contains(self, other: Self) -> bool {
++        other.0 & !self.0 == 0
++    }
++
++    /// Returns the bits in `self` that are not set in `other`.
++    pub const fn difference(self, other: Self) -> Self {
++        Self(self.0 & !other.0)
++    }
++}
++
++impl ops::BitOrAssign for ImmediateSlots {
++    fn bitor_assign(&mut self, rhs: Self) {
++        self.0 |= rhs.0;
++    }
++}
++
++impl ops::BitOr for ImmediateSlots {
++    type Output = Self;
++    fn bitor(self, rhs: Self) -> Self {
++        Self(self.0 | rhs.0)
++    }
++}
++
++impl fmt::Display for ImmediateSlots {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        if self.0 == 0 {
++            return write!(f, "(none)");
++        }
++        let mut first = true;
++        let mut bit = 0u32;
++        while bit < 64 {
++            if self.0 & (1u64 << bit) != 0 {
++                let start = bit * 4;
++                while bit < 64 && self.0 & (1u64 << bit) != 0 {
++                    bit += 1;
++                }
++                let end = bit * 4;
++                if !first {
++                    write!(f, ", ")?;
++                }
++                write!(f, "{start}..{end}")?;
++                first = false;
++            } else {
++                bit += 1;
++            }
++        }
++        Ok(())
++    }
++}
++
++impl Debug for ImmediateSlots {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        write!(f, "{self}")
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use crate::valid::ImmediateSlotsOverflowError;
++
++    use super::ImmediateSlots;
++
++    #[test]
++    fn range_single() {
++        assert_eq!(
++            ImmediateSlots::from_range(0, 4).unwrap(),
++            ImmediateSlots::from_raw(0b1)
++        );
++        assert_eq!(
++            ImmediateSlots::from_range(4, 4).unwrap(),
++            ImmediateSlots::from_raw(0b10)
++        );
++        assert_eq!(
++            ImmediateSlots::from_range(8, 4).unwrap(),
++            ImmediateSlots::from_raw(0b100)
++        );
++    }
++
++    #[test]
++    fn range_vec4() {
++        assert_eq!(
++            ImmediateSlots::from_range(0, 16).unwrap(),
++            ImmediateSlots::from_raw(0b1111)
++        );
++        assert_eq!(
++            ImmediateSlots::from_range(16, 16).unwrap(),
++            ImmediateSlots::from_raw(0b1111_0000)
++        );
++    }
++
++    #[test]
++    fn range_full_256() {
++        assert_eq!(
++            ImmediateSlots::from_range(0, 256).unwrap(),
++            ImmediateSlots::from_raw(u64::MAX)
++        );
++    }
++
++    #[test]
++    fn range_overflow() {
++        assert_eq!(
++            ImmediateSlots::from_range(0, 257),
++            Err(ImmediateSlotsOverflowError(257))
++        );
++    }
++
++    #[test]
++    fn from_type_overflow() {
++        let module = crate::front::wgsl::parse_str(
++            "struct S { \
++            e64: mat4x4<f32>, \
++            e128: mat4x4<f32>, \
++            e192: mat4x4<f32>, \
++            e256: mat4x4<f32>, \
++            e260: f32\
++            }",
++        )
++        .unwrap();
++        let struct_ty = (module.types.iter().map(|ty| ty.1))
++            .find(|ty| ty.name.as_deref() == Some("S"))
++            .unwrap();
++        let slots = ImmediateSlots::from_type(&struct_ty.inner, &module.types, module.to_ctx());
++        assert_eq!(slots, Err(ImmediateSlotsOverflowError(260)));
++    }
++
++    #[test]
++    fn from_type_excludes_struct_padding() {
++        let module = crate::front::wgsl::parse_str("struct S { a: f32, b: vec4<f32> }").unwrap();
++        let struct_ty = (module.types.iter().map(|ty| ty.1))
++            .find(|ty| ty.name.as_deref() == Some("S"))
++            .unwrap();
++        let slots =
++            ImmediateSlots::from_type(&struct_ty.inner, &module.types, module.to_ctx()).unwrap();
++        assert_eq!(slots, ImmediateSlots::from_raw(0b1111_0001));
++    }
++
++    #[test]
++    fn from_type_excludes_matrix_padding() {
++        let module = crate::front::wgsl::parse_str("struct S { mat: mat3x3<f32> }").unwrap();
++        let struct_ty = (module.types.iter().map(|ty| ty.1))
++            .find(|ty| ty.name.as_deref() == Some("S"))
++            .unwrap();
++        let slots =
++            ImmediateSlots::from_type(&struct_ty.inner, &module.types, module.to_ctx()).unwrap();
++        assert_eq!(slots, ImmediateSlots::from_raw(0b0111_0111_0111));
++
++        let module =
++            crate::front::wgsl::parse_str("struct S { f: f32, mat: mat2x2<f32> }").unwrap();
++        let struct_ty = (module.types.iter().map(|ty| ty.1))
++            .find(|ty| ty.name.as_deref() == Some("S"))
++            .unwrap();
++        let slots =
++            ImmediateSlots::from_type(&struct_ty.inner, &module.types, module.to_ctx()).unwrap();
++        assert_eq!(slots, ImmediateSlots::from_raw(0b11_11_01));
++    }
++
++    #[test]
++    fn range_unaligned() {
++        assert_eq!(
++            ImmediateSlots::from_range(0, 3).unwrap(),
++            ImmediateSlots::from_raw(0b1)
++        );
++        assert_eq!(
++            ImmediateSlots::from_range(0, 5).unwrap(),
++            ImmediateSlots::from_raw(0b11)
++        );
++    }
++
++    #[test]
++    fn contains() {
++        let required = ImmediateSlots::from_raw(0b1111_0001);
++        let mut set = ImmediateSlots::default();
++        assert!(!set.contains(required));
++        set |= ImmediateSlots::from_range(0, 4).unwrap();
++        assert!(!set.contains(required));
++        set |= ImmediateSlots::from_range(16, 16).unwrap();
++        assert!(set.contains(required));
++    }
++
++    #[test]
++    fn difference() {
++        let required = ImmediateSlots::from_raw(0b1111_0001);
++        let set = ImmediateSlots::from_range(0, 4).unwrap();
++        assert_eq!(
++            required.difference(set),
++            ImmediateSlots::from_raw(0b1111_0000)
++        );
++    }
 +}
