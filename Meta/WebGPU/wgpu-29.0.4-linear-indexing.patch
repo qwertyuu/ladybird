@@ -1689,7 +1689,7 @@ index 3eaa14e69f..14a4e9b1ae 100644
      const fn to_msl(self) -> &'static str {
          match self {
 diff --git a/naga/src/back/pipeline_constants.rs b/naga/src/back/pipeline_constants.rs
-index 6e86ee360e..6e69e063b5 100644
+index 6e86ee360e..4870592da3 100644
 --- a/naga/src/back/pipeline_constants.rs
 +++ b/naga/src/back/pipeline_constants.rs
 @@ -5,7 +5,7 @@ use alloc::{
@@ -1890,7 +1890,7 @@ index 6e86ee360e..6e69e063b5 100644
  fn revalidate(
      module: Module,
  ) -> Result<(Cow<'static, Module>, Cow<'static, ModuleInfo>), PipelineConstantError> {
-@@ -418,6 +586,23 @@ fn process_function(
+@@ -418,6 +586,48 @@ fn process_function(
      layouter: &mut crate::proc::Layouter,
      function: &mut Function,
  ) -> Result<(), ConstantEvaluatorError> {
@@ -1911,10 +1911,35 @@ index 6e86ee360e..6e69e063b5 100644
 +    collect_emitted_expressions(&function.body, &mut live_expressions);
 +    skipped_expressions.retain(|handle| !live_expressions.contains(handle));
 +
++    // Local `let` initializers that are emitted at run time may be plain
++    // literals in the IR. Preserve their non-constant status through override
++    // substitution so sibling override expressions are not evaluated early.
++    let runtime_seeds: HashSet<_> = function
++        .named_expressions
++        .keys()
++        .filter(|handle| {
++            matches!(
++                function.expressions[**handle],
++                Expression::Literal(_) | Expression::ZeroValue(_)
++            )
++        })
++        .copied()
++        .collect();
++    let original_expression_kinds =
++        crate::proc::ExpressionKindTracker::from_arena_with_runtime_expressions(
++            &function.expressions,
++            |handle| runtime_seeds.contains(&handle),
++        );
++    let runtime_expressions: HashSet<_> = function
++        .expressions
++        .iter()
++        .filter_map(|(handle, _)| original_expression_kinds.is_runtime(handle).then_some(handle))
++        .collect();
++
      // A map from original local expression handles to
      // handles in the new, local expression arena.
      let mut adjusted_local_expressions = HandleVec::with_capacity(function.expressions.len());
-@@ -447,6 +632,15 @@ fn process_function(
+@@ -447,11 +657,26 @@ fn process_function(
      );
  
      for (old_h, mut expr, span) in expressions.drain() {
@@ -1930,7 +1955,19 @@ index 6e86ee360e..6e69e063b5 100644
          if let Expression::Override(h) = expr {
              expr = Expression::Constant(override_map[h]);
          }
-@@ -470,14 +664,203 @@ fn process_function(
+         adjust_expr(&adjusted_local_expressions, &mut expr);
+-        let h = evaluator.try_eval_and_append(expr, span)?;
++        let h = if runtime_expressions.contains(&old_h)
++            && matches!(&expr, Expression::Binary { .. } | Expression::Math { .. })
++        {
++            evaluator.append_runtime_expression(expr, span)
++        } else {
++            evaluator.try_eval_and_append(expr, span)?
++        };
+         adjusted_local_expressions.insert(old_h, h);
+     }
+ 
+@@ -470,14 +695,203 @@ fn process_function(
      // rebuild it from scratch.
      let named_expressions = mem::take(&mut function.named_expressions);
      for (expr_h, name) in named_expressions {
@@ -2137,7 +2174,7 @@ index 6e86ee360e..6e69e063b5 100644
  /// Replace every expression handle in `expr` with its counterpart
  /// given by `new_pos`.
  fn adjust_expr(new_pos: &HandleVec<Expression, Handle<Expression>>, expr: &mut Expression) {
-@@ -656,9 +1039,31 @@ fn adjust_expr(new_pos: &HandleVec<Expression, Handle<Expression>>, expr: &mut E
+@@ -656,9 +1070,31 @@ fn adjust_expr(new_pos: &HandleVec<Expression, Handle<Expression>>, expr: &mut E
          } => {
              adjust(expr);
          }
@@ -2169,7 +2206,7 @@ index 6e86ee360e..6e69e063b5 100644
          Expression::RayQueryGetIntersection {
              ref mut query,
              committed: _,
-@@ -728,6 +1133,10 @@ fn adjust_stmt(new_pos: &HandleVec<Expression, Handle<Expression>>, stmt: &mut S
+@@ -728,6 +1164,10 @@ fn adjust_stmt(new_pos: &HandleVec<Expression, Handle<Expression>>, stmt: &mut S
          Statement::Block(ref mut block) => {
              adjust_block(new_pos, block);
          }
@@ -2180,7 +2217,31 @@ index 6e86ee360e..6e69e063b5 100644
          Statement::If {
              ref mut condition,
              ref mut accept,
-@@ -972,6 +1381,19 @@ fn filter_emits_in_block(block: &mut Block, expressions: &Arena<Expression>) {
+@@ -946,13 +1386,22 @@ fn adjust_stmt(new_pos: &HandleVec<Expression, Handle<Expression>>, stmt: &mut S
+ /// [`needs_pre_emit`]: Expression::needs_pre_emit
+ /// [`Override`]: Expression::Override
+ fn filter_emits_in_block(block: &mut Block, expressions: &Arena<Expression>) {
++    let mut emitted = HashSet::new();
++    filter_emits_in_block_with_seen(block, expressions, &mut emitted);
++}
++
++fn filter_emits_in_block_with_seen(
++    block: &mut Block,
++    expressions: &Arena<Expression>,
++    emitted: &mut HashSet<Handle<Expression>>,
++) {
+     let original = mem::replace(block, Block::with_capacity(block.len()));
+     for (stmt, span) in original.span_into_iter() {
+         match stmt {
+             Statement::Emit(range) => {
+                 let mut current = None;
+                 for expr_h in range {
+-                    if expressions[expr_h].needs_pre_emit() {
++                    if expressions[expr_h].needs_pre_emit() || !emitted.insert(expr_h) {
+                         if let Some((first, last)) = current {
+                             block.push(Statement::Emit(Range::new_from_bounds(first, last)), span);
+                         }
+@@ -972,6 +1421,19 @@ fn filter_emits_in_block(block: &mut Block, expressions: &Arena<Expression>) {
                  filter_emits_in_block(&mut child, expressions);
                  block.push(Statement::Block(child), span);
              }
@@ -8830,7 +8891,7 @@ index f8408695e7..184b793c04 100644
          }
      }
 diff --git a/naga/src/front/wgsl/lower/mod.rs b/naga/src/front/wgsl/lower/mod.rs
-index e7fb73e875..d61b690736 100644
+index e7fb73e875..9beb014a6f 100644
 --- a/naga/src/front/wgsl/lower/mod.rs
 +++ b/naga/src/front/wgsl/lower/mod.rs
 @@ -3,15 +3,18 @@ use alloc::{
@@ -9612,7 +9673,41 @@ index e7fb73e875..d61b690736 100644
              ast::Expression::Literal(literal) => {
                  let literal = match literal {
                      ast::Literal::Number(Number::F16(f)) => ir::Literal::F16(f),
-@@ -2649,13 +3247,23 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2558,6 +3156,33 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+             op == crate::BinaryOperator::LogicalAnd || op == crate::BinaryOperator::LogicalOr
+         );
+ 
++        // A constant LHS can short-circuit even when the expression appears in
++        // a runtime function. Do this before lowering the RHS, whose constant
++        // evaluation may itself fail (for example, a guarded division by zero).
++        let left_val: Option<bool> = ctx.get_const_val(left).ok();
++        if ctx.is_runtime()
++            && left_val.is_some_and(|left_val| {
++                op == crate::BinaryOperator::LogicalAnd && !left_val
++                    || op == crate::BinaryOperator::LogicalOr && left_val
++            })
++        {
++            self.validate_short_circuited_type_arguments(right, ctx)?;
++            if matches!(
++                ctx.ast_expressions[right],
++                ast::Expression::Ident(_) | ast::Expression::Literal(_)
++            ) {
++                let right = self.expression_for_abstract(right, ctx)?;
++                ctx.grow_types(right)?;
++                if !matches!(
++                    resolve_inner!(ctx, right),
++                    &crate::TypeInner::Scalar(crate::Scalar::BOOL)
++                ) {
++                    return Ok(Typed::Plain(crate::Expression::Binary { op, left, right }));
++                }
++            }
++            return Ok(Typed::Plain(ctx.get(left).clone()));
++        }
++
+         if ctx.is_runtime() {
+             // To simulate short-circuiting behavior, we want to generate IR
+             // like the following for `&&`. For `||`, the condition is `!_lhs`
+@@ -2649,13 +3274,23 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                  op == crate::BinaryOperator::LogicalAnd && !left_val
                      || op == crate::BinaryOperator::LogicalOr && left_val
              }) {
@@ -9643,7 +9738,7 @@ index e7fb73e875..d61b690736 100644
  
                  Ok(Typed::Plain(ctx.get(left).clone()))
              } else {
-@@ -2672,6 +3280,43 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2672,6 +3307,43 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          }
      }
  
@@ -9687,7 +9782,7 @@ index e7fb73e875..d61b690736 100644
      fn type_expression(
          &mut self,
          expr: Handle<ast::Expression<'source>>,
-@@ -2710,6 +3355,13 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2710,6 +3382,13 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
          };
  
@@ -9701,7 +9796,7 @@ index e7fb73e875..d61b690736 100644
          let mut tl = TemplateListIter::new(ident_span, template_list);
  
          if let Some(global) = ctx.globals.get(ident) {
-@@ -2823,6 +3475,21 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2823,6 +3502,21 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
  
                          ir::TypeInner::Array { base, size, stride }
                      }
@@ -9723,7 +9818,7 @@ index e7fb73e875..d61b690736 100644
                      conv::TypeGenerator::Atomic => {
                          let (scalar, _) = tl.scalar_ty(self, ctx)?;
                          ir::TypeInner::Atomic(scalar)
-@@ -3007,9 +3674,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3007,9 +3701,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
          } else if let Some((axis, ctrl)) = conv::map_derivative(function_name) {
              let mut args = ctx.prepare_args(arguments, 1, function_span);
@@ -9753,7 +9848,7 @@ index e7fb73e875..d61b690736 100644
              (
                  ir::Expression::Derivative { axis, ctrl, expr },
                  MustUse::Yes,
-@@ -3040,34 +3726,89 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3040,34 +3753,89 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                  .map(|result| (result, MustUse::No)));
          } else {
              match function_name {
@@ -9860,7 +9955,7 @@ index e7fb73e875..d61b690736 100644
                  }
                  "coopLoad" | "coopLoadT" => {
                      let row_major = function_name.ends_with("T");
-@@ -3193,6 +3934,47 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3193,6 +3961,47 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
  
                      (ir::Expression::ArrayLength(expr), MustUse::Yes)
                  }
@@ -9908,7 +10003,7 @@ index e7fb73e875..d61b690736 100644
                  "atomicLoad" => {
                      let mut args = ctx.prepare_args(arguments, 1, function_span);
                      let (pointer, _scalar) = self.atomic_pointer(args.next()?, ctx)?;
-@@ -4023,6 +4805,29 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4023,6 +4832,29 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              lowered_arguments.push(lowered);
          }
  
@@ -9938,7 +10033,7 @@ index e7fb73e875..d61b690736 100644
          let fun_overloads = fun.overloads();
          let rule = self.resolve_overloads(span, fun, fun_overloads, &lowered_arguments, ctx)?;
          self.apply_automatic_conversions_for_call(&rule, &mut lowered_arguments, ctx)?;
-@@ -4344,6 +5149,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4344,6 +5176,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          let image;
          let image_span;
          let gather;
@@ -9946,7 +10041,7 @@ index e7fb73e875..d61b690736 100644
          match fun {
              Texture::Gather => {
                  let image_or_component = args.next()?;
-@@ -4359,6 +5165,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4359,6 +5192,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                          image = lowered_image_or_component;
                          image_span = image_or_component_span;
                          gather = Some(ir::SwizzleComponent::X);
@@ -9954,7 +10049,7 @@ index e7fb73e875..d61b690736 100644
                      }
                      _ => {
                          (image, image_span) = get_image_and_span(self, &mut args, ctx)?;
-@@ -4367,17 +5174,20 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4367,17 +5201,20 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                              image_or_component_span,
                              span,
                          )?);
@@ -9975,7 +10070,7 @@ index e7fb73e875..d61b690736 100644
              }
          };
  
-@@ -4387,6 +5197,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4387,6 +5224,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          let clamp_to_edge = matches!(fun, Texture::SampleBaseClampToEdge);
  
          let (class, arrayed) = ctx.image_data(image, image_span)?;
@@ -9985,7 +10080,7 @@ index e7fb73e875..d61b690736 100644
          let array_index = arrayed
              .then(|| self.expression(args.next()?, ctx))
              .transpose()?;
-@@ -4411,6 +5224,22 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4411,6 +5251,22 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
              Texture::SampleBias => {
                  let bias = self.expression_with_leaf_scalar(args.next()?, ir::Scalar::F32, ctx)?;
@@ -10008,7 +10103,7 @@ index e7fb73e875..d61b690736 100644
                  level = ir::SampleLevel::Bias(bias);
                  depth_ref = None;
              }
-@@ -4525,7 +5354,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4525,7 +5381,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          let mode = if let Sg::BroadcastFirst = mode {
              ir::GatherMode::BroadcastFirst
          } else {
@@ -12788,10 +12883,46 @@ index f63ebf3ae7..7fd440ae49 100644
      ///
      /// Naga IR does not have "phi" instructions. If you need to use
 diff --git a/naga/src/proc/constant_evaluator.rs b/naga/src/proc/constant_evaluator.rs
-index f14d7026f4..1818beea22 100644
+index f14d7026f4..4ae881a3a4 100644
 --- a/naga/src/proc/constant_evaluator.rs
 +++ b/naga/src/proc/constant_evaluator.rs
-@@ -796,7 +796,7 @@ impl ExpressionKindTracker {
+@@ -734,6 +734,10 @@ impl ExpressionKindTracker {
+         matches!(self.type_of(h), ExpressionKind::Const)
+     }
+ 
++    pub fn is_runtime(&self, h: Handle<Expression>) -> bool {
++        matches!(self.type_of(h), ExpressionKind::Runtime)
++    }
++
+     pub fn is_const_or_override(&self, h: Handle<Expression>) -> bool {
+         matches!(
+             self.type_of(h),
+@@ -757,6 +761,24 @@ impl ExpressionKindTracker {
+         tracker
+     }
+ 
++    pub fn from_arena_with_runtime_expressions(
++        arena: &Arena<Expression>,
++        is_runtime_expression: impl Fn(Handle<Expression>) -> bool,
++    ) -> Self {
++        let mut tracker = Self {
++            inner: HandleVec::with_capacity(arena.len()),
++        };
++        for (handle, expr) in arena.iter() {
++            let kind = if is_runtime_expression(handle) {
++                ExpressionKind::Runtime
++            } else {
++                tracker.type_of_with_expr(expr)
++            };
++            tracker.inner.insert(handle, kind);
++        }
++        tracker
++    }
++
+     fn type_of_with_expr(&self, expr: &Expression) -> ExpressionKind {
+         match *expr {
+             Expression::Literal(_) | Expression::ZeroValue(_) | Expression::Constant(_) => {
+@@ -796,7 +818,7 @@ impl ExpressionKindTracker {
                      arg3.map(|arg| self.type_of(arg))
                          .unwrap_or(ExpressionKind::Const),
                  ),
@@ -12800,7 +12931,7 @@ index f14d7026f4..1818beea22 100644
              Expression::Select {
                  condition,
                  accept,
-@@ -807,6 +807,10 @@ impl ExpressionKindTracker {
+@@ -807,6 +829,10 @@ impl ExpressionKindTracker {
                  .max(self.type_of(reject)),
              Expression::Relational { argument, .. } => self.type_of(argument),
              Expression::ArrayLength(expr) => self.type_of(expr),
@@ -12811,7 +12942,7 @@ index f14d7026f4..1818beea22 100644
              _ => ExpressionKind::Runtime,
          }
      }
-@@ -851,6 +855,8 @@ pub enum ConstantEvaluatorError {
+@@ -851,6 +877,8 @@ pub enum ConstantEvaluatorError {
      InvalidAccessIndexTy,
      #[error("Constants don't support array length expressions")]
      ArrayLength,
@@ -12820,7 +12951,22 @@ index f14d7026f4..1818beea22 100644
      #[error("Cannot cast scalar components of expression `{from}` to type `{to}`")]
      InvalidCastArg { from: String, to: String },
      #[error("Cannot apply the unary op to the argument")]
-@@ -1202,6 +1208,7 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1167,6 +1195,14 @@ impl<'a> ConstantEvaluator<'a> {
+         }
+     }
+ 
++    pub fn append_runtime_expression(
++        &mut self,
++        expr: Expression,
++        span: Span,
++    ) -> Handle<Expression> {
++        self.append_expr(expr, span, ExpressionKind::Runtime)
++    }
++
+     /// Is the [`Self::expressions`] arena the global module expression arena?
+     const fn is_global_arena(&self) -> bool {
+         matches!(
+@@ -1202,6 +1238,7 @@ impl<'a> ConstantEvaluator<'a> {
                  Ok(self.constants[c].init)
              }
              Expression::Override(_) => Err(ConstantEvaluatorError::Override),
@@ -12828,16 +12974,54 @@ index f14d7026f4..1818beea22 100644
              Expression::Literal(_) | Expression::ZeroValue(_) | Expression::Constant(_) => {
                  self.register_evaluated_expr(expr.clone(), span)
              }
-@@ -1247,6 +1254,22 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1246,7 +1283,60 @@ impl<'a> ConstantEvaluator<'a> {
+                 self.unary_op(op, expr, span)
              }
              Expression::Binary { left, right, op } => {
++                if matches!(op, BinaryOperator::And | BinaryOperator::InclusiveOr) {
++                    let left_ty = self.resolve_type(left).ok();
++                    let right_ty = self.resolve_type(right).ok();
++                    let is_bool_scalar = |ty: &crate::proc::TypeResolution| {
++                        matches!(
++                            ty.inner_with(self.types),
++                            TypeInner::Scalar(crate::Scalar::BOOL)
++                        )
++                    };
++                    let is_bool_vector = |ty: &crate::proc::TypeResolution| {
++                        matches!(
++                            ty.inner_with(self.types),
++                            TypeInner::Vector {
++                                scalar: crate::Scalar::BOOL,
++                                ..
++                            }
++                        )
++                    };
++                    if matches!((&left_ty, &right_ty), (Some(a), Some(b))
++                        if (is_bool_scalar(a) && is_bool_vector(b))
++                            || (is_bool_vector(a) && is_bool_scalar(b)))
++                    {
++                        return Err(ConstantEvaluatorError::InvalidBinaryOpArgs);
++                    }
++                }
                  let left = self.check_and_get(left)?;
 +                if let Expression::Literal(Literal::Bool(value)) = &self.expressions[left] {
 +                    if (op == BinaryOperator::LogicalAnd && !value)
 +                        || (op == BinaryOperator::LogicalOr && *value)
 +                    {
-+                        let right_has_invalid_type =
-+                            self.resolve_type(right).ok().is_some_and(|ty| {
++                        let right_is_scalar_comparison = matches!(
++                            self.expressions[right],
++                            Expression::Binary {
++                                op: BinaryOperator::Equal
++                                    | BinaryOperator::NotEqual
++                                    | BinaryOperator::Less
++                                    | BinaryOperator::LessEqual
++                                    | BinaryOperator::Greater
++                                    | BinaryOperator::GreaterEqual,
++                                ..
++                            }
++                        );
++                        let right_has_invalid_type = !right_is_scalar_comparison
++                            && self.resolve_type(right).ok().is_some_and(|ty| {
 +                                !matches!(
 +                                    ty.inner_with(self.types),
 +                                    TypeInner::Scalar(crate::Scalar::BOOL)
@@ -12851,7 +13035,7 @@ index f14d7026f4..1818beea22 100644
                  let right = self.check_and_get(right)?;
  
                  self.binary_op(op, left, right, span)
-@@ -1303,6 +1326,10 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1303,6 +1393,10 @@ impl<'a> ConstantEvaluator<'a> {
                      self.array_length(expr, span)
                  }
              },
@@ -12862,7 +13046,7 @@ index f14d7026f4..1818beea22 100644
              Expression::Load { .. } => Err(ConstantEvaluatorError::Load),
              Expression::LocalVariable(_) => Err(ConstantEvaluatorError::LocalVariable),
              Expression::Derivative { .. } => Err(ConstantEvaluatorError::Derivative),
-@@ -1572,15 +1599,45 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1572,15 +1666,45 @@ impl<'a> ConstantEvaluator<'a> {
                  Float::F16([e]) => Ok(Float::F16([e.asinh()])),
              }),
              crate::MathFunction::Acosh => {
@@ -12914,7 +13098,7 @@ index f14d7026f4..1818beea22 100644
                  })
              }
              crate::MathFunction::Radians => {
-@@ -1687,7 +1744,18 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1687,7 +1811,18 @@ impl<'a> ConstantEvaluator<'a> {
              }
              crate::MathFunction::Pow => {
                  component_wise_float!(self, span, [arg, arg1.unwrap()], |e1, e2| {
@@ -12934,7 +13118,7 @@ index f14d7026f4..1818beea22 100644
                  })
              }
  
-@@ -1702,12 +1770,23 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1702,12 +1837,23 @@ impl<'a> ConstantEvaluator<'a> {
                  })
              }
              crate::MathFunction::Fma => {
@@ -12964,7 +13148,7 @@ index f14d7026f4..1818beea22 100644
              }
              crate::MathFunction::Step => {
                  component_wise_float(self, span, [arg, arg1.unwrap()], |x| match x {
-@@ -1733,9 +1812,36 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1733,9 +1879,36 @@ impl<'a> ConstantEvaluator<'a> {
              }
              crate::MathFunction::InverseSqrt => {
                  component_wise_float(self, span, [arg], |e| match e {
@@ -13004,7 +13188,7 @@ index f14d7026f4..1818beea22 100644
                  })
              }
  
-@@ -1776,6 +1882,38 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1776,6 +1949,38 @@ impl<'a> ConstantEvaluator<'a> {
              crate::MathFunction::FirstLeadingBit => {
                  component_wise_concrete_int(self, span, [arg], |ci| Ok(first_leading_bit(ci)))
              }
@@ -13043,7 +13227,7 @@ index f14d7026f4..1818beea22 100644
  
              // vector
              crate::MathFunction::Dot4I8Packed => {
-@@ -1785,6 +1923,62 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1785,6 +1990,62 @@ impl<'a> ConstantEvaluator<'a> {
                  self.packed_dot_product(arg, arg1.unwrap(), span, false)
              }
              crate::MathFunction::Cross => self.cross_product(arg, arg1.unwrap(), span),
@@ -13106,7 +13290,7 @@ index f14d7026f4..1818beea22 100644
              crate::MathFunction::Dot => {
                  // https://www.w3.org/TR/WGSL/#dot-builtin
                  let e1 = self.extract_vec(arg, false)?;
-@@ -1849,6 +2043,7 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1849,6 +2110,7 @@ impl<'a> ConstantEvaluator<'a> {
              crate::MathFunction::Length => {
                  // https://www.w3.org/TR/WGSL/#length-builtin
                  let e1 = self.extract_vec(arg, true)?;
@@ -13114,59 +13298,87 @@ index f14d7026f4..1818beea22 100644
  
                  fn float_length<F>(e: &[F]) -> F
                  where
-@@ -1866,6 +2061,11 @@ impl<'a> ConstantEvaluator<'a> {
-                 let result = match_literal_vector!(match e1 => Literal {
-                     Float => |e1| { float_length(e1) },
-                 })?;
+@@ -1863,99 +2125,1013 @@ impl<'a> ConstantEvaluator<'a> {
+                     }
+                 }
+ 
+-                let result = match_literal_vector!(match e1 => Literal {
+-                    Float => |e1| { float_length(e1) },
+-                })?;
+-                self.register_evaluated_expr(Expression::Literal(result), span)
++                let result = match_literal_vector!(match e1 => Literal {
++                    Float => |e1| { float_length(e1) },
++                })?;
 +                if abstract_float
 +                    && matches!(result, crate::Literal::AbstractFloat(value) if !value.is_finite())
 +                {
 +                    return Err(ConstantEvaluatorError::InvalidMathArgValue("length".into()));
 +                }
-                 self.register_evaluated_expr(Expression::Literal(result), span)
-             }
-             crate::MathFunction::Distance => {
-@@ -1875,6 +2075,7 @@ impl<'a> ConstantEvaluator<'a> {
-                 if e1.len() != e2.len() {
-                     return Err(ConstantEvaluatorError::InvalidMathArg);
-                 }
++                self.register_evaluated_expr(Expression::Literal(result), span)
++            }
++            crate::MathFunction::Distance => {
++                // https://www.w3.org/TR/WGSL/#distance-builtin
++                let e1 = self.extract_vec(arg, true)?;
++                let e2 = self.extract_vec(arg1.unwrap(), true)?;
++                if e1.len() != e2.len() {
++                    return Err(ConstantEvaluatorError::InvalidMathArg);
++                }
 +                let abstract_float = matches!(&e1, LiteralVector::AbstractFloat(_));
- 
-                 fn float_distance<F>(a: &[F], b: &[F]) -> F
-                 where
-@@ -1896,6 +2097,11 @@ impl<'a> ConstantEvaluator<'a> {
-                 let result = match_literal_vector!(match (e1, e2) => Literal {
-                     Float => |e1, e2| { float_distance(e1, e2) },
-                 })?;
++
++                fn float_distance<F>(a: &[F], b: &[F]) -> F
++                where
++                    F: core::ops::Mul<F>,
++                    F: num_traits::Float + iter::Sum + core::ops::Sub,
++                {
++                    if a.len() == 1 {
++                        // Avoids possible overflow in squaring
++                        (a[0] - b[0]).abs()
++                    } else {
++                        a.iter()
++                            .zip(b.iter())
++                            .map(|(&aa, &bb)| aa - bb)
++                            .map(|ei| ei * ei)
++                            .sum::<F>()
++                            .sqrt()
++                    }
++                }
++                let result = match_literal_vector!(match (e1, e2) => Literal {
++                    Float => |e1, e2| { float_distance(e1, e2) },
++                })?;
 +                if abstract_float
 +                    && matches!(result, crate::Literal::AbstractFloat(value) if !value.is_finite())
 +                {
 +                    return Err(ConstantEvaluatorError::InvalidMathArgValue("distance".into()));
 +                }
-                 self.register_evaluated_expr(Expression::Literal(result), span)
-             }
-             crate::MathFunction::Normalize => {
-@@ -1907,8 +2113,15 @@ impl<'a> ConstantEvaluator<'a> {
-                     F: core::ops::Mul<F>,
-                     F: num_traits::Float + iter::Sum,
-                 {
--                    let len = e.iter().map(|&ei| ei * ei).sum::<F>().sqrt();
++                self.register_evaluated_expr(Expression::Literal(result), span)
++            }
++            crate::MathFunction::Normalize => {
++                // https://www.w3.org/TR/WGSL/#normalize-builtin
++                let e1 = self.extract_vec(arg, true)?;
++
++                fn float_normalize<F>(e: &[F]) -> ArrayVec<F, { crate::VectorSize::MAX }>
++                where
++                    F: core::ops::Mul<F>,
++                    F: num_traits::Float + iter::Sum,
++                {
 +                    let len_squared = e.iter().map(|&ei| ei * ei).sum::<F>();
 +                    let len = len_squared.sqrt();
-                     let mut out = ArrayVec::new();
++                    let mut out = ArrayVec::new();
 +                    if !len_squared.is_finite() || len_squared == F::zero() || !len.is_finite() {
 +                        for _ in e {
 +                            out.push(F::nan());
 +                        }
 +                        return out;
 +                    }
-                     for &ei in e {
-                         out.push(ei / len);
-                     }
-@@ -1918,44 +2131,940 @@ impl<'a> ConstantEvaluator<'a> {
-                 let result = match_literal_vector!(match e1 => LiteralVector {
-                     Float => |e1| { float_normalize(e1) },
-                 })?;
++                    for &ei in e {
++                        out.push(ei / len);
++                    }
++                    out
++                }
++
++                let result = match_literal_vector!(match e1 => LiteralVector {
++                    Float => |e1| { float_normalize(e1) },
++                })?;
 +                let result_is_finite = match &result {
 +                    LiteralVector::F16(values) => values.iter().all(|value| value.is_finite()),
 +                    LiteralVector::F32(values) => values.iter().all(|value| value.is_finite()),
@@ -13180,9 +13392,9 @@ index f14d7026f4..1818beea22 100644
 +                        "normalize".into(),
 +                    ));
 +                }
-                 result.register_as_evaluated_expr(self, span)
-             }
- 
++                result.register_as_evaluated_expr(self, span)
++            }
++
 +            crate::MathFunction::Determinant => {
 +                let expr = self.eval_zero_value_and_splat(arg, span)?;
 +                let (ty, components) = match self.expressions[expr] {
@@ -13392,42 +13604,12 @@ index f14d7026f4..1818beea22 100644
 +                )
 +            }
 +
-             // unimplemented
--            crate::MathFunction::Modf
--            | crate::MathFunction::Frexp
--            | crate::MathFunction::Ldexp
--            | crate::MathFunction::Outer
--            | crate::MathFunction::FaceForward
--            | crate::MathFunction::Reflect
--            | crate::MathFunction::Refract
--            | crate::MathFunction::Mix
--            | crate::MathFunction::SmoothStep
++            // unimplemented
 +            crate::MathFunction::Outer
-             | crate::MathFunction::Inverse
--            | crate::MathFunction::Transpose
--            | crate::MathFunction::Determinant
--            | crate::MathFunction::QuantizeToF16
--            | crate::MathFunction::ExtractBits
--            | crate::MathFunction::InsertBits
--            | crate::MathFunction::Pack4x8snorm
--            | crate::MathFunction::Pack4x8unorm
--            | crate::MathFunction::Pack2x16snorm
--            | crate::MathFunction::Pack2x16unorm
--            | crate::MathFunction::Pack2x16float
--            | crate::MathFunction::Pack4xI8
--            | crate::MathFunction::Pack4xU8
--            | crate::MathFunction::Pack4xI8Clamp
--            | crate::MathFunction::Pack4xU8Clamp
--            | crate::MathFunction::Unpack4x8snorm
--            | crate::MathFunction::Unpack4x8unorm
--            | crate::MathFunction::Unpack2x16snorm
--            | crate::MathFunction::Unpack2x16unorm
--            | crate::MathFunction::Unpack2x16float
--            | crate::MathFunction::Unpack4xI8
--            | crate::MathFunction::Unpack4xU8 => Err(ConstantEvaluatorError::NotImplemented(
++            | crate::MathFunction::Inverse
 +            => Err(ConstantEvaluatorError::NotImplemented(
-                 format!("{fun:?} built-in function"),
-             )),
++                format!("{fun:?} built-in function"),
++            )),
 +            crate::MathFunction::Frexp => self.eval_frexp(arg, span),
 +            crate::MathFunction::Ldexp => self.eval_ldexp(arg, arg1.unwrap(), span),
 +            crate::MathFunction::Modf => self.eval_modf(arg, span),
@@ -13516,7 +13698,7 @@ index f14d7026f4..1818beea22 100644
 +            };
 +            fractions.push(self.register_evaluated_expr(Expression::Literal(fraction), span)?);
 +            wholes.push(self.register_evaluated_expr(Expression::Literal(whole), span)?);
-         }
++        }
 +        let fraction = if matches!(self.types[fract_ty].inner, TypeInner::Vector { .. }) {
 +            self.register_evaluated_expr(
 +                Expression::Compose {
@@ -13739,7 +13921,14 @@ index f14d7026f4..1818beea22 100644
 +            let mut result = ArrayVec::new();
 +            for (&i, &n) in incident.iter().zip(normal) {
 +                result.push(i - two * dot * n);
-+            }
+             }
+-            crate::MathFunction::Distance => {
+-                // https://www.w3.org/TR/WGSL/#distance-builtin
+-                let e1 = self.extract_vec(arg, true)?;
+-                let e2 = self.extract_vec(arg1.unwrap(), true)?;
+-                if e1.len() != e2.len() {
+-                    return Err(ConstantEvaluatorError::InvalidMathArg);
+-                }
 +            result
 +        }
 +        let result = match_literal_vector!(match (incident, normal) => LiteralVector {
@@ -13750,7 +13939,23 @@ index f14d7026f4..1818beea22 100644
 +        }
 +        result.register_as_evaluated_expr(self, span)
 +    }
-+
+ 
+-                fn float_distance<F>(a: &[F], b: &[F]) -> F
+-                where
+-                    F: core::ops::Mul<F>,
+-                    F: num_traits::Float + iter::Sum + core::ops::Sub,
+-                {
+-                    if a.len() == 1 {
+-                        // Avoids possible overflow in squaring
+-                        (a[0] - b[0]).abs()
+-                    } else {
+-                        a.iter()
+-                            .zip(b.iter())
+-                            .map(|(&aa, &bb)| aa - bb)
+-                            .map(|ei| ei * ei)
+-                            .sum::<F>()
+-                            .sqrt()
+-                    }
 +    fn eval_refract(
 +        &mut self,
 +        incident: Handle<Expression>,
@@ -13784,9 +13989,16 @@ index f14d7026f4..1818beea22 100644
 +                let mut result = ArrayVec::new();
 +                for _ in incident {
 +                    result.push(P::zero());
-+                }
+                 }
+-                let result = match_literal_vector!(match (e1, e2) => Literal {
+-                    Float => |e1, e2| { float_distance(e1, e2) },
+-                })?;
+-                self.register_evaluated_expr(Expression::Literal(result), span)
 +                return Ok(result);
-+            }
+             }
+-            crate::MathFunction::Normalize => {
+-                // https://www.w3.org/TR/WGSL/#normalize-builtin
+-                let e1 = self.extract_vec(arg, true)?;
 +            let factor = eta * dot + k.sqrt();
 +            if !factor.is_finite() {
 +                return Err(ConstantEvaluatorError::InvalidMathArgValue("refract".into()));
@@ -13826,7 +14038,18 @@ index f14d7026f4..1818beea22 100644
 +        }
 +        result.register_as_evaluated_expr(self, span)
 +    }
-+
+ 
+-                fn float_normalize<F>(e: &[F]) -> ArrayVec<F, { crate::VectorSize::MAX }>
+-                where
+-                    F: core::ops::Mul<F>,
+-                    F: num_traits::Float + iter::Sum,
+-                {
+-                    let len = e.iter().map(|&ei| ei * ei).sum::<F>().sqrt();
+-                    let mut out = ArrayVec::new();
+-                    for &ei in e {
+-                        out.push(ei / len);
+-                    }
+-                    out
 +    fn eval_quantize_to_f16(
 +        &mut self,
 +        arg: Handle<Expression>,
@@ -13931,7 +14154,7 @@ index f14d7026f4..1818beea22 100644
 +                        (bits as u16 as i16) as f32
 +                    };
 +                    Literal::F32((signed / ((1u32 << (width - 1)) - 1) as f32).max(-1.0))
-+                }
+                 }
 +                1 => Literal::F32(bits as f32 / mask as f32),
 +                2 => Literal::F32(f16::from_bits(bits as u16).to_f32()),
 +                _ => unreachable!(),
@@ -13940,7 +14163,12 @@ index f14d7026f4..1818beea22 100644
 +        }
 +        LiteralVector::from_literal_vec(result)?.register_as_evaluated_expr(self, span)
 +    }
-+
+ 
+-                let result = match_literal_vector!(match e1 => LiteralVector {
+-                    Float => |e1| { float_normalize(e1) },
+-                })?;
+-                result.register_as_evaluated_expr(self, span)
+-            }
 +    fn eval_bitfield_insert(
 +        &mut self,
 +        base: Handle<Expression>,
@@ -13992,7 +14220,41 @@ index f14d7026f4..1818beea22 100644
 +        }
 +        LiteralVector::from_literal_vec(result)?.register_as_evaluated_expr(self, span)
 +    }
-+
+ 
+-            // unimplemented
+-            crate::MathFunction::Modf
+-            | crate::MathFunction::Frexp
+-            | crate::MathFunction::Ldexp
+-            | crate::MathFunction::Outer
+-            | crate::MathFunction::FaceForward
+-            | crate::MathFunction::Reflect
+-            | crate::MathFunction::Refract
+-            | crate::MathFunction::Mix
+-            | crate::MathFunction::SmoothStep
+-            | crate::MathFunction::Inverse
+-            | crate::MathFunction::Transpose
+-            | crate::MathFunction::Determinant
+-            | crate::MathFunction::QuantizeToF16
+-            | crate::MathFunction::ExtractBits
+-            | crate::MathFunction::InsertBits
+-            | crate::MathFunction::Pack4x8snorm
+-            | crate::MathFunction::Pack4x8unorm
+-            | crate::MathFunction::Pack2x16snorm
+-            | crate::MathFunction::Pack2x16unorm
+-            | crate::MathFunction::Pack2x16float
+-            | crate::MathFunction::Pack4xI8
+-            | crate::MathFunction::Pack4xU8
+-            | crate::MathFunction::Pack4xI8Clamp
+-            | crate::MathFunction::Pack4xU8Clamp
+-            | crate::MathFunction::Unpack4x8snorm
+-            | crate::MathFunction::Unpack4x8unorm
+-            | crate::MathFunction::Unpack2x16snorm
+-            | crate::MathFunction::Unpack2x16unorm
+-            | crate::MathFunction::Unpack2x16float
+-            | crate::MathFunction::Unpack4xI8
+-            | crate::MathFunction::Unpack4xU8 => Err(ConstantEvaluatorError::NotImplemented(
+-                format!("{fun:?} built-in function"),
+-            )),
 +    fn eval_frexp(
 +        &mut self,
 +        arg: Handle<Expression>,
@@ -14101,7 +14363,7 @@ index f14d7026f4..1818beea22 100644
 +            };
 +            fractions.push(self.register_evaluated_expr(Expression::Literal(fraction), span)?);
 +            exponents.push(self.register_evaluated_expr(Expression::Literal(exponent), span)?);
-+        }
+         }
 +        let fraction = if matches!(self.types[fract_ty].inner, TypeInner::Vector { .. }) {
 +            self.register_evaluated_expr(
 +                Expression::Compose {
@@ -14134,7 +14396,7 @@ index f14d7026f4..1818beea22 100644
      }
  
      /// Dot product of two packed vectors (`dot4I8Packed` and `dot4U8Packed`)
-@@ -2028,6 +3137,9 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2028,6 +3204,9 @@ impl<'a> ConstantEvaluator<'a> {
                  [Li::AbstractFloat(b0), Li::AbstractFloat(b1), Li::AbstractFloat(b2)],
              ) => {
                  let p = cross_product([a0, a1, a2], [b0, b1, b2]);
@@ -14144,7 +14406,7 @@ index f14d7026f4..1818beea22 100644
                  [
                      Li::AbstractFloat(p[0]),
                      Li::AbstractFloat(p[1]),
-@@ -2074,6 +3186,7 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2074,6 +3253,7 @@ impl<'a> ConstantEvaluator<'a> {
          expr: Handle<Expression>,
      ) -> Result<([Literal; N], Handle<Type>), ConstantEvaluatorError> {
          let span = self.expressions.get_span(expr);
@@ -14152,7 +14414,7 @@ index f14d7026f4..1818beea22 100644
          let expr = self.eval_zero_value_and_splat(expr, span)?;
          let Expression::Compose { ty, ref components } = self.expressions[expr] else {
              return Err(ConstantEvaluatorError::InvalidMathArg);
-@@ -2106,6 +3219,7 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2106,6 +3286,7 @@ impl<'a> ConstantEvaluator<'a> {
          allow_single: bool,
      ) -> Result<LiteralVector, ConstantEvaluatorError> {
          let span = self.expressions.get_span(expr);
@@ -14160,7 +14422,7 @@ index f14d7026f4..1818beea22 100644
          let expr = self.eval_zero_value_and_splat(expr, span)?;
  
          match self.expressions[expr] {
-@@ -2521,6 +3635,69 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2521,6 +3702,69 @@ impl<'a> ConstantEvaluator<'a> {
          self.register_evaluated_expr(expr, span)
      }
  
@@ -14230,7 +14492,7 @@ index f14d7026f4..1818beea22 100644
      /// Convert the scalar leaves of  `expr` to `target`, handling arrays.
      ///
      /// `expr` must be a `Compose` expression whose type is a scalar, vector,
-@@ -2670,6 +3847,14 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2670,6 +3914,14 @@ impl<'a> ConstantEvaluator<'a> {
                  let literal = match op {
                      BinaryOperator::Equal => Literal::Bool(left_value == right_value),
                      BinaryOperator::NotEqual => Literal::Bool(left_value != right_value),
@@ -14245,7 +14507,7 @@ index f14d7026f4..1818beea22 100644
                      BinaryOperator::Less => Literal::Bool(left_value < right_value),
                      BinaryOperator::LessEqual => Literal::Bool(left_value <= right_value),
                      BinaryOperator::Greater => Literal::Bool(left_value > right_value),
-@@ -2680,20 +3865,20 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2680,20 +3932,20 @@ impl<'a> ConstantEvaluator<'a> {
                              BinaryOperator::Add => a.wrapping_add(b),
                              BinaryOperator::Subtract => a.wrapping_sub(b),
                              BinaryOperator::Multiply => a.wrapping_mul(b),
@@ -14274,7 +14536,7 @@ index f14d7026f4..1818beea22 100644
                              BinaryOperator::And => a & b,
                              BinaryOperator::ExclusiveOr => a ^ b,
                              BinaryOperator::InclusiveOr => a | b,
-@@ -2818,8 +4003,8 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2818,8 +4070,8 @@ impl<'a> ConstantEvaluator<'a> {
                              Literal::AbstractFloat(result)
                          }
                          (Literal::Bool(a), Literal::Bool(b)) => Literal::Bool(match op {
@@ -14285,7 +14547,7 @@ index f14d7026f4..1818beea22 100644
                              _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
                          }),
                          _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
-@@ -2906,6 +4091,12 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2906,6 +4158,12 @@ impl<'a> ConstantEvaluator<'a> {
                  compose_ty, TypeInner::Vector { scalar, .. }
                  if scalar.kind != ScalarKind::Bool
              );
@@ -14298,7 +14560,7 @@ index f14d7026f4..1818beea22 100644
              let is_allowed_vec_scalar_op = matches!(
                  op,
                  BinaryOperator::Add
-@@ -2916,7 +4107,9 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2916,7 +4174,9 @@ impl<'a> ConstantEvaluator<'a> {
              );
              let is_mat = matches!(compose_ty, TypeInner::Matrix { .. });
              let is_allowed_mat_scalar_op = matches!(op, BinaryOperator::Multiply);
@@ -14309,6 +14571,23 @@ index f14d7026f4..1818beea22 100644
          }
      }
  
+@@ -3400,6 +4660,16 @@ impl<'a> ConstantEvaluator<'a> {
+                 };
+                 Tr::Value(TypeInner::Vector { scalar, size })
+             }
++            Ex::Binary {
++                op:
++                    crate::BinaryOperator::Equal
++                    | crate::BinaryOperator::NotEqual
++                    | crate::BinaryOperator::Less
++                    | crate::BinaryOperator::LessEqual
++                    | crate::BinaryOperator::Greater
++                    | crate::BinaryOperator::GreaterEqual,
++                ..
++            } => Tr::Value(TypeInner::Scalar(crate::Scalar::BOOL)),
+             _ => {
+                 log::debug!("resolve_type: SubexpressionsAreNotConstant");
+                 return Err(ConstantEvaluatorError::SubexpressionsAreNotConstant);
 diff --git a/naga/src/proc/layouter.rs b/naga/src/proc/layouter.rs
 index b4b32b8bd5..1be362502b 100644
 --- a/naga/src/proc/layouter.rs
