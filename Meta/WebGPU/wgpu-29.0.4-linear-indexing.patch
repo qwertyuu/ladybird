@@ -19475,7 +19475,7 @@ index 30ab11aef9..0738ca0d04 100644
      );
      assert_eq!(info[non_uniform_global], GlobalUse::READ | GlobalUse::WRITE);
 diff --git a/naga/src/valid/expression.rs b/naga/src/valid/expression.rs
-index 3972ca1fb0..7194588efc 100644
+index 3972ca1fb0..d81dc4c717 100644
 --- a/naga/src/valid/expression.rs
 +++ b/naga/src/valid/expression.rs
 @@ -9,7 +9,11 @@ use crate::{
@@ -20380,7 +20380,7 @@ index 3972ca1fb0..7194588efc 100644
 +                        }) => {}
 +                        _ => return Err(ExpressionError::InvalidIndexType(size)),
 +                    }
-+                    if expr_kind.is_const(size) || self.overrides_resolved {
++                    if expr_kind.is_const(size) {
 +                        let size_value = module
 +                            .to_ctx()
 +                            .get_const_val_from::<u32, _>(size, &function.expressions)
@@ -20415,7 +20415,7 @@ index 3972ca1fb0..7194588efc 100644
 +                // view offset is negative, misaligned, or outside a fixed
 +                // size buffer. Runtime offsets remain implementation-defined
 +                // and are guarded by the backend lowering.
-+                if expr_kind.is_const(offset) || self.overrides_resolved {
++                if expr_kind.is_const(offset) {
 +                    let offset_value = match module
 +                        .to_ctx()
 +                        .get_const_val_from::<u32, _>(offset, &function.expressions)
@@ -20442,7 +20442,7 @@ index 3972ca1fb0..7194588efc 100644
 +                            {
 +                                if let E::BufferArrayView { size, .. } = *expression {
 +                                    let (_, _, _) = buffer_array_view_layout(module, base);
-+                                    if expr_kind.is_const(size) || self.overrides_resolved {
++                                    if expr_kind.is_const(size) {
 +                                        let size_value = module
 +                                            .to_ctx()
 +                                            .get_const_val_from::<u32, _>(
@@ -21424,9 +21424,18 @@ index 98924cbc5c..b0a1fe1179 100644
                      if !matches!(
                          ep.stage,
 diff --git a/naga/src/valid/mod.rs b/naga/src/valid/mod.rs
-index d772bf04f9..ffacc6ea23 100644
+index d772bf04f9..f5cdee4849 100644
 --- a/naga/src/valid/mod.rs
 +++ b/naga/src/valid/mod.rs
+@@ -18,7 +18,7 @@ use bit_set::BitSet;
+ use crate::{
+     arena::{Handle, HandleSet},
+     proc::{ExpressionKindTracker, LayoutError, Layouter, TypeResolution},
+-    FastHashSet,
++    FastHashMap, FastHashSet,
+ };
+ 
+ //TODO: analyze the model at the same time as we validate it,
 @@ -36,7 +36,7 @@ pub use r#type::{Disalignment, ImmediateError, TypeError, TypeFlags, WidthError}
  use self::handles::InvalidHandleError;
  
@@ -21449,12 +21458,13 @@ index d772bf04f9..ffacc6ea23 100644
      }
  }
  
-@@ -327,10 +333,23 @@ bitflags::bitflags! {
+@@ -327,10 +333,36 @@ bitflags::bitflags! {
  pub struct ModuleInfo {
      type_flags: Vec<TypeFlags>,
      functions: Vec<FunctionInfo>,
 +    subgroup_functions: Vec<FunctionInfo>,
      entry_points: Vec<FunctionInfo>,
++    entry_point_buffer_view_sizes: Vec<FastHashMap<Handle<crate::GlobalVariable>, u32>>,
      const_expression_types: Box<[TypeResolution]>,
  }
  
@@ -21468,12 +21478,24 @@ index d772bf04f9..ffacc6ea23 100644
 +            .chain(self.entry_points.iter())
 +            .flat_map(|function| function.diagnostics.iter())
 +    }
++
++    /// Return the minimum buffer binding size required by buffer views used by an entry point.
++    pub fn entry_point_buffer_view_size(
++        &self,
++        entry_point_index: usize,
++        global: Handle<crate::GlobalVariable>,
++    ) -> Option<u32> {
++        self.entry_point_buffer_view_sizes
++            .get(entry_point_index)?
++            .get(&global)
++            .copied()
++    }
 +}
 +
  impl ops::Index<Handle<crate::Type>> for ModuleInfo {
      type Output = TypeFlags;
      fn index(&self, handle: Handle<crate::Type>) -> &Self::Output {
-@@ -524,6 +543,14 @@ impl crate::TypeInner {
+@@ -524,6 +556,14 @@ impl crate::TypeInner {
              | Self::Pointer { .. }
              | Self::ValuePointer { .. }
              | Self::Struct { .. } => true,
@@ -21488,19 +21510,22 @@ index d772bf04f9..ffacc6ea23 100644
              Self::Array { .. }
              | Self::Image { .. }
              | Self::Sampler { .. }
-@@ -757,6 +784,7 @@ impl Validator {
+@@ -757,7 +797,9 @@ impl Validator {
          let mut mod_info = ModuleInfo {
              type_flags: Vec::with_capacity(module.types.len()),
              functions: Vec::with_capacity(module.functions.len()),
 +            subgroup_functions: Vec::with_capacity(module.functions.len()),
              entry_points: Vec::with_capacity(module.entry_points.len()),
++            entry_point_buffer_view_sizes: Vec::with_capacity(module.entry_points.len()),
              const_expression_types: vec![placeholder; module.global_expressions.len()]
                  .into_boxed_slice(),
-@@ -847,9 +875,36 @@ impl Validator {
+         };
+@@ -847,9 +889,41 @@ impl Validator {
                  })?;
          }
  
 +        let mut buffer_view_argument_requirements = Vec::with_capacity(module.functions.len());
++        let mut buffer_view_global_requirements = Vec::with_capacity(module.functions.len());
          for (handle, fun) in module.functions.iter() {
 -            match self.validate_function(fun, module, &mod_info, false) {
 -                Ok(info) => mod_info.functions.push(info),
@@ -21511,8 +21536,12 @@ index d772bf04f9..ffacc6ea23 100644
 +                        module,
 +                        &info,
 +                        &buffer_view_argument_requirements,
++                        &buffer_view_global_requirements,
 +                    ) {
-+                        Ok(requirements) => buffer_view_argument_requirements.push(requirements),
++                        Ok((argument_requirements, global_requirements)) => {
++                            buffer_view_argument_requirements.push(argument_requirements);
++                            buffer_view_global_requirements.push(global_requirements);
++                        }
 +                        Err(expression) => {
 +                            let source = FunctionError::Expression {
 +                                handle: expression,
@@ -21535,7 +21564,7 @@ index d772bf04f9..ffacc6ea23 100644
                  Err(error) => {
                      return Err(error.and_then(|source| {
                          ValidationError::Function {
-@@ -858,7 +913,7 @@ impl Validator {
+@@ -858,7 +932,7 @@ impl Validator {
                              source,
                          }
                          .with_span_handle(handle, &module.functions)
@@ -21544,7 +21573,46 @@ index d772bf04f9..ffacc6ea23 100644
                  }
              }
          }
-@@ -893,6 +948,151 @@ impl Validator {
+@@ -875,7 +949,37 @@ impl Validator {
+             }
+ 
+             match self.validate_entry_point(ep, module, &mod_info) {
+-                Ok(info) => mod_info.entry_points.push(info),
++                Ok(info) => {
++                    match collect_buffer_view_argument_requirements(
++                        &ep.function,
++                        module,
++                        &info,
++                        &buffer_view_argument_requirements,
++                        &buffer_view_global_requirements,
++                    ) {
++                        Ok((_, global_requirements)) => {
++                            mod_info.entry_points.push(info);
++                            mod_info
++                                .entry_point_buffer_view_sizes
++                                .push(global_requirements);
++                        }
++                        Err(expression) => {
++                            let source = FunctionError::Expression {
++                                handle: expression,
++                                source: ExpressionError::BufferViewOutOfBounds(expression),
++                            }
++                            .with_span_handle(expression, &ep.function.expressions);
++                            return Err(source.and_then(|source| {
++                                ValidationError::EntryPoint {
++                                    stage: ep.stage,
++                                    name: ep.name.clone(),
++                                    source: EntryPointError::Function(source),
++                                }
++                                .with_span()
++                            }));
++                        }
++                    }
++                }
+                 Err(error) => {
+                     return Err(error.and_then(|source| {
+                         ValidationError::EntryPoint {
+@@ -893,6 +997,194 @@ impl Validator {
      }
  }
  
@@ -21553,66 +21621,101 @@ index d772bf04f9..ffacc6ea23 100644
 +    module: &crate::Module,
 +    info: &FunctionInfo,
 +    callee_requirements: &[Vec<u32>],
-+) -> Result<Vec<u32>, Handle<crate::Expression>> {
++    callee_global_requirements: &[FastHashMap<Handle<crate::GlobalVariable>, u32>],
++) -> Result<(Vec<u32>, FastHashMap<Handle<crate::GlobalVariable>, u32>), Handle<crate::Expression>>
++{
 +    let mut requirements = vec![0; function.arguments.len()];
-+    let expression_kinds = ExpressionKindTracker::from_arena(&function.expressions);
++    let mut global_requirements: FastHashMap<Handle<crate::GlobalVariable>, u32> =
++        FastHashMap::default();
++    let mut layouter = Layouter::default();
++    let has_layout = layouter.update(module.to_ctx()).is_ok();
 +
 +    for (_, expression) in function.expressions.iter() {
-+        let (pointer, required_size) = match *expression {
++        let (pointer, offset, binding_size, view_size) = match *expression {
 +            crate::Expression::BufferView {
 +                pointer,
 +                offset,
 +                base,
 +            } => {
-+                if !expression_kinds.is_const_or_override(offset) {
-+                    continue;
-+                }
-+                let Ok(offset) = module
++                let offset = module
 +                    .to_ctx()
 +                    .get_const_val_from::<u32, _>(offset, &function.expressions)
-+                else {
-+                    continue;
++                    .ok();
++                let min_type_size = match module.types[base].inner {
++                    crate::TypeInner::Array {
++                        stride,
++                        size: crate::ArraySize::Dynamic,
++                        ..
++                    } => stride,
++                    _ if has_layout => layouter[base].size,
++                    _ => module.types[base]
++                        .inner
++                        .try_size(module.to_ctx())
++                        .unwrap_or(0),
 +                };
-+                let min_type_size = module.types[base]
-+                    .inner
-+                    .try_size(module.to_ctx())
-+                    .unwrap_or(0);
 +                (
 +                    pointer,
-+                    offset.checked_add(min_type_size).unwrap_or(u32::MAX),
++                    offset.map(|offset| offset.checked_add(min_type_size).unwrap_or(u32::MAX)),
++                    min_type_size,
++                    None,
 +                )
 +            }
 +            crate::Expression::BufferArrayView {
 +                pointer,
 +                offset,
 +                size,
-+                ..
++                base,
 +            } => {
-+                if !expression_kinds.is_const_or_override(offset)
-+                    || !expression_kinds.is_const_or_override(size)
-+                {
-+                    continue;
-+                }
-+                let (Ok(offset), Ok(size)) = (
-+                    module
-+                        .to_ctx()
-+                        .get_const_val_from::<u32, _>(offset, &function.expressions),
-+                    module
-+                        .to_ctx()
-+                        .get_const_val_from::<u32, _>(size, &function.expressions),
-+                ) else {
-+                    continue;
++                let offset = module
++                    .to_ctx()
++                    .get_const_val_from::<u32, _>(offset, &function.expressions)
++                    .ok();
++                let view_size = module
++                    .to_ctx()
++                    .get_const_val_from::<u32, _>(size, &function.expressions)
++                    .ok();
++                let min_type_size = match module.types[base].inner {
++                    crate::TypeInner::Array {
++                        stride,
++                        size: crate::ArraySize::Dynamic,
++                        ..
++                    } => stride,
++                    _ if has_layout => layouter[base].size,
++                    _ => module.types[base]
++                        .inner
++                        .try_size(module.to_ctx())
++                        .unwrap_or(0),
 +                };
-+                (pointer, offset.checked_add(size).unwrap_or(u32::MAX))
++                (
++                    pointer,
++                    offset.map(|offset| offset.checked_add(min_type_size).unwrap_or(u32::MAX)),
++                    min_type_size,
++                    view_size,
++                )
 +            }
 +            _ => continue,
 +        };
-+        let crate::Expression::FunctionArgument(argument_index) = function.expressions[pointer]
-+        else {
-+            continue;
-+        };
-+        if let Some(requirement) = requirements.get_mut(argument_index as usize) {
-+            *requirement = (*requirement).max(required_size);
++        match function.expressions[pointer] {
++            crate::Expression::FunctionArgument(argument_index) => {
++                if let Some(requirement) = requirements.get_mut(argument_index as usize) {
++                    let required_size = offset
++                        .map(|offset| {
++                            offset
++                                .checked_add(view_size.unwrap_or(binding_size))
++                                .unwrap_or(u32::MAX)
++                        });
++                    if let Some(required_size) = required_size {
++                        *requirement = (*requirement).max(required_size);
++                    }
++                }
++            }
++            crate::Expression::GlobalVariable(global) => {
++                global_requirements
++                    .entry(global)
++                    .and_modify(|size| *size = (*size).max(binding_size))
++                    .or_insert(binding_size);
++            }
++            _ => {}
 +        }
 +    }
 +
@@ -21653,6 +21756,14 @@ index d772bf04f9..ffacc6ea23 100644
 +    }
 +
 +    visit_calls(&function.body, &mut |callee, arguments| {
++        if let Some(callee_global_sizes) = callee_global_requirements.get(callee.index()) {
++            for (&global, &required_size) in callee_global_sizes {
++                global_requirements
++                    .entry(global)
++                    .and_modify(|size| *size = (*size).max(required_size))
++                    .or_insert(required_size);
++            }
++        }
 +        let Some(callee_requirements) = callee_requirements.get(callee.index()) else {
 +            return Ok(());
 +        };
@@ -21690,13 +21801,13 @@ index d772bf04f9..ffacc6ea23 100644
 +        Ok(())
 +    })?;
 +
-+    Ok(requirements)
++    Ok((requirements, global_requirements))
 +}
 +
  fn validate_atomic_compare_exchange_struct(
      types: &crate::UniqueArena<crate::Type>,
      members: &[crate::StructMember],
-@@ -904,3 +1104,57 @@ fn validate_atomic_compare_exchange_struct(
+@@ -904,3 +1196,57 @@ fn validate_atomic_compare_exchange_struct(
          && members[1].name.as_deref() == Some("exchanged")
          && types[members[1].ty].inner == crate::TypeInner::Scalar(crate::Scalar::BOOL)
  }
@@ -61458,7 +61569,7 @@ index 8738caea5c..afdde8ba9f 100644
              unsafe { self.merge_single(&view.parent, Some(view.selector.clone()), *usage)? };
          }
 diff --git a/wgpu-core/src/validation.rs b/wgpu-core/src/validation.rs
-index ff467be6ea..c787c5b77d 100644
+index ff467be6ea..dfc0193acc 100644
 --- a/wgpu-core/src/validation.rs
 +++ b/wgpu-core/src/validation.rs
 @@ -25,7 +25,7 @@ pub mod shader_io_deductions;
@@ -61491,7 +61602,12 @@ index ff467be6ea..c787c5b77d 100644
  }
  
  #[allow(unused)]
-@@ -178,6 +185,8 @@ struct EntryPoint {
+@@ -174,10 +181,13 @@ struct EntryPoint {
+     inputs: Vec<Varying>,
+     outputs: Vec<Varying>,
+     resources: Vec<naga::Handle<Resource>>,
++    buffer_view_sizes: FastHashMap<naga::ResourceBinding, u32>,
+     #[allow(unused)]
      spec_constants: Vec<SpecializationConstant>,
      sampling_pairs: FastHashSet<(naga::Handle<Resource>, naga::Handle<Resource>)>,
      workgroup_size: [u32; 3],
@@ -61500,7 +61616,7 @@ index ff467be6ea..c787c5b77d 100644
      dual_source_blending: bool,
      task_payload_size: Option<u32>,
      mesh_info: Option<EntryPointMeshInfo>,
-@@ -188,6 +197,11 @@ pub struct Interface {
+@@ -188,6 +198,11 @@ pub struct Interface {
      limits: wgt::Limits,
      resources: naga::Arena<Resource>,
      entry_points: FastHashMap<(naga::ShaderStage, String), EntryPoint>,
@@ -61512,7 +61628,7 @@ index ff467be6ea..c787c5b77d 100644
  }
  
  #[derive(Clone, Debug, Error)]
-@@ -246,6 +260,8 @@ impl WebGpuError for BindingError {
+@@ -246,6 +261,8 @@ impl WebGpuError for BindingError {
  pub enum FilteringError {
      #[error("Integer textures can't be sampled with a filtering sampler")]
      Integer,
@@ -61521,7 +61637,7 @@ index ff467be6ea..c787c5b77d 100644
      #[error("Non-filterable float textures can't be sampled with a filtering sampler")]
      Float,
  }
-@@ -481,9 +497,9 @@ impl Resource {
+@@ -481,9 +498,9 @@ impl Resource {
                      }
                  };
                  match min_size {
@@ -61533,7 +61649,7 @@ index ff467be6ea..c787c5b77d 100644
                              min_binding_size: non_zero,
                          })
                      }
-@@ -660,7 +676,7 @@ impl Resource {
+@@ -660,7 +677,7 @@ impl Resource {
                      _ => return Err(BindingError::WrongBufferAddressSpace { space: self.class }),
                  },
                  has_dynamic_offset: false,
@@ -61542,7 +61658,7 @@ index ff467be6ea..c787c5b77d 100644
              },
              ResourceType::Sampler { comparison } => BindingType::Sampler(if comparison {
                  wgt::SamplerBindingType::Comparison
-@@ -772,7 +788,8 @@ impl NumericType {
+@@ -772,7 +789,8 @@ impl NumericType {
              | Vf::Float16x4
              | Vf::Float32x4
              | Vf::Unorm10_10_10_2
@@ -61552,7 +61668,7 @@ index ff467be6ea..c787c5b77d 100644
              Vf::Float64 => (NumericDimension::Scalar, Scalar::F64),
              Vf::Float64x2 => (NumericDimension::Vector(Vs::Bi), Scalar::F64),
              Vf::Float64x3 => (NumericDimension::Vector(Vs::Tri), Scalar::F64),
-@@ -927,6 +944,7 @@ impl BindingLayoutSource {
+@@ -927,6 +945,7 @@ impl BindingLayoutSource {
  #[derive(Debug, Clone, Default)]
  pub struct StageIo {
      pub varyings: FastHashMap<wgt::ShaderLocation, InterfaceVar>,
@@ -61560,7 +61676,7 @@ index ff467be6ea..c787c5b77d 100644
      /// This must match between mesh & task shaders
      pub task_payload_size: Option<u32>,
      /// Fragment shaders cannot input primitive index on mesh shaders that don't output it on DX12.
-@@ -944,6 +962,20 @@ impl Interface {
+@@ -944,6 +963,20 @@ impl Interface {
          ty: naga::Handle<naga::Type>,
          arena: &naga::UniqueArena<naga::Type>,
      ) {
@@ -61581,7 +61697,7 @@ index ff467be6ea..c787c5b77d 100644
          let numeric_ty = match arena[ty].inner {
              naga::TypeInner::Scalar(scalar) => NumericType {
                  dim: NumericDimension::Scalar,
-@@ -1003,7 +1035,42 @@ impl Interface {
+@@ -1003,7 +1036,42 @@ impl Interface {
          list.push(varying);
      }
  
@@ -61625,7 +61741,7 @@ index ff467be6ea..c787c5b77d 100644
          let mut resources = naga::Arena::new();
          let mut resource_mapping = FastHashMap::default();
          for (var_handle, var) in module.global_variables.iter() {
-@@ -1033,7 +1100,7 @@ impl Interface {
+@@ -1033,7 +1101,7 @@ impl Interface {
                      ResourceType::AccelerationStructure { vertex_return }
                  }
                  ref other => ResourceType::Buffer {
@@ -61634,15 +61750,17 @@ index ff467be6ea..c787c5b77d 100644
                  },
              };
              let handle = resources.append(
-@@ -1050,11 +1117,40 @@ impl Interface {
+@@ -1050,11 +1118,41 @@ impl Interface {
  
          let mut entry_points = FastHashMap::default();
          entry_points.reserve(module.entry_points.len());
++        let module_info = info;
 +        let mut workgroup_storage_sizes = FastHashMap::default();
 +        let mut layouter = naga::proc::Layouter::default();
 +        let has_static_layout = layouter.update(module.to_ctx()).is_ok();
          for (index, entry_point) in module.entry_points.iter().enumerate() {
-             let info = info.get_entry_point(index);
+-            let info = info.get_entry_point(index);
++            let info = module_info.get_entry_point(index);
 +            if entry_point.stage == naga::ShaderStage::Compute && has_static_layout {
 +                let mut storage_size = 0u64;
 +                for (global_handle, global) in module.global_variables.iter() {
@@ -61675,7 +61793,24 @@ index ff467be6ea..c787c5b77d 100644
              }
              if let Some(ref result) = entry_point.function.result {
                  Self::populate(
-@@ -1112,6 +1208,80 @@ impl Interface {
+@@ -1070,6 +1168,16 @@ impl Interface {
+                 if !usage.is_empty() && var.binding.is_some() {
+                     ep.resources.push(resource_mapping[&var_handle]);
+                 }
++                if let Some(binding) = var.binding {
++                    if let Some(required_size) =
++                        module_info.entry_point_buffer_view_size(index, var_handle)
++                    {
++                        ep.buffer_view_sizes
++                            .entry(binding)
++                            .and_modify(|size| *size = (*size).max(required_size))
++                            .or_insert(required_size);
++                    }
++                }
+             }
+ 
+             for key in info.sampling_set.iter() {
+@@ -1112,6 +1220,80 @@ impl Interface {
              limits,
              resources,
              entry_points,
@@ -61756,7 +61891,7 @@ index ff467be6ea..c787c5b77d 100644
          }
      }
  
-@@ -1145,6 +1315,7 @@ impl Interface {
+@@ -1145,6 +1327,7 @@ impl Interface {
          entry_point_name: &str,
          shader_stage: ShaderStageForValidation,
          inputs: StageIo,
@@ -61764,16 +61899,97 @@ index ff467be6ea..c787c5b77d 100644
      ) -> Result<StageIo, StageError> {
          // Since a shader module can have multiple entry points with the same name,
          // we need to look for one with the right execution model.
-@@ -1164,7 +1335,7 @@ impl Interface {
+@@ -1164,7 +1347,16 @@ impl Interface {
                  match layouts {
                      BindingLayoutSource::Provided(pipeline_layout) => {
                          // update the required binding size for this buffer
 -                        if let ResourceType::Buffer { size } = res.ty {
-+                        if let ResourceType::Buffer { size: Some(size) } = res.ty {
++                        let static_size = match res.ty {
++                            ResourceType::Buffer { size } => size,
++                            _ => None,
++                        };
++                        let buffer_view_size = entry_point
++                            .buffer_view_sizes
++                            .get(&res.bind)
++                            .and_then(|size| wgt::BufferSize::new(u64::from(*size)));
++                        let size = static_size.max(buffer_view_size);
++                        if let Some(size) = size {
                              match shader_binding_sizes.entry(res.bind) {
                                  Entry::Occupied(e) => {
                                      *e.into_mut() = size.max(*e.get());
-@@ -1262,6 +1433,7 @@ impl Interface {
+@@ -1192,7 +1384,7 @@ impl Interface {
+                             break 'err Err(BindingError::Missing);
+                         };
+ 
+-                        let ty = match res.derive_binding_type(
++                        let mut ty = match res.derive_binding_type(
+                             entry_point
+                                 .sampling_pairs
+                                 .iter()
+@@ -1201,13 +1393,58 @@ impl Interface {
+                             Ok(ty) => ty,
+                             Err(error) => break 'err Err(error),
+                         };
++                        if let (
++                            BindingType::Buffer {
++                                min_binding_size, ..
++                            },
++                            Some(required_size),
++                        ) = (
++                            &mut ty,
++                            entry_point
++                                .buffer_view_sizes
++                                .get(&res.bind)
++                                .and_then(|size| wgt::BufferSize::new(u64::from(*size))),
++                        ) {
++                            *min_binding_size = Some(
++                                min_binding_size
++                                    .map_or(required_size, |size| size.max(required_size)),
++                            );
++                        }
+ 
+                         match map.entry(res.bind.binding) {
+-                            indexmap::map::Entry::Occupied(e) if e.get().ty != ty => {
+-                                break 'err Err(BindingError::InconsistentlyDerivedType)
+-                            }
+                             indexmap::map::Entry::Occupied(e) => {
+-                                e.into_mut().visibility |= stage_bit;
++                                let entry = e.into_mut();
++                                if entry.ty != ty {
++                                    match (&mut entry.ty, ty) {
++                                        (
++                                            BindingType::Buffer {
++                                                ty: current_ty,
++                                                has_dynamic_offset: current_dynamic,
++                                                min_binding_size: current_size,
++                                            },
++                                            BindingType::Buffer {
++                                                ty,
++                                                has_dynamic_offset,
++                                                min_binding_size,
++                                            },
++                                        ) if *current_ty == ty
++                                            && *current_dynamic == has_dynamic_offset =>
++                                        {
++                                            *current_size = match (*current_size, min_binding_size)
++                                            {
++                                                (Some(a), Some(b)) => Some(a.max(b)),
++                                                (Some(a), None) | (None, Some(a)) => Some(a),
++                                                (None, None) => None,
++                                            };
++                                        }
++                                        _ => {
++                                            break 'err Err(
++                                                BindingError::InconsistentlyDerivedType,
++                                            );
++                                        }
++                                    }
++                                }
++                                entry.visibility |= stage_bit;
+                             }
+                             indexmap::map::Entry::Vacant(e) => {
+                                 e.insert(BindGroupLayoutEntry {
+@@ -1262,6 +1499,7 @@ impl Interface {
                      }
                      (true, wgt::TextureSampleType::Sint) => Some(FilteringError::Integer),
                      (true, wgt::TextureSampleType::Uint) => Some(FilteringError::Integer),
@@ -61781,7 +61997,7 @@ index ff467be6ea..c787c5b77d 100644
                      _ => None,
                  };
  
-@@ -1277,6 +1449,7 @@ impl Interface {
+@@ -1277,6 +1515,7 @@ impl Interface {
  
          // check workgroup size limits
          if shader_stage.to_naga().compute_like() {
@@ -61789,7 +62005,7 @@ index ff467be6ea..c787c5b77d 100644
              let (
                  max_workgroup_size_limits,
                  max_workgroup_size_total,
-@@ -1316,26 +1489,21 @@ impl Interface {
+@@ -1316,26 +1555,21 @@ impl Interface {
                  _ => unreachable!(),
              };
  
@@ -61820,7 +62036,7 @@ index ff467be6ea..c787c5b77d 100644
                      total: total_invocations,
                      per_dimension_limits: max_workgroup_size_limits,
                      total_limit: max_workgroup_size_total,
-@@ -1419,6 +1587,7 @@ impl Interface {
+@@ -1419,6 +1653,7 @@ impl Interface {
                      has_draw_id = true;
                  }
                  Varying::BuiltIn(_) => {}
@@ -61828,7 +62044,7 @@ index ff467be6ea..c787c5b77d 100644
              }
          }
  
-@@ -1437,7 +1606,20 @@ impl Interface {
+@@ -1437,7 +1672,20 @@ impl Interface {
                      None
                  };
  
@@ -61850,7 +62066,7 @@ index ff467be6ea..c787c5b77d 100644
  
                  for deduction in deductions.clone() {
                      // NOTE: Deductions, in the current version of the spec. we implement, do not
-@@ -1465,7 +1647,7 @@ impl Interface {
+@@ -1465,7 +1713,7 @@ impl Interface {
                              }
                              num_user_defined_outputs += 1;
                          }
@@ -61859,7 +62075,7 @@ index ff467be6ea..c787c5b77d 100644
                      };
  
                      if let Some(
-@@ -1509,7 +1691,7 @@ impl Interface {
+@@ -1509,7 +1757,7 @@ impl Interface {
                      self.limits.max_inter_stage_shader_variables;
  
                  let deductions = entry_point.inputs.iter().filter_map(|output| match output {
@@ -61868,7 +62084,7 @@ index ff467be6ea..c787c5b77d 100644
                      Varying::BuiltIn(builtin) => {
                          MaxFragmentShaderInputDeduction::from_inter_stage_builtin(*builtin).or_else(
                              || {
-@@ -1548,7 +1730,7 @@ impl Interface {
+@@ -1548,7 +1796,7 @@ impl Interface {
                              }
                              num_user_defined_inputs += 1;
                          }
@@ -61877,7 +62093,7 @@ index ff467be6ea..c787c5b77d 100644
                      };
                  }
  
-@@ -1654,13 +1836,17 @@ impl Interface {
+@@ -1654,13 +1902,18 @@ impl Interface {
              .iter()
              .filter_map(|output| match *output {
                  Varying::Local { location, ref iv } => Some((location, iv.clone())),
@@ -61885,9 +62101,10 @@ index ff467be6ea..c787c5b77d 100644
 +                Varying::BuiltIn(_) | Varying::ClipDistance(_) => None,
              })
              .collect();
-+        let sample_mask_output = entry_point.outputs.iter().any(|output| {
-+            matches!(output, Varying::BuiltIn(naga::BuiltIn::SampleMask))
-+        });
++        let sample_mask_output = entry_point
++            .outputs
++            .iter()
++            .any(|output| matches!(output, Varying::BuiltIn(naga::BuiltIn::SampleMask)));
  
          Ok(StageIo {
              task_payload_size: entry_point.task_payload_size,
@@ -61896,7 +62113,7 @@ index ff467be6ea..c787c5b77d 100644
              primitive_index: if shader_stage.to_naga() == naga::ShaderStage::Mesh {
                  Some(this_stage_primitive_index)
              } else {
-@@ -1679,6 +1865,57 @@ impl Interface {
+@@ -1679,6 +1932,57 @@ impl Interface {
              .ok_or(StageError::MissingEntryPoint(pair.1))
              .map(|ep| ep.dual_source_blending)
      }
@@ -61954,7 +62171,7 @@ index ff467be6ea..c787c5b77d 100644
  }
  
  /// Validate a list of color attachment formats against `maxColorAttachmentBytesPerSample`.
-@@ -1746,3 +1983,32 @@ impl ShaderStageForValidation {
+@@ -1746,3 +2050,32 @@ impl ShaderStageForValidation {
          }
      }
  }
