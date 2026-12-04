@@ -663,7 +663,7 @@ index bd7a969598..290b0d06a7 100644
    }
  }
 diff --git a/deno_webgpu/device.rs b/deno_webgpu/device.rs
-index 2e25c97f76..bca72e107d 100644
+index 2e25c97f76..c6836d1d5d 100644
 --- a/deno_webgpu/device.rs
 +++ b/deno_webgpu/device.rs
 @@ -58,6 +58,9 @@ pub struct GPUDevice {
@@ -802,6 +802,24 @@ index 2e25c97f76..bca72e107d 100644
        #[cfg(target_vendor = "apple")]
        weak: std::sync::OnceLock::new(),
      };
+@@ -672,8 +704,15 @@ impl GPUDevice {
+       multiview: None,
+     };
+ 
+-    let res =
+-      wgpu_core::command::RenderBundleEncoder::new(&wgpu_descriptor, self.id);
++    let max_color_attachment_bytes_per_sample = self
++      .instance
++      .device_limits(self.id)
++      .max_color_attachment_bytes_per_sample;
++    let res = wgpu_core::command::RenderBundleEncoder::new(
++      &wgpu_descriptor,
++      self.id,
++      max_color_attachment_bytes_per_sample,
++    );
+     let (encoder, err) = match res {
+       Ok(encoder) => (encoder, None),
+       Err(e) => (
 diff --git a/deno_webgpu/lib.rs b/deno_webgpu/lib.rs
 index f09d633842..ffaa215449 100644
 --- a/deno_webgpu/lib.rs
@@ -57412,10 +57430,30 @@ index c073393455..deb8cfae66 100644
          self.pipeline_layout = None;
          self.manager = compat::BoundBindGroupLayouts::new();
 diff --git a/wgpu-core/src/command/bundle.rs b/wgpu-core/src/command/bundle.rs
-index d26dae86a3..fee389d0dd 100644
+index d26dae86a3..95903c388e 100644
 --- a/wgpu-core/src/command/bundle.rs
 +++ b/wgpu-core/src/command/bundle.rs
-@@ -351,6 +351,10 @@ impl RenderBundleEncoder {
+@@ -170,6 +170,7 @@ impl RenderBundleEncoder {
+     pub fn new(
+         desc: &RenderBundleEncoderDescriptor,
+         parent_id: id::DeviceId,
++        max_color_attachment_bytes_per_sample: u32,
+     ) -> Result<Self, CreateRenderBundleError> {
+         let (is_depth_read_only, is_stencil_read_only) = match desc.depth_stencil {
+             Some(ds) => {
+@@ -188,6 +189,11 @@ impl RenderBundleEncoder {
+         // TODO: should be device.limits.max_color_attachments
+         let max_color_attachments = hal::MAX_COLOR_ATTACHMENTS;
+ 
++        crate::validation::validate_color_attachment_bytes_per_sample(
++            desc.color_formats.iter().flatten().copied(),
++            max_color_attachment_bytes_per_sample,
++        )?;
++
+         //TODO: validate that attachment formats are renderable,
+         // have expected aspects, support multisampling.
+         Ok(Self {
+@@ -351,6 +357,10 @@ impl RenderBundleEncoder {
                      set_vertex_buffer(&mut state, &buffer_guard, slot, buffer, offset, size)
                          .map_pass_err(scope)?;
                  }
@@ -57426,7 +57464,7 @@ index d26dae86a3..fee389d0dd 100644
                  &RenderCommand::SetImmediate {
                      offset,
                      size_bytes,
-@@ -694,6 +698,19 @@ fn set_vertex_buffer(
+@@ -694,6 +704,19 @@ fn set_vertex_buffer(
      Ok(())
  }
  
@@ -57446,7 +57484,7 @@ index d26dae86a3..fee389d0dd 100644
  fn set_immediates(
      state: &mut State,
      offset: u32,
-@@ -1144,7 +1161,8 @@ impl RenderBundle {
+@@ -1144,7 +1167,8 @@ impl RenderBundle {
                  | Cmd::SetBlendConstant(_)
                  | Cmd::SetStencilReference(_)
                  | Cmd::SetViewport { .. }
@@ -57456,7 +57494,7 @@ index d26dae86a3..fee389d0dd 100644
              }
          }
  
-@@ -1407,6 +1425,21 @@ impl State {
+@@ -1407,6 +1431,21 @@ impl State {
                  .check_compatibility(pipeline.pipeline.as_ref())?;
              self.binder.check_late_buffer_bindings()?;
  
@@ -57478,7 +57516,7 @@ index d26dae86a3..fee389d0dd 100644
              if family == DrawCommandFamily::DrawIndexed {
                  let pipeline = &pipeline.pipeline;
                  let index_format = match &self.index {
-@@ -1585,16 +1618,23 @@ pub mod bundle_ffi {
+@@ -1585,16 +1624,23 @@ pub mod bundle_ffi {
      pub fn wgpu_render_bundle_set_vertex_buffer(
          bundle: &mut RenderBundleEncoder,
          slot: u32,
@@ -58582,7 +58620,7 @@ index a9208a76b9..7d4a8e2f0a 100644
          kind: init_kind,
      };
 diff --git a/wgpu-core/src/device/global.rs b/wgpu-core/src/device/global.rs
-index 4c76fa6d06..156dd70a7c 100644
+index 4c76fa6d06..978e30c352 100644
 --- a/wgpu-core/src/device/global.rs
 +++ b/wgpu-core/src/device/global.rs
 @@ -998,6 +998,7 @@ impl Global {
@@ -58610,7 +58648,23 @@ index 4c76fa6d06..156dd70a7c 100644
      }
  
      /// # Safety
-@@ -2076,7 +2078,15 @@ impl Global {
+@@ -1201,7 +1203,14 @@ impl Global {
+     ) {
+         profiling::scope!("Device::create_render_bundle_encoder");
+         api_log!("Device::device_create_render_bundle_encoder");
+-        let (encoder, error) = match command::RenderBundleEncoder::new(desc, device_id) {
++        let max_color_attachment_bytes_per_sample = self
++            .device_limits(device_id)
++            .max_color_attachment_bytes_per_sample;
++        let (encoder, error) = match command::RenderBundleEncoder::new(
++            desc,
++            device_id,
++            max_color_attachment_bytes_per_sample,
++        ) {
+             Ok(encoder) => (encoder, None),
+             Err(e) => (command::RenderBundleEncoder::dummy(device_id), Some(e)),
+         };
+@@ -2076,7 +2085,15 @@ impl Global {
          let hub = &self.hub;
  
          let map_result = match hub.buffers.get(buffer_id).get() {
@@ -58715,7 +58769,7 @@ index 30008354fe..c3545b0495 100644
                          if let Err(e) = baked.encoder.open_pass(hal_label(
                              Some("(wgpu internal) Transit"),
 diff --git a/wgpu-core/src/device/resource.rs b/wgpu-core/src/device/resource.rs
-index e6f0a929ae..f019dd7491 100644
+index e6f0a929ae..b60d3474fa 100644
 --- a/wgpu-core/src/device/resource.rs
 +++ b/wgpu-core/src/device/resource.rs
 @@ -1500,6 +1500,17 @@ impl Device {
@@ -58832,7 +58886,7 @@ index e6f0a929ae..f019dd7491 100644
              label: descriptor.label.to_string(),
          };
  
-@@ -3888,6 +3905,16 @@ impl Device {
+@@ -3888,6 +3905,30 @@ impl Device {
              }
          }
  
@@ -58846,10 +58900,24 @@ index e6f0a929ae..f019dd7491 100644
 +            })
 +            .unwrap_or(([1; 3], false, false));
 +
++        if let Some(used) = shader_module.interface.as_ref().and_then(|interface| {
++            interface.compute_workgroup_storage_size(&final_entry_point_name, &desc.stage.constants)
++        }) {
++            let limit = self.limits.max_compute_workgroup_storage_size;
++            if used > limit as u64 {
++                return Err(
++                    pipeline::CreateComputePipelineError::WorkgroupStorageLimitExceeded {
++                        used,
++                        limit,
++                    },
++                );
++            }
++        }
++
          let pipeline_layout = match binding_layout_source {
              validation::BindingLayoutSource::Provided(pipeline_layout) => pipeline_layout,
              validation::BindingLayoutSource::Derived(entries) => {
-@@ -3943,6 +3970,7 @@ impl Device {
+@@ -3943,6 +3984,7 @@ impl Device {
              layout: pipeline_layout,
              device: self.clone(),
              _shader_module: shader_module,
@@ -58857,7 +58925,7 @@ index e6f0a929ae..f019dd7491 100644
              late_sized_buffer_groups,
              label: desc.label.to_string(),
              tracking_data: TrackingData::new(self.tracker_indices.compute_pipelines.clone()),
-@@ -4078,13 +4106,11 @@ impl Device {
+@@ -4078,13 +4120,11 @@ impl Device {
                      last_stride = last_stride.max(attribute_stride);
                  }
                  vertex_steps.push(pipeline::VertexStep {
@@ -58872,7 +58940,7 @@ index e6f0a929ae..f019dd7491 100644
                  vertex_buffers.push(hal::VertexBufferLayout {
                      array_stride: vb_state.array_stride,
                      step_mode: vb_state.step_mode,
-@@ -4622,6 +4648,19 @@ impl Device {
+@@ -4622,6 +4662,19 @@ impl Device {
              }
          };
  
@@ -58892,7 +58960,7 @@ index e6f0a929ae..f019dd7491 100644
          // Multiview is only supported if the feature is enabled
          if let Some(mv_mask) = desc.multiview_mask {
              self.require_features(wgt::Features::MULTIVIEW)?;
-@@ -4918,10 +4957,6 @@ impl Device {
+@@ -4918,10 +4971,6 @@ impl Device {
              }
          }
  
@@ -58903,7 +58971,7 @@ index e6f0a929ae..f019dd7491 100644
          if desc.count > wgt::QUERY_SET_MAX_QUERIES {
              return Err(Error::TooManyQueries {
                  count: desc.count,
-@@ -4940,6 +4975,10 @@ impl Device {
+@@ -4940,6 +4989,10 @@ impl Device {
              label: desc.label.to_string(),
              tracking_data: TrackingData::new(self.tracker_indices.query_sets.clone()),
              desc: desc.map_label(|_| ()),
@@ -59122,7 +59190,7 @@ index 527abf684e..f52a290ef4 100644
      rank TEXTURE_BIND_GROUPS "Texture::bind_groups" followed by { }
      rank TEXTURE_INITIALIZATION_STATUS "Texture::initialization_status" followed by { }
 diff --git a/wgpu-core/src/pipeline.rs b/wgpu-core/src/pipeline.rs
-index a9d3ad0a8e..b07636f446 100644
+index a9d3ad0a8e..ba29d7a4e0 100644
 --- a/wgpu-core/src/pipeline.rs
 +++ b/wgpu-core/src/pipeline.rs
 @@ -24,6 +24,8 @@ use crate::{
@@ -59167,7 +59235,24 @@ index a9d3ad0a8e..b07636f446 100644
              #[cfg(feature = "wgsl")]
              Self::Parsing(..) => ErrorType::Validation,
              #[cfg(feature = "glsl")]
-@@ -277,6 +273,7 @@ pub struct ComputePipeline {
+@@ -251,6 +247,8 @@ pub enum CreateComputePipelineError {
+     Internal(String),
+     #[error("Pipeline constant error: {0}")]
+     PipelineConstants(String),
++    #[error("Compute entry point uses {used} bytes of workgroup storage, exceeding the device limit of {limit} bytes")]
++    WorkgroupStorageLimitExceeded { used: u64, limit: u32 },
+     #[error(transparent)]
+     MissingDownlevelFlags(#[from] MissingDownlevelFlags),
+     #[error(transparent)]
+@@ -267,6 +265,7 @@ impl WebGpuError for CreateComputePipelineError {
+             Self::Stage(e) => e.webgpu_error_type(),
+             Self::Internal(_) => ErrorType::Internal,
+             Self::PipelineConstants(_) => ErrorType::Validation,
++            Self::WorkgroupStorageLimitExceeded { .. } => ErrorType::Validation,
+         }
+     }
+ }
+@@ -277,6 +276,7 @@ pub struct ComputePipeline {
      pub(crate) layout: Arc<PipelineLayout>,
      pub(crate) device: Arc<Device>,
      pub(crate) _shader_module: Arc<ShaderModule>,
@@ -59175,7 +59260,7 @@ index a9d3ad0a8e..b07636f446 100644
      pub(crate) late_sized_buffer_groups: ArrayVec<LateSizedBufferGroup, { hal::MAX_BIND_GROUPS }>,
      /// The `label` from the descriptor used to create the resource.
      pub(crate) label: String,
-@@ -671,6 +668,12 @@ pub enum CreateRenderPipelineError {
+@@ -671,6 +671,12 @@ pub enum CreateRenderPipelineError {
      InvalidSampleCount(u32),
      #[error("The number of vertex buffers {given} exceeds the limit {limit}")]
      TooManyVertexBuffers { given: u32, limit: u32 },
@@ -59188,7 +59273,7 @@ index a9d3ad0a8e..b07636f446 100644
      #[error("The total number of vertex attributes {given} exceeds the limit {limit}")]
      TooManyVertexAttributes { given: u32, limit: u32 },
      #[error("Vertex attribute location {given} must be less than limit {limit}")]
-@@ -751,6 +754,7 @@ impl WebGpuError for CreateRenderPipelineError {
+@@ -751,6 +757,7 @@ impl WebGpuError for CreateRenderPipelineError {
              | Self::DepthStencilState(_)
              | Self::InvalidSampleCount(_)
              | Self::TooManyVertexBuffers { .. }
@@ -59196,7 +59281,7 @@ index a9d3ad0a8e..b07636f446 100644
              | Self::TooManyVertexAttributes { .. }
              | Self::VertexAttributeLocationTooLarge { .. }
              | Self::VertexStrideTooLarge { .. }
-@@ -783,6 +787,8 @@ bitflags::bitflags! {
+@@ -783,6 +790,8 @@ bitflags::bitflags! {
  /// How a render pipeline will retrieve attributes from a particular vertex buffer.
  #[derive(Clone, Copy, Debug)]
  pub struct VertexStep {
@@ -59205,7 +59290,7 @@ index a9d3ad0a8e..b07636f446 100644
      /// The byte stride in the buffer between one attribute value and the next.
      pub stride: wgt::BufferAddress,
  
-@@ -796,6 +802,7 @@ pub struct VertexStep {
+@@ -796,6 +805,7 @@ pub struct VertexStep {
  impl Default for VertexStep {
      fn default() -> Self {
          Self {
@@ -59261,7 +59346,7 @@ index e609b9686a..3de4473577 100644
  
  impl Drop for QuerySet {
 diff --git a/wgpu-core/src/validation.rs b/wgpu-core/src/validation.rs
-index ff467be6ea..28d4141406 100644
+index ff467be6ea..1d1f6e73cb 100644
 --- a/wgpu-core/src/validation.rs
 +++ b/wgpu-core/src/validation.rs
 @@ -25,7 +25,7 @@ pub mod shader_io_deductions;
@@ -59282,17 +59367,19 @@ index ff467be6ea..28d4141406 100644
      dual_source_blending: bool,
      task_payload_size: Option<u32>,
      mesh_info: Option<EntryPointMeshInfo>,
-@@ -188,6 +190,9 @@ pub struct Interface {
+@@ -188,6 +190,11 @@ pub struct Interface {
      limits: wgt::Limits,
      resources: naga::Arena<Resource>,
      entry_points: FastHashMap<(naga::ShaderStage, String), EntryPoint>,
++    workgroup_storage_sizes: FastHashMap<String, u64>,
++    workgroup_storage_module: Option<(naga::Module, naga::valid::ModuleInfo)>,
 +    // Retained only when a compute entry point uses linear indexing and its
 +    // workgroup dimensions depend on pipeline-overridable constants.
 +    linear_indexing_wgsl: Option<String>,
  }
  
  #[derive(Clone, Debug, Error)]
-@@ -481,9 +486,9 @@ impl Resource {
+@@ -481,9 +488,9 @@ impl Resource {
                      }
                  };
                  match min_size {
@@ -59304,7 +59391,7 @@ index ff467be6ea..28d4141406 100644
                              min_binding_size: non_zero,
                          })
                      }
-@@ -660,7 +665,7 @@ impl Resource {
+@@ -660,7 +667,7 @@ impl Resource {
                      _ => return Err(BindingError::WrongBufferAddressSpace { space: self.class }),
                  },
                  has_dynamic_offset: false,
@@ -59313,7 +59400,7 @@ index ff467be6ea..28d4141406 100644
              },
              ResourceType::Sampler { comparison } => BindingType::Sampler(if comparison {
                  wgt::SamplerBindingType::Comparison
-@@ -772,7 +777,8 @@ impl NumericType {
+@@ -772,7 +779,8 @@ impl NumericType {
              | Vf::Float16x4
              | Vf::Float32x4
              | Vf::Unorm10_10_10_2
@@ -59323,7 +59410,7 @@ index ff467be6ea..28d4141406 100644
              Vf::Float64 => (NumericDimension::Scalar, Scalar::F64),
              Vf::Float64x2 => (NumericDimension::Vector(Vs::Bi), Scalar::F64),
              Vf::Float64x3 => (NumericDimension::Vector(Vs::Tri), Scalar::F64),
-@@ -1003,7 +1009,42 @@ impl Interface {
+@@ -1003,7 +1011,42 @@ impl Interface {
          list.push(varying);
      }
  
@@ -59367,7 +59454,7 @@ index ff467be6ea..28d4141406 100644
          let mut resources = naga::Arena::new();
          let mut resource_mapping = FastHashMap::default();
          for (var_handle, var) in module.global_variables.iter() {
-@@ -1033,7 +1074,7 @@ impl Interface {
+@@ -1033,7 +1076,7 @@ impl Interface {
                      ResourceType::AccelerationStructure { vertex_return }
                  }
                  ref other => ResourceType::Buffer {
@@ -59376,7 +59463,26 @@ index ff467be6ea..28d4141406 100644
                  },
              };
              let handle = resources.append(
-@@ -1055,6 +1096,21 @@ impl Interface {
+@@ -1050,11 +1093,40 @@ impl Interface {
+ 
+         let mut entry_points = FastHashMap::default();
+         entry_points.reserve(module.entry_points.len());
++        let mut workgroup_storage_sizes = FastHashMap::default();
++        let mut layouter = naga::proc::Layouter::default();
++        let has_static_layout = layouter.update(module.to_ctx()).is_ok();
+         for (index, entry_point) in module.entry_points.iter().enumerate() {
+             let info = info.get_entry_point(index);
++            if entry_point.stage == naga::ShaderStage::Compute && has_static_layout {
++                let mut storage_size = 0u64;
++                for (global_handle, global) in module.global_variables.iter() {
++                    if global.space == naga::AddressSpace::WorkGroup
++                        && !info[global_handle].is_empty()
++                    {
++                        storage_size = storage_size.saturating_add(layouter[global.ty].size as u64);
++                    }
++                }
++                workgroup_storage_sizes.insert(entry_point.name.clone(), storage_size);
++            }
              let mut ep = EntryPoint::default();
              for arg in entry_point.function.arguments.iter() {
                  Self::populate(&mut ep.inputs, arg.binding.as_ref(), arg.ty, &module.types);
@@ -59398,15 +59504,59 @@ index ff467be6ea..28d4141406 100644
              }
              if let Some(ref result) = entry_point.function.result {
                  Self::populate(
-@@ -1112,6 +1168,7 @@ impl Interface {
+@@ -1112,9 +1184,51 @@ impl Interface {
              limits,
              resources,
              entry_points,
++            workgroup_storage_sizes,
++            workgroup_storage_module: ((!has_static_layout || !module.overrides.is_empty())
++                && module
++                    .global_variables
++                    .iter()
++                    .any(|(_, global)| global.space == naga::AddressSpace::WorkGroup))
++            .then(|| (module.clone(), info.clone())),
 +            linear_indexing_wgsl,
          }
      }
  
-@@ -1164,7 +1221,7 @@ impl Interface {
++    pub fn compute_workgroup_storage_size(
++        &self,
++        entry_point_name: &str,
++        pipeline_constants: &naga::back::PipelineConstants,
++    ) -> Option<u64> {
++        if let Some((module, info)) = self.workgroup_storage_module.as_ref() {
++            let (module, info) = naga::back::pipeline_constants::process_overrides(
++                module,
++                info,
++                Some((naga::ShaderStage::Compute, entry_point_name)),
++                pipeline_constants,
++            )
++            .ok()?;
++            let mut layouter = naga::proc::Layouter::default();
++            layouter.update(module.to_ctx()).ok()?;
++            let entry_point_index = module.entry_points.iter().position(|entry_point| {
++                entry_point.stage == naga::ShaderStage::Compute
++                    && entry_point.name == entry_point_name
++            })?;
++            let entry_point_info = info.get_entry_point(entry_point_index);
++            let mut storage_size = 0u64;
++            for (global_handle, global) in module.global_variables.iter() {
++                if global.space == naga::AddressSpace::WorkGroup
++                    && !entry_point_info[global_handle].is_empty()
++                {
++                    storage_size = storage_size.saturating_add(layouter[global.ty].size as u64);
++                }
++            }
++            return Some(storage_size);
++        }
++
++        self.workgroup_storage_sizes.get(entry_point_name).copied()
++    }
++
+     pub fn finalize_entry_point_name(
+         &self,
+         stage: naga::ShaderStage,
+@@ -1164,7 +1278,7 @@ impl Interface {
                  match layouts {
                      BindingLayoutSource::Provided(pipeline_layout) => {
                          // update the required binding size for this buffer
@@ -59415,7 +59565,7 @@ index ff467be6ea..28d4141406 100644
                              match shader_binding_sizes.entry(res.bind) {
                                  Entry::Occupied(e) => {
                                      *e.into_mut() = size.max(*e.get());
-@@ -1679,6 +1736,57 @@ impl Interface {
+@@ -1679,6 +1793,57 @@ impl Interface {
              .ok_or(StageError::MissingEntryPoint(pair.1))
              .map(|ep| ep.dual_source_blending)
      }
@@ -59473,7 +59623,7 @@ index ff467be6ea..28d4141406 100644
  }
  
  /// Validate a list of color attachment formats against `maxColorAttachmentBytesPerSample`.
-@@ -1746,3 +1854,32 @@ impl ShaderStageForValidation {
+@@ -1746,3 +1911,32 @@ impl ShaderStageForValidation {
          }
      }
  }
