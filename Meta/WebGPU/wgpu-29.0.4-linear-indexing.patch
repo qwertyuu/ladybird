@@ -63653,10 +63653,47 @@ index 588a284789..a06e925624 100644
              max_dynamic_uniform_buffers_per_pipeline_layout: ALLOC_MAX_U32,
              max_dynamic_storage_buffers_per_pipeline_layout: ALLOC_MAX_U32,
 diff --git a/wgpu-hal/src/vulkan/adapter.rs b/wgpu-hal/src/vulkan/adapter.rs
-index 6e4bbf04bf..5db114fee0 100644
+index 6e4bbf04bf..2f9899a96f 100644
 --- a/wgpu-hal/src/vulkan/adapter.rs
 +++ b/wgpu-hal/src/vulkan/adapter.rs
-@@ -1457,12 +1457,17 @@ impl PhysicalDeviceProperties {
+@@ -54,6 +54,8 @@ pub struct PhysicalDeviceFeatures {
+ 
+     /// Features provided by `VK_EXT_robustness2`.
+     robustness2: Option<vk::PhysicalDeviceRobustness2FeaturesEXT<'static>>,
++    /// Feature provided by `VK_EXT_depth_clip_enable`.
++    depth_clip_enable: Option<vk::PhysicalDeviceDepthClipEnableFeaturesEXT<'static>>,
+ 
+     /// Features provided by `VK_KHR_multiview`, promoted to Vulkan 1.1.
+     multiview: Option<vk::PhysicalDeviceMultiviewFeaturesKHR<'static>>,
+@@ -401,6 +403,14 @@ impl PhysicalDeviceFeatures {
+             } else {
+                 None
+             },
++            depth_clip_enable: if enabled_extensions.contains(&ext::depth_clip_enable::NAME) {
++                Some(
++                    vk::PhysicalDeviceDepthClipEnableFeaturesEXT::default()
++                        .depth_clip_enable(private_caps.depth_clip_enable),
++                )
++            } else {
++                None
++            },
+             multiview: if device_api_version >= vk::API_VERSION_1_1
+                 || enabled_extensions.contains(&khr::multiview::NAME)
+             {
+@@ -1308,6 +1318,12 @@ impl PhysicalDeviceProperties {
+             extensions.push(ext::robustness2::NAME);
+         }
+ 
++        // Optional `VK_EXT_depth_clip_enable` lets rasterization clip primitives
++        // while the depth clamp remains enabled for fragment shader depth output.
++        if self.supports_extension(ext::depth_clip_enable::NAME) {
++            extensions.push(ext::depth_clip_enable::NAME);
++        }
++
+         // Optional `VK_KHR_external_memory_win32`
+         if self.supports_extension(khr::external_memory_win32::NAME) {
+             extensions.push(khr::external_memory_win32::NAME);
+@@ -1457,12 +1473,17 @@ impl PhysicalDeviceProperties {
          // Prevent very large buffers on mesa and most android devices, and in all cases
          // don't risk confusing JS by exceeding the range of a double.
          let is_nvidia = self.properties.vendor_id == crate::auxil::db::nvidia::VENDOR;
@@ -63680,7 +63717,7 @@ index 6e4bbf04bf..5db114fee0 100644
  
          let max_buffer_size = max_buffer_size.min(max_buffer_size_cap);
  
-@@ -1609,11 +1614,13 @@ impl PhysicalDeviceProperties {
+@@ -1609,11 +1630,13 @@ impl PhysicalDeviceProperties {
              max_per_set_descriptors / MAX_SHADER_STAGES_PER_PIPELINE,
          );
  
@@ -63699,7 +63736,7 @@ index 6e4bbf04bf..5db114fee0 100644
  
          // TODO: programmatically determine this, if possible. It's unclear whether we can
          // as of https://github.com/gpuweb/gpuweb/issues/2965#issuecomment-1361315447.
-@@ -1642,6 +1649,7 @@ impl PhysicalDeviceProperties {
+@@ -1642,6 +1665,7 @@ impl PhysicalDeviceProperties {
              max_texture_dimension_3d: limits.max_image_dimension3_d,
              max_texture_array_layers: limits.max_image_array_layers,
              max_bind_groups: limits.max_bound_descriptor_sets,
@@ -63707,7 +63744,31 @@ index 6e4bbf04bf..5db114fee0 100644
              max_bindings_per_bind_group,
              max_dynamic_uniform_buffers_per_pipeline_layout: limits
                  .max_descriptor_set_uniform_buffers_dynamic,
-@@ -2348,7 +2356,6 @@ impl super::Instance {
+@@ -1983,6 +2007,12 @@ impl super::InstanceShared {
+                     .insert(vk::PhysicalDeviceRobustness2FeaturesEXT::default());
+                 features2 = features2.push_next(next);
+             }
++            if capabilities.supports_extension(ext::depth_clip_enable::NAME) {
++                let next = features
++                    .depth_clip_enable
++                    .insert(vk::PhysicalDeviceDepthClipEnableFeaturesEXT::default());
++                features2 = features2.push_next(next);
++            }
+             if capabilities.supports_extension(ext::texture_compression_astc_hdr::NAME) {
+                 let next = features
+                     .astc_hdr
+@@ -2323,6 +2353,10 @@ impl super::Instance {
+                     .is_some_and(|ext| ext.robust_image_access != 0),
+             },
+             robust_buffer_access2: has_robust_buffer_access2,
++            depth_clip_enable: phd_features
++                .depth_clip_enable
++                .is_some_and(|f| f.depth_clip_enable == vk::TRUE)
++                && phd_features.core.depth_clamp == vk::TRUE,
+             robust_image_access2: phd_features
+                 .robustness2
+                 .as_ref()
+@@ -2348,7 +2382,6 @@ impl super::Instance {
                  .map(|a| a.max_multiview_instance_index)
                  .unwrap_or(0),
              scratch_buffer_alignment: alignments.ray_tracing_scratch_buffer_alignment,
@@ -63728,7 +63789,7 @@ index fa85d53db2..14484fce79 100644
      }
  }
 diff --git a/wgpu-hal/src/vulkan/device.rs b/wgpu-hal/src/vulkan/device.rs
-index 5af3d6e152..e383bd9e15 100644
+index 5af3d6e152..afaa35882b 100644
 --- a/wgpu-hal/src/vulkan/device.rs
 +++ b/wgpu-hal/src/vulkan/device.rs
 @@ -1336,7 +1336,33 @@ impl crate::Device for super::Device {
@@ -63836,7 +63897,31 @@ index 5af3d6e152..e383bd9e15 100644
              }
          }
  
-@@ -2209,7 +2273,8 @@ impl crate::Device for super::Device {
+@@ -1930,7 +1994,9 @@ impl crate::Device for super::Device {
+             .polygon_mode(conv::map_polygon_mode(desc.primitive.polygon_mode))
+             .front_face(conv::map_front_face(desc.primitive.front_face))
+             .line_width(1.0)
+-            .depth_clamp_enable(desc.primitive.unclipped_depth);
++            .depth_clamp_enable(
++                desc.primitive.unclipped_depth || self.shared.private_caps.depth_clip_enable,
++            );
+         if let Some(face) = desc.primitive.cull_mode {
+             vk_rasterization = vk_rasterization.cull_mode(conv::map_cull_face(face))
+         }
+@@ -1939,6 +2005,12 @@ impl crate::Device for super::Device {
+                 .conservative_rasterization_mode(
+                     vk::ConservativeRasterizationModeEXT::OVERESTIMATE,
+                 );
++        let mut vk_depth_clip_state =
++            vk::PipelineRasterizationDepthClipStateCreateInfoEXT::default()
++                .depth_clip_enable(!desc.primitive.unclipped_depth);
++        if self.shared.private_caps.depth_clip_enable {
++            vk_rasterization = vk_rasterization.push_next(&mut vk_depth_clip_state);
++        }
+         if desc.primitive.conservative {
+             vk_rasterization = vk_rasterization.push_next(&mut vk_rasterization_conservative_state);
+         }
+@@ -2209,7 +2281,8 @@ impl crate::Device for super::Device {
      ) -> Result<super::QuerySet, crate::DeviceError> {
          // Assume each query is 256 bytes.
          // On an AMD W6800 with driver version 32.0.12030.9, occlusion queries are 256.
@@ -63846,7 +63931,7 @@ index 5af3d6e152..e383bd9e15 100644
  
          let (vk_type, pipeline_statistics) = match desc.ty {
              wgt::QueryType::Occlusion => (
-@@ -2228,7 +2293,7 @@ impl crate::Device for super::Device {
+@@ -2228,7 +2301,7 @@ impl crate::Device for super::Device {
  
          let vk_info = vk::QueryPoolCreateInfo::default()
              .query_type(vk_type)
@@ -63856,10 +63941,19 @@ index 5af3d6e152..e383bd9e15 100644
  
          let raw = unsafe { self.shared.raw.create_query_pool(&vk_info, None) }
 diff --git a/wgpu-hal/src/vulkan/mod.rs b/wgpu-hal/src/vulkan/mod.rs
-index 025f2d3248..8dfc2fb6b9 100644
+index 025f2d3248..32fe884d60 100644
 --- a/wgpu-hal/src/vulkan/mod.rs
 +++ b/wgpu-hal/src/vulkan/mod.rs
-@@ -398,8 +398,6 @@ struct PrivateCapabilities {
+@@ -351,6 +351,8 @@ struct PrivateCapabilities {
+     robust_buffer_access2: bool,
+ 
+     robust_image_access2: bool,
++    /// Native independent depth clipping with viewport-range depth clamping.
++    depth_clip_enable: bool,
+     zero_initialize_workgroup_memory: bool,
+     image_format_list: bool,
+     maximum_samplers: u32,
+@@ -398,8 +400,6 @@ struct PrivateCapabilities {
      /// `get_raytracing_pipeline_group_data` requires both a group count and a data size.
      /// The data size parameter is just this * the group count, so we store this to not
      /// require an unnecessary parameter.
