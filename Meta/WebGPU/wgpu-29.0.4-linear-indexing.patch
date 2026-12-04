@@ -11080,7 +11080,7 @@ index e11d1815c5..35542f548b 100644
  
  #[test]
 diff --git a/naga/src/front/wgsl/parse/mod.rs b/naga/src/front/wgsl/parse/mod.rs
-index 7da8f4db14..d7b70aa33d 100644
+index 7da8f4db14..e3475420d5 100644
 --- a/naga/src/front/wgsl/parse/mod.rs
 +++ b/naga/src/front/wgsl/parse/mod.rs
 @@ -83,6 +83,59 @@ struct ExpressionContext<'input, 'temp, 'out> {
@@ -11697,17 +11697,20 @@ index 7da8f4db14..d7b70aa33d 100644
  
                  let (name, ty) = self.optionally_typed_ident(lexer, &mut ctx)?;
  
-@@ -2120,6 +2358,9 @@ impl Parser {
+@@ -2120,6 +2358,12 @@ impl Parser {
              }
              (Token::Word("var"), _) => {
                  ensure_no_diag_attrs("`var`s".into(), diagnostic_filters)?;
-+                if must_use.value.is_some() {
++                // Pipeline stage attributes apply only to function
++                // declarations; module variables must not silently discard
++                // them.
++                if must_use.value.is_some() || stage.value.is_some() {
 +                    return Err(Box::new(Error::UnknownAttribute(attrib_span)));
 +                }
  
                  let mut var = self.variable_decl(lexer, &mut ctx)?;
                  var.binding = binding.take();
-@@ -2141,6 +2382,15 @@ impl Parser {
+@@ -2141,6 +2385,15 @@ impl Parser {
                      out,
                      &mut dependencies,
                  )?;
@@ -11723,7 +11726,7 @@ index 7da8f4db14..d7b70aa33d 100644
                  Some(ast::GlobalDeclKind::Fn(ast::Function {
                      entry_point: if let Some(stage) = stage.value {
                          if stage.compute_like() && workgroup_size.value.is_none() {
-@@ -2194,7 +2444,7 @@ impl Parser {
+@@ -2194,7 +2447,7 @@ impl Parser {
                  return Err(Box::new(Error::Unexpected(
                      other.1,
                      ExpectedToken::GlobalItem,
@@ -11732,7 +11735,7 @@ index 7da8f4db14..d7b70aa33d 100644
              }
          };
  
-@@ -2254,10 +2504,9 @@ impl Parser {
+@@ -2254,10 +2507,9 @@ impl Parser {
                              let extension = match kind {
                                  EnableExtension::Implemented(kind) => kind,
                                  EnableExtension::Unimplemented(kind) => {
@@ -11746,7 +11749,7 @@ index 7da8f4db14..d7b70aa33d 100644
                                  }
                              };
                              // Check if the required capability is supported
-@@ -2275,11 +2524,10 @@ impl Parser {
+@@ -2275,11 +2527,10 @@ impl Parser {
                      DirectiveKind::Requires => {
                          self.directive_ident_list(&mut lexer, |ident, span| {
                              match LanguageExtension::from_ident(ident) {
