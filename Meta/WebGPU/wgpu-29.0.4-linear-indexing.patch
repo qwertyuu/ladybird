@@ -8830,7 +8830,7 @@ index f8408695e7..184b793c04 100644
          }
      }
 diff --git a/naga/src/front/wgsl/lower/mod.rs b/naga/src/front/wgsl/lower/mod.rs
-index e7fb73e875..926a177049 100644
+index e7fb73e875..d61b690736 100644
 --- a/naga/src/front/wgsl/lower/mod.rs
 +++ b/naga/src/front/wgsl/lower/mod.rs
 @@ -3,15 +3,18 @@ use alloc::{
@@ -9938,7 +9938,54 @@ index e7fb73e875..926a177049 100644
          let fun_overloads = fun.overloads();
          let rule = self.resolve_overloads(span, fun, fun_overloads, &lowered_arguments, ctx)?;
          self.apply_automatic_conversions_for_call(&rule, &mut lowered_arguments, ctx)?;
-@@ -4411,6 +5216,22 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4344,6 +5149,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+         let image;
+         let image_span;
+         let gather;
++        let gather_has_explicit_component;
+         match fun {
+             Texture::Gather => {
+                 let image_or_component = args.next()?;
+@@ -4359,6 +5165,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+                         image = lowered_image_or_component;
+                         image_span = image_or_component_span;
+                         gather = Some(ir::SwizzleComponent::X);
++                        gather_has_explicit_component = false;
+                     }
+                     _ => {
+                         (image, image_span) = get_image_and_span(self, &mut args, ctx)?;
+@@ -4367,17 +5174,20 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+                             image_or_component_span,
+                             span,
+                         )?);
++                        gather_has_explicit_component = true;
+                     }
+                 }
+             }
+             Texture::GatherCompare => {
+                 (image, image_span) = get_image_and_span(self, &mut args, ctx)?;
+                 gather = Some(ir::SwizzleComponent::X);
++                gather_has_explicit_component = false;
+             }
+ 
+             _ => {
+                 (image, image_span) = get_image_and_span(self, &mut args, ctx)?;
+                 gather = None;
++                gather_has_explicit_component = false;
+             }
+         };
+ 
+@@ -4387,6 +5197,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+         let clamp_to_edge = matches!(fun, Texture::SampleBaseClampToEdge);
+ 
+         let (class, arrayed) = ctx.image_data(image, image_span)?;
++        if gather_has_explicit_component && matches!(class, ir::ImageClass::Depth { .. }) {
++            return Err(Box::new(Error::InvalidGatherComponent(image_span)));
++        }
+         let array_index = arrayed
+             .then(|| self.expression(args.next()?, ctx))
+             .transpose()?;
+@@ -4411,6 +5224,22 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
              Texture::SampleBias => {
                  let bias = self.expression_with_leaf_scalar(args.next()?, ir::Scalar::F32, ctx)?;
@@ -9961,7 +10008,7 @@ index e7fb73e875..926a177049 100644
                  level = ir::SampleLevel::Bias(bias);
                  depth_ref = None;
              }
-@@ -4525,7 +5346,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4525,7 +5354,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          let mode = if let Sg::BroadcastFirst = mode {
              ir::GatherMode::BroadcastFirst
          } else {
@@ -14186,6 +14233,32 @@ index b4b32b8bd5..1be362502b 100644
                  | Ti::BindingArray { .. } => TypeLayout {
                      size,
                      alignment: Alignment::ONE,
+diff --git a/naga/src/proc/mod.rs b/naga/src/proc/mod.rs
+index 112399ded9..576aa5e5c0 100644
+--- a/naga/src/proc/mod.rs
++++ b/naga/src/proc/mod.rs
+@@ -199,6 +199,21 @@ impl TryFrom<crate::Literal> for u32 {
+     }
+ }
+ 
++impl TryFrom<crate::Literal> for i32 {
++    type Error = ConstValueError;
++
++    fn try_from(value: crate::Literal) -> Result<Self, Self::Error> {
++        match value {
++            crate::Literal::I32(value) => Ok(value),
++            crate::Literal::U32(value) => value.try_into().map_err(|_| ConstValueError::InvalidType),
++            crate::Literal::AbstractInt(value) => {
++                value.try_into().map_err(|_| ConstValueError::InvalidType)
++            }
++            _ => Err(ConstValueError::InvalidType),
++        }
++    }
++}
++
+ impl TryFrom<crate::Literal> for bool {
+     type Error = ConstValueError;
+ 
 diff --git a/naga/src/proc/overloads/mathfunction.rs b/naga/src/proc/overloads/mathfunction.rs
 index 82ab96930b..d5e02a2815 100644
 --- a/naga/src/proc/overloads/mathfunction.rs
@@ -16375,7 +16448,7 @@ index 30ab11aef9..1bda5a7c49 100644
      );
      assert_eq!(info[non_uniform_global], GlobalUse::READ | GlobalUse::WRITE);
 diff --git a/naga/src/valid/expression.rs b/naga/src/valid/expression.rs
-index 3972ca1fb0..1d13f9e269 100644
+index 3972ca1fb0..323d3e4d60 100644
 --- a/naga/src/valid/expression.rs
 +++ b/naga/src/valid/expression.rs
 @@ -9,7 +9,11 @@ use crate::{
@@ -16434,7 +16507,16 @@ index 3972ca1fb0..1d13f9e269 100644
      ComparisonSamplingMismatch {
          image: crate::ImageClass,
          sampler: bool,
-@@ -147,7 +169,9 @@ pub enum ExpressionError {
+@@ -121,6 +143,8 @@ pub enum ExpressionError {
+     InvalidGatherLevel,
+     #[error("Gather component {0:?} doesn't exist in the image")]
+     InvalidGatherComponent(crate::SwizzleComponent),
++    #[error("Gather offset component {0} is outside the range [-8, 7]")]
++    InvalidGatherOffset(i32),
+     #[error("Gather can't be done for image dimension {0:?}")]
+     InvalidGatherDimension(crate::ImageDimension),
+     #[error("Sample level (exact) type {0:?} has an invalid type")]
+@@ -147,7 +171,9 @@ pub enum ExpressionError {
      MissingCapabilities(super::Capabilities),
      #[error(transparent)]
      Literal(#[from] LiteralError),
@@ -16445,7 +16527,7 @@ index 3972ca1fb0..1d13f9e269 100644
      UnsupportedWidth(crate::MathFunction, crate::ScalarKind, crate::Bytes),
      #[error("Invalid operand for cooperative op")]
      InvalidCooperativeOperand(Handle<crate::Expression>),
-@@ -156,6 +180,16 @@ pub enum ExpressionError {
+@@ -156,6 +182,16 @@ pub enum ExpressionError {
          lhs_type: crate::TypeInner,
          rhs_expr: Handle<crate::Expression>,
      },
@@ -16462,7 +16544,7 @@ index 3972ca1fb0..1d13f9e269 100644
  }
  
  #[derive(Clone, Debug, thiserror::Error)]
-@@ -242,7 +276,7 @@ impl super::Validator {
+@@ -242,7 +278,7 @@ impl super::Validator {
                  _ => return Err(ConstExpressionError::InvalidSplatType(value)),
              },
              _ if global_expr_kind.is_const(handle) || self.overrides_resolved => {
@@ -16471,7 +16553,7 @@ index 3972ca1fb0..1d13f9e269 100644
              }
              // the constant evaluator will report errors about override-expressions
              _ => {}
-@@ -319,6 +353,332 @@ impl super::Validator {
+@@ -319,6 +355,332 @@ impl super::Validator {
          }
      }
  
@@ -16804,7 +16886,7 @@ index 3972ca1fb0..1d13f9e269 100644
      #[allow(clippy::too_many_arguments)]
      pub(super) fn validate_expression(
          &self,
-@@ -338,6 +698,12 @@ impl super::Validator {
+@@ -338,6 +700,12 @@ impl super::Validator {
              info,
          };
  
@@ -16817,7 +16899,7 @@ index 3972ca1fb0..1d13f9e269 100644
          let stages = match *expression {
              E::Access { base, index } => {
                  let base_type = &resolver[base];
-@@ -365,31 +731,36 @@ impl super::Validator {
+@@ -365,31 +733,36 @@ impl super::Validator {
                      }
                  }
  
@@ -16877,7 +16959,7 @@ index 3972ca1fb0..1d13f9e269 100644
                      }
                  }
  
-@@ -486,17 +857,25 @@ impl super::Validator {
+@@ -486,17 +859,25 @@ impl super::Validator {
              E::LocalVariable(_handle) => ShaderStages::all(),
              E::Load { pointer } => {
                  match resolver[pointer] {
@@ -16908,7 +16990,33 @@ index 3972ca1fb0..1d13f9e269 100644
              }
              E::ImageSample {
                  image,
-@@ -620,7 +999,7 @@ impl super::Validator {
+@@ -600,6 +981,25 @@ impl super::Validator {
+                             return Err(ExpressionError::InvalidSampleOffset(dim, const_expr));
+                         }
+                     }
++                    if gather.is_some() {
++                        let check_component = |component| {
++                            module
++                                .to_ctx()
++                                .get_const_val_from::<i32, _>(component, &function.expressions)
++                                .ok()
++                                .filter(|value| !(-8..=7).contains(value))
++                        };
++                        let invalid = match function.expressions[const_expr] {
++                            E::Compose { ref components, .. } => {
++                                components.iter().find_map(|&c| check_component(c))
++                            }
++                            E::Splat { value, .. } => check_component(value),
++                            _ => check_component(const_expr),
++                        };
++                        if let Some(value) = invalid {
++                            return Err(ExpressionError::InvalidGatherOffset(value));
++                        }
++                    }
+                 }
+ 
+                 // check depth reference type
+@@ -620,7 +1020,7 @@ impl super::Validator {
                      match dim {
                          crate::ImageDimension::D2 | crate::ImageDimension::Cube => {}
                          crate::ImageDimension::D1 | crate::ImageDimension::D3 => {
@@ -16917,7 +17025,7 @@ index 3972ca1fb0..1d13f9e269 100644
                          }
                      };
                      let max_component = match class {
-@@ -699,7 +1078,7 @@ impl super::Validator {
+@@ -699,7 +1099,7 @@ impl super::Validator {
                                      ..
                                  }) => {}
                                  _ => {
@@ -16926,7 +17034,7 @@ index 3972ca1fb0..1d13f9e269 100644
                                  }
                              },
                              _ => match resolver[expr] {
-@@ -707,7 +1086,7 @@ impl super::Validator {
+@@ -707,7 +1107,7 @@ impl super::Validator {
                                      kind: Sk::Float, ..
                                  }) => {}
                                  _ => {
@@ -16935,7 +17043,7 @@ index 3972ca1fb0..1d13f9e269 100644
                                  }
                              },
                          }
-@@ -748,7 +1127,9 @@ impl super::Validator {
+@@ -748,7 +1148,9 @@ impl super::Validator {
                                      },
                              } if size as u32 == num_components => {}
                              _ => {
@@ -16946,7 +17054,7 @@ index 3972ca1fb0..1d13f9e269 100644
                              }
                          }
                          match resolver[y] {
-@@ -763,7 +1144,9 @@ impl super::Validator {
+@@ -763,7 +1165,9 @@ impl super::Validator {
                                      },
                              } if size as u32 == num_components => {}
                              _ => {
@@ -16957,7 +17065,7 @@ index 3972ca1fb0..1d13f9e269 100644
                              }
                          }
                          ShaderStages::all()
-@@ -846,7 +1229,7 @@ impl super::Validator {
+@@ -846,7 +1250,7 @@ impl super::Validator {
                                      _ => {
                                          return Err(ExpressionError::InvalidImageOtherIndexType(
                                              level,
@@ -16966,7 +17074,7 @@ index 3972ca1fb0..1d13f9e269 100644
                                      }
                                  }
                                  class.is_mipmapped()
-@@ -992,11 +1375,7 @@ impl super::Validator {
+@@ -992,11 +1396,7 @@ impl super::Validator {
                          }
                      }
                      Bo::LogicalAnd | Bo::LogicalOr => match *left_inner {
@@ -16979,7 +17087,7 @@ index 3972ca1fb0..1d13f9e269 100644
                          ref other => {
                              log::debug!("Op {op:?} left type {other:?}");
                              false
-@@ -1071,6 +1450,11 @@ impl super::Validator {
+@@ -1071,6 +1471,11 @@ impl super::Validator {
                  if matches!(op, Bo::ShiftLeft | Bo::ShiftRight) {
                      Self::validate_constant_shift_amounts(left_inner, right, module, function)?;
                  }
@@ -16991,7 +17099,7 @@ index 3972ca1fb0..1d13f9e269 100644
                  ShaderStages::all()
              }
              E::Select {
-@@ -1124,12 +1508,14 @@ impl super::Validator {
+@@ -1124,12 +1529,14 @@ impl super::Validator {
              E::Derivative { expr, .. } => {
                  match resolver[expr] {
                      Ti::Scalar(Sc {
@@ -17008,7 +17116,7 @@ index 3972ca1fb0..1d13f9e269 100644
                              },
                          ..
                      } => {}
-@@ -1236,6 +1622,37 @@ impl super::Validator {
+@@ -1236,6 +1643,37 @@ impl super::Validator {
                      return Err(ExpressionError::WrongArgumentCount(fun));
                  }
  
@@ -17046,7 +17154,7 @@ index 3972ca1fb0..1d13f9e269 100644
                  ShaderStages::all()
              }
              E::As {
-@@ -1259,6 +1676,37 @@ impl super::Validator {
+@@ -1259,6 +1697,37 @@ impl super::Validator {
                  }
                  ShaderStages::all()
              }
@@ -17084,7 +17192,7 @@ index 3972ca1fb0..1d13f9e269 100644
              E::CallResult(function) => mod_info.functions[function.index()].available_stages,
              E::AtomicResult { .. } => {
                  // These expressions are validated when we check the `Atomic` statement
-@@ -1297,6 +1745,153 @@ impl super::Validator {
+@@ -1297,6 +1766,153 @@ impl super::Validator {
                      return Err(ExpressionError::InvalidArrayType(expr));
                  }
              },
@@ -17238,7 +17346,7 @@ index 3972ca1fb0..1d13f9e269 100644
              E::RayQueryProceedResult => ShaderStages::all(),
              E::RayQueryGetIntersection {
                  query,
-@@ -1409,6 +2004,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
+@@ -1409,6 +2025,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
      let is_nan = match literal {
          crate::Literal::F64(v) => v.is_nan(),
          crate::Literal::F32(v) => v.is_nan(),
@@ -17246,7 +17354,7 @@ index 3972ca1fb0..1d13f9e269 100644
          _ => false,
      };
      if is_nan {
-@@ -1418,6 +2014,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
+@@ -1418,6 +2035,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
      let is_infinite = match literal {
          crate::Literal::F64(v) => v.is_infinite(),
          crate::Literal::F32(v) => v.is_infinite(),
@@ -17254,7 +17362,7 @@ index 3972ca1fb0..1d13f9e269 100644
          _ => false,
      };
      if is_infinite {
-@@ -1427,6 +2024,44 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
+@@ -1427,6 +2045,44 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
      Ok(())
  }
  
