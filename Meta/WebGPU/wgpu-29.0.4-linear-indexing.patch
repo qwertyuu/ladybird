@@ -10964,7 +10964,7 @@ index ea3e43e3dd..381c0cf1d8 100644
              Ok(num) => Ok(Number::F32(num)),
              // can only be ParseHexfErrorKind::Inexact but we can't check since it's private
 diff --git a/naga/src/front/wgsl/tests.rs b/naga/src/front/wgsl/tests.rs
-index c94ea1d0ae..da4437ab07 100644
+index c94ea1d0ae..333a07afc5 100644
 --- a/naga/src/front/wgsl/tests.rs
 +++ b/naga/src/front/wgsl/tests.rs
 @@ -28,6 +28,200 @@ fn parse_types() {
@@ -12203,7 +12203,7 @@ index c94ea1d0ae..da4437ab07 100644
 +                 @group(0) @binding(0) var<storage, read> data : buffer<128>;
 +                 @group(0) @binding(1) var<storage, read_write> output : u32;
 +                 @compute @workgroup_size(1) fn main() {
-+                     let view = bufferArrayView<T_arr>(&data, 0u, 64u);
++                     let view = bufferArrayView<T_arr>(&data, 0u, 56u);
 +                     output = arrayLength(&(*view).b);
 +                 }",
 +            )
@@ -16375,7 +16375,7 @@ index 30ab11aef9..1bda5a7c49 100644
      );
      assert_eq!(info[non_uniform_global], GlobalUse::READ | GlobalUse::WRITE);
 diff --git a/naga/src/valid/expression.rs b/naga/src/valid/expression.rs
-index 3972ca1fb0..601a8309c9 100644
+index 3972ca1fb0..1d13f9e269 100644
 --- a/naga/src/valid/expression.rs
 +++ b/naga/src/valid/expression.rs
 @@ -9,7 +9,11 @@ use crate::{
@@ -16391,7 +16391,7 @@ index 3972ca1fb0..601a8309c9 100644
      NotInScope,
      #[error("Base type {0:?} is not compatible with this expression")]
      InvalidBaseType(Handle<crate::Expression>),
-@@ -25,6 +29,12 @@ pub enum ExpressionError {
+@@ -25,6 +29,20 @@ pub enum ExpressionError {
      InvalidPointerType(Handle<crate::Expression>),
      #[error("Array length of {0:?} can't be done")]
      InvalidArrayType(Handle<crate::Expression>),
@@ -16401,10 +16401,18 @@ index 3972ca1fb0..601a8309c9 100644
 +    InvalidBufferViewOffset(Handle<crate::Expression>),
 +    #[error("bufferView view extends beyond the fixed-size buffer")]
 +    BufferViewOutOfBounds(Handle<crate::Expression>),
++    #[error("bufferArrayView type must not have a fixed footprint")]
++    InvalidBufferArrayViewType(Handle<crate::Expression>),
++    #[error("bufferArrayView size is invalid for its element type")]
++    InvalidBufferArrayViewSize(Handle<crate::Expression>),
++    #[error("bufferArrayView size is not a whole number of array elements")]
++    InvalidBufferArrayViewStride(Handle<crate::Expression>),
++    #[error("bufferArrayView view extends beyond the fixed-size buffer")]
++    BufferArrayViewOutOfBounds(Handle<crate::Expression>),
      #[error("Get intersection of {0:?} can't be done")]
      InvalidRayQueryType(Handle<crate::Expression>),
      #[error("Splatting {0:?} can't be done")]
-@@ -56,7 +66,9 @@ pub enum ExpressionError {
+@@ -56,7 +74,9 @@ pub enum ExpressionError {
          rhs_expr: Handle<crate::Expression>,
          rhs_type: crate::TypeInner,
      },
@@ -16415,7 +16423,7 @@ index 3972ca1fb0..601a8309c9 100644
      SelectValuesTypeMismatch {
          accept: crate::TypeInner,
          reject: crate::TypeInner,
-@@ -103,7 +115,9 @@ pub enum ExpressionError {
+@@ -103,7 +123,9 @@ pub enum ExpressionError {
      InvalidImageOtherIndexType(Handle<crate::Expression>),
      #[error("Image coordinate type of {1:?} does not match dimension {0:?}")]
      InvalidImageCoordinateType(crate::ImageDimension, Handle<crate::Expression>),
@@ -16426,7 +16434,7 @@ index 3972ca1fb0..601a8309c9 100644
      ComparisonSamplingMismatch {
          image: crate::ImageClass,
          sampler: bool,
-@@ -147,7 +161,9 @@ pub enum ExpressionError {
+@@ -147,7 +169,9 @@ pub enum ExpressionError {
      MissingCapabilities(super::Capabilities),
      #[error(transparent)]
      Literal(#[from] LiteralError),
@@ -16437,7 +16445,7 @@ index 3972ca1fb0..601a8309c9 100644
      UnsupportedWidth(crate::MathFunction, crate::ScalarKind, crate::Bytes),
      #[error("Invalid operand for cooperative op")]
      InvalidCooperativeOperand(Handle<crate::Expression>),
-@@ -156,6 +172,16 @@ pub enum ExpressionError {
+@@ -156,6 +180,16 @@ pub enum ExpressionError {
          lhs_type: crate::TypeInner,
          rhs_expr: Handle<crate::Expression>,
      },
@@ -16454,7 +16462,7 @@ index 3972ca1fb0..601a8309c9 100644
  }
  
  #[derive(Clone, Debug, thiserror::Error)]
-@@ -242,7 +268,7 @@ impl super::Validator {
+@@ -242,7 +276,7 @@ impl super::Validator {
                  _ => return Err(ConstExpressionError::InvalidSplatType(value)),
              },
              _ if global_expr_kind.is_const(handle) || self.overrides_resolved => {
@@ -16463,7 +16471,7 @@ index 3972ca1fb0..601a8309c9 100644
              }
              // the constant evaluator will report errors about override-expressions
              _ => {}
-@@ -319,6 +345,332 @@ impl super::Validator {
+@@ -319,6 +353,332 @@ impl super::Validator {
          }
      }
  
@@ -16796,7 +16804,7 @@ index 3972ca1fb0..601a8309c9 100644
      #[allow(clippy::too_many_arguments)]
      pub(super) fn validate_expression(
          &self,
-@@ -338,6 +690,12 @@ impl super::Validator {
+@@ -338,6 +698,12 @@ impl super::Validator {
              info,
          };
  
@@ -16809,7 +16817,7 @@ index 3972ca1fb0..601a8309c9 100644
          let stages = match *expression {
              E::Access { base, index } => {
                  let base_type = &resolver[base];
-@@ -365,31 +723,36 @@ impl super::Validator {
+@@ -365,31 +731,36 @@ impl super::Validator {
                      }
                  }
  
@@ -16869,7 +16877,7 @@ index 3972ca1fb0..601a8309c9 100644
                      }
                  }
  
-@@ -486,17 +849,25 @@ impl super::Validator {
+@@ -486,17 +857,25 @@ impl super::Validator {
              E::LocalVariable(_handle) => ShaderStages::all(),
              E::Load { pointer } => {
                  match resolver[pointer] {
@@ -16900,7 +16908,7 @@ index 3972ca1fb0..601a8309c9 100644
              }
              E::ImageSample {
                  image,
-@@ -620,7 +991,7 @@ impl super::Validator {
+@@ -620,7 +999,7 @@ impl super::Validator {
                      match dim {
                          crate::ImageDimension::D2 | crate::ImageDimension::Cube => {}
                          crate::ImageDimension::D1 | crate::ImageDimension::D3 => {
@@ -16909,7 +16917,7 @@ index 3972ca1fb0..601a8309c9 100644
                          }
                      };
                      let max_component = match class {
-@@ -699,7 +1070,7 @@ impl super::Validator {
+@@ -699,7 +1078,7 @@ impl super::Validator {
                                      ..
                                  }) => {}
                                  _ => {
@@ -16918,7 +16926,7 @@ index 3972ca1fb0..601a8309c9 100644
                                  }
                              },
                              _ => match resolver[expr] {
-@@ -707,7 +1078,7 @@ impl super::Validator {
+@@ -707,7 +1086,7 @@ impl super::Validator {
                                      kind: Sk::Float, ..
                                  }) => {}
                                  _ => {
@@ -16927,7 +16935,7 @@ index 3972ca1fb0..601a8309c9 100644
                                  }
                              },
                          }
-@@ -748,7 +1119,9 @@ impl super::Validator {
+@@ -748,7 +1127,9 @@ impl super::Validator {
                                      },
                              } if size as u32 == num_components => {}
                              _ => {
@@ -16938,7 +16946,7 @@ index 3972ca1fb0..601a8309c9 100644
                              }
                          }
                          match resolver[y] {
-@@ -763,7 +1136,9 @@ impl super::Validator {
+@@ -763,7 +1144,9 @@ impl super::Validator {
                                      },
                              } if size as u32 == num_components => {}
                              _ => {
@@ -16949,7 +16957,7 @@ index 3972ca1fb0..601a8309c9 100644
                              }
                          }
                          ShaderStages::all()
-@@ -846,7 +1221,7 @@ impl super::Validator {
+@@ -846,7 +1229,7 @@ impl super::Validator {
                                      _ => {
                                          return Err(ExpressionError::InvalidImageOtherIndexType(
                                              level,
@@ -16958,7 +16966,7 @@ index 3972ca1fb0..601a8309c9 100644
                                      }
                                  }
                                  class.is_mipmapped()
-@@ -992,11 +1367,7 @@ impl super::Validator {
+@@ -992,11 +1375,7 @@ impl super::Validator {
                          }
                      }
                      Bo::LogicalAnd | Bo::LogicalOr => match *left_inner {
@@ -16971,7 +16979,7 @@ index 3972ca1fb0..601a8309c9 100644
                          ref other => {
                              log::debug!("Op {op:?} left type {other:?}");
                              false
-@@ -1071,6 +1442,11 @@ impl super::Validator {
+@@ -1071,6 +1450,11 @@ impl super::Validator {
                  if matches!(op, Bo::ShiftLeft | Bo::ShiftRight) {
                      Self::validate_constant_shift_amounts(left_inner, right, module, function)?;
                  }
@@ -16983,7 +16991,7 @@ index 3972ca1fb0..601a8309c9 100644
                  ShaderStages::all()
              }
              E::Select {
-@@ -1124,12 +1500,14 @@ impl super::Validator {
+@@ -1124,12 +1508,14 @@ impl super::Validator {
              E::Derivative { expr, .. } => {
                  match resolver[expr] {
                      Ti::Scalar(Sc {
@@ -17000,7 +17008,7 @@ index 3972ca1fb0..601a8309c9 100644
                              },
                          ..
                      } => {}
-@@ -1236,6 +1614,37 @@ impl super::Validator {
+@@ -1236,6 +1622,37 @@ impl super::Validator {
                      return Err(ExpressionError::WrongArgumentCount(fun));
                  }
  
@@ -17038,7 +17046,7 @@ index 3972ca1fb0..601a8309c9 100644
                  ShaderStages::all()
              }
              E::As {
-@@ -1259,6 +1668,37 @@ impl super::Validator {
+@@ -1259,6 +1676,37 @@ impl super::Validator {
                  }
                  ShaderStages::all()
              }
@@ -17076,7 +17084,7 @@ index 3972ca1fb0..601a8309c9 100644
              E::CallResult(function) => mod_info.functions[function.index()].available_stages,
              E::AtomicResult { .. } => {
                  // These expressions are validated when we check the `Atomic` statement
-@@ -1297,6 +1737,108 @@ impl super::Validator {
+@@ -1297,6 +1745,153 @@ impl super::Validator {
                      return Err(ExpressionError::InvalidArrayType(expr));
                  }
              },
@@ -17129,6 +17137,24 @@ index 3972ca1fb0..601a8309c9 100644
 +                        }) => {}
 +                        _ => return Err(ExpressionError::InvalidIndexType(size)),
 +                    }
++                    if expr_kind.is_const(size) || self.overrides_resolved {
++                        let size_value = module
++                            .to_ctx()
++                            .get_const_val_from::<u32, _>(size, &function.expressions)
++                            .map_err(|_| ExpressionError::InvalidBufferArrayViewSize(size))?;
++                        let (min_size, array_offset, stride) =
++                            buffer_array_view_layout(module, base);
++                        if size_value < min_size {
++                            return Err(ExpressionError::InvalidBufferArrayViewSize(size));
++                        }
++                        if stride != 0
++                            && size_value
++                                .checked_sub(array_offset)
++                                .is_none_or(|payload| payload % stride != 0)
++                        {
++                            return Err(ExpressionError::InvalidBufferArrayViewStride(size));
++                        }
++                    }
 +                }
 +                if !self.types[base.index()]
 +                    .flags
@@ -17136,12 +17162,19 @@ index 3972ca1fb0..601a8309c9 100644
 +                {
 +                    return Err(ExpressionError::InvalidBufferLengthArg(pointer));
 +                }
++                if matches!(expression, E::BufferArrayView { .. })
++                    && self.types[base.index()]
++                        .flags
++                        .contains(TypeFlags::SIZED)
++                {
++                    return Err(ExpressionError::InvalidBufferArrayViewType(root));
++                }
 +
 +                // WGSL requires compile-time diagnostics when a constant
 +                // view offset is negative, misaligned, or outside a fixed
 +                // size buffer. Runtime offsets remain implementation-defined
 +                // and are guarded by the backend lowering.
-+                if expr_kind.is_const(offset) {
++                if expr_kind.is_const(offset) || self.overrides_resolved {
 +                    let offset_value = match module
 +                        .to_ctx()
 +                        .get_const_val_from::<u32, _>(offset, &function.expressions)
@@ -17163,18 +17196,38 @@ index 3972ca1fb0..601a8309c9 100644
 +                            _ => unreachable!("buffer pointer type validated above"),
 +                        };
 +                        if let Ti::Buffer { size, .. } = *buffer_type {
-+                            if let (Ok(crate::proc::IndexableLength::Known(buffer_size)), true) = (
-+                                size.resolve(module.to_ctx()),
-+                                self.types[base.index()]
-+                                    .flags
-+                                    .contains(TypeFlags::CREATION_RESOLVED),
-+                            ) {
-+                                let view_size = module.types[base].inner.size(module.to_ctx());
-+                                if offset_value
-+                                    .checked_add(view_size)
-+                                    .is_none_or(|end| end > buffer_size)
-+                                {
-+                                    return Err(ExpressionError::BufferViewOutOfBounds(offset));
++                            if let Ok(crate::proc::IndexableLength::Known(buffer_size)) =
++                                size.resolve(module.to_ctx())
++                            {
++                                if let E::BufferArrayView { size, .. } = *expression {
++                                    let (_, _, _) = buffer_array_view_layout(module, base);
++                                    if expr_kind.is_const(size) || self.overrides_resolved {
++                                        let size_value = module
++                                            .to_ctx()
++                                            .get_const_val_from::<u32, _>(
++                                                size,
++                                                &function.expressions,
++                                            )
++                                            .map_err(|_| {
++                                                ExpressionError::InvalidBufferArrayViewSize(size)
++                                            })?;
++                                        if offset_value
++                                            .checked_add(size_value)
++                                            .is_none_or(|end| end > buffer_size)
++                                        {
++                                            return Err(
++                                                ExpressionError::BufferArrayViewOutOfBounds(offset),
++                                            );
++                                        }
++                                    }
++                                } else {
++                                    let view_size = module.types[base].inner.size(module.to_ctx());
++                                    if offset_value
++                                        .checked_add(view_size)
++                                        .is_none_or(|end| end > buffer_size)
++                                    {
++                                        return Err(ExpressionError::BufferViewOutOfBounds(offset));
++                                    }
 +                                }
 +                            }
 +                        }
@@ -17185,7 +17238,7 @@ index 3972ca1fb0..601a8309c9 100644
              E::RayQueryProceedResult => ShaderStages::all(),
              E::RayQueryGetIntersection {
                  query,
-@@ -1409,6 +1951,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
+@@ -1409,6 +2004,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
      let is_nan = match literal {
          crate::Literal::F64(v) => v.is_nan(),
          crate::Literal::F32(v) => v.is_nan(),
@@ -17193,7 +17246,7 @@ index 3972ca1fb0..601a8309c9 100644
          _ => false,
      };
      if is_nan {
-@@ -1418,6 +1961,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
+@@ -1418,6 +2014,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
      let is_infinite = match literal {
          crate::Literal::F64(v) => v.is_infinite(),
          crate::Literal::F32(v) => v.is_infinite(),
@@ -17201,10 +17254,34 @@ index 3972ca1fb0..601a8309c9 100644
          _ => false,
      };
      if is_infinite {
-@@ -1427,6 +1971,20 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
+@@ -1427,6 +2024,44 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
      Ok(())
  }
  
++fn buffer_array_view_layout(module: &crate::Module, ty: Handle<crate::Type>) -> (u32, u32, u32) {
++    use crate::{ArraySize, TypeInner};
++
++    match module.types[ty].inner {
++        TypeInner::Array {
++            size: ArraySize::Dynamic,
++            stride,
++            ..
++        } => (stride, 0, stride),
++        TypeInner::Struct { ref members, .. } => {
++            let last = members.last().expect("validated non-empty struct");
++            match module.types[last.ty].inner {
++                TypeInner::Array {
++                    size: ArraySize::Dynamic,
++                    stride,
++                    ..
++                } => (last.offset.saturating_add(stride), last.offset, stride),
++                _ => (0, 0, 0),
++            }
++        }
++        _ => (0, 0, 0),
++    }
++}
++
 +fn contains_abstract_type(inner: &crate::TypeInner, types: &UniqueArena<crate::Type>) -> bool {
 +    use crate::{ScalarKind as Sk, TypeInner as Ti};
 +    match inner {
@@ -18063,7 +18140,7 @@ index 98924cbc5c..940c702cb9 100644
                      if !matches!(
                          ep.stage,
 diff --git a/naga/src/valid/mod.rs b/naga/src/valid/mod.rs
-index d772bf04f9..36ea4fbd17 100644
+index d772bf04f9..3373178c19 100644
 --- a/naga/src/valid/mod.rs
 +++ b/naga/src/valid/mod.rs
 @@ -214,6 +214,10 @@ bitflags::bitflags! {
@@ -18156,7 +18233,7 @@ index d772bf04f9..36ea4fbd17 100644
                  }
              }
          }
-@@ -893,6 +934,124 @@ impl Validator {
+@@ -893,6 +934,139 @@ impl Validator {
      }
  }
  
@@ -18170,32 +18247,47 @@ index d772bf04f9..36ea4fbd17 100644
 +    let expression_kinds = ExpressionKindTracker::from_arena(&function.expressions);
 +
 +    for (_, expression) in function.expressions.iter() {
-+        let crate::Expression::BufferView {
-+            pointer,
-+            offset,
-+            base,
-+        } = *expression
-+        else {
-+            continue;
++        let (pointer, required_size) = match *expression {
++            crate::Expression::BufferView { pointer, offset, base } => {
++                if !expression_kinds.is_const_or_override(offset) {
++                    continue;
++                }
++                let Ok(offset) = module
++                    .to_ctx()
++                    .get_const_val_from::<u32, _>(offset, &function.expressions)
++                else {
++                    continue;
++                };
++                let min_type_size = module.types[base]
++                    .inner
++                    .try_size(module.to_ctx())
++                    .unwrap_or(0);
++                (pointer, offset.checked_add(min_type_size).unwrap_or(u32::MAX))
++            }
++            crate::Expression::BufferArrayView { pointer, offset, size, .. } => {
++                if !expression_kinds.is_const_or_override(offset)
++                    || !expression_kinds.is_const_or_override(size)
++                {
++                    continue;
++                }
++                let (Ok(offset), Ok(size)) = (
++                    module
++                        .to_ctx()
++                        .get_const_val_from::<u32, _>(offset, &function.expressions),
++                    module
++                        .to_ctx()
++                        .get_const_val_from::<u32, _>(size, &function.expressions),
++                ) else {
++                    continue;
++                };
++                (pointer, offset.checked_add(size).unwrap_or(u32::MAX))
++            }
++            _ => continue,
 +        };
 +        let crate::Expression::FunctionArgument(argument_index) = function.expressions[pointer]
 +        else {
 +            continue;
 +        };
-+        if !expression_kinds.is_const(offset) {
-+            continue;
-+        }
-+        let Ok(offset) = module
-+            .to_ctx()
-+            .get_const_val_from::<u32, _>(offset, &function.expressions)
-+        else {
-+            continue;
-+        };
-+        let min_type_size = module.types[base]
-+            .inner
-+            .try_size(module.to_ctx())
-+            .unwrap_or(0);
-+        let required_size = offset.checked_add(min_type_size).unwrap_or(u32::MAX);
 +        if let Some(requirement) = requirements.get_mut(argument_index as usize) {
 +            *requirement = (*requirement).max(required_size);
 +        }
@@ -18281,7 +18373,7 @@ index d772bf04f9..36ea4fbd17 100644
  fn validate_atomic_compare_exchange_struct(
      types: &crate::UniqueArena<crate::Type>,
      members: &[crate::StructMember],
-@@ -904,3 +1063,57 @@ fn validate_atomic_compare_exchange_struct(
+@@ -904,3 +1078,57 @@ fn validate_atomic_compare_exchange_struct(
          && members[1].name.as_deref() == Some("exchanged")
          && types[members[1].ty].inner == crate::TypeInner::Scalar(crate::Scalar::BOOL)
  }
