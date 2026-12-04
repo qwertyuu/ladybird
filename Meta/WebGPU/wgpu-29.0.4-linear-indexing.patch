@@ -25,10 +25,10 @@ index 2426827ef4..890ea39b14 100644
  env_logger = { version = "0.11", git = "https://github.com/rust-cli/env_logger.git", rev = "d550741" }
  libtest-mimic = { version = "0.8", git = "https://github.com/cwfitzgerald/libtest-mimic.git", rev = "9979b3c" }
 diff --git a/cts_runner/fail.lst b/cts_runner/fail.lst
-index 112eba6a5a..fc6b2ac7e1 100644
+index 112eba6a5a..1439d2ce76 100644
 --- a/cts_runner/fail.lst
 +++ b/cts_runner/fail.lst
-@@ -16,10 +16,7 @@ webgpu:api,operation,rendering,3d_texture_slices:* // https://github.com/gfx-rs/
+@@ -16,11 +16,7 @@ webgpu:api,operation,rendering,3d_texture_slices:* // https://github.com/gfx-rs/
  
  webgpu:api,validation,buffer,create:new_usages,* // https://github.com/denoland/deno/issues/33846; possibly issues with wgpu extensions
  webgpu:api,validation,buffer,mapping:* // crash
@@ -36,11 +36,12 @@ index 112eba6a5a..fc6b2ac7e1 100644
 -webgpu:api,validation,capability_checks,limits,* // 60%, workgroup storage size validation unimplemented; interstage vars counting; bind group timing on dx12
 -webgpu:api,validation,compute_pipeline:limits,workgroup_storage_size:* // 0%
 -webgpu:api,validation,compute_pipeline:overrides,workgroup_size,limits,workgroup_storage_size:* // 0%, missing workgroup storage size validation
+-webgpu:api,validation,compute_pipeline:overrides,workgroup_size,limits:* // 0%
 +webgpu:api,validation,capability_checks,limits,* // Remaining failures include maxColorAttachmentBytesPerSample cases using 4x rgba32uint and workgroup_size override limits.
- webgpu:api,validation,compute_pipeline:overrides,workgroup_size,limits:* // 0%
  webgpu:api,validation,createBindGroup:buffer,resource_state:* // 0%, https://github.com/gfx-rs/wgpu/issues/7881
  webgpu:api,validation,createBindGroup:external_texture,* // 0%, no external external texture in deno
-@@ -45,7 +42,6 @@ webgpu:api,validation,encoding,render_bundle:* // 81%, readonly flag normalizati
+ webgpu:api,validation,createBindGroup:texture,resource_state:* // crash, https://github.com/gfx-rs/wgpu/issues/7881
+@@ -45,7 +41,6 @@ webgpu:api,validation,encoding,render_bundle:* // 81%, readonly flag normalizati
  webgpu:api,validation,image_copy,buffer_texture_copies:* // https://github.com/gfx-rs/wgpu/issues/7946
  webgpu:api,validation,layout_shader_compat:pipeline_layout_shader_exact_match:* // dx12, https://bugzilla.mozilla.org/show_bug.cgi?id=2017725
  webgpu:api,validation,non_filterable_texture:non_filterable_texture_with_filtering_sampler:* // 80%, depth textures with filtering samplers
@@ -48,8 +49,17 @@ index 112eba6a5a..fc6b2ac7e1 100644
  webgpu:api,validation,queue,buffer_mapped:* // ***, vulkan
  webgpu:api,validation,queue,destroyed,* // 71%, writeBuffer/writeTexture return value, destroyed query set
  webgpu:api,validation,queue,writeBuffer:ranges:* // 0%, missing OperationError for invalid ranges
+@@ -84,7 +79,7 @@ webgpu:shader,validation,expression,binary,comparison:* // 74%, https://github.c
+ webgpu:shader,validation,expression,binary,div_rem:* // 86%, https://github.com/gfx-rs/wgpu/issues/5474
+ webgpu:shader,validation,expression,binary,short_circuiting_and_or:* // 92%, https://github.com/gfx-rs/wgpu/issues/8440
+ webgpu:shader,validation,expression,call,builtin,abs:* // 98%, atomic type validation gap, https://github.com/gfx-rs/wgpu/issues/5474
+-webgpu:shader,validation,expression,call,builtin,acosh:* // 56%, missing domain validation [1,∞) in const eval
++webgpu:shader,validation,expression,call,builtin,acosh:* // 56%, missing domain validation [1,âˆž) in const eval
+ webgpu:shader,validation,expression,call,builtin,atomics:* // 86%, atomics in vertex shaders, invalid address spaces/access modes
+ webgpu:shader,validation,expression,call,builtin,bitcast:* // 57%, bitcast const-eval unimplemented; size validation missing; f16 vector validation incorrect
+ webgpu:shader,validation,expression,call,builtin,clamp:* // 71%, clamp low<=high constraint not checked for const/override parameters
 diff --git a/cts_runner/test.lst b/cts_runner/test.lst
-index 331532250d..7903a9c197 100644
+index 331532250d..6845eaf928 100644
 --- a/cts_runner/test.lst
 +++ b/cts_runner/test.lst
 @@ -58,6 +58,7 @@ webgpu:api,operation,vertex_state,correctness:setVertexBuffer_offset_and_attribu
@@ -60,7 +70,16 @@ index 331532250d..7903a9c197 100644
  webgpu:api,validation,capability_checks,limits,maxBindGroups:setBindGroup,*
  webgpu:api,validation,capability_checks,limits,maxBindingsPerBindGroup:validate,*
  webgpu:api,validation,capability_checks,limits,maxBufferSize:*
-@@ -78,12 +79,14 @@ webgpu:api,validation,capability_checks,limits,minUniformBufferOffsetAlignment:v
+@@ -65,7 +66,7 @@ webgpu:api,validation,capability_checks,limits,maxComputeWorkgroupSizeX:validate
+ webgpu:api,validation,capability_checks,limits,maxComputeWorkgroupSizeY:validate,*
+ webgpu:api,validation,capability_checks,limits,maxComputeWorkgroupSizeZ:validate,*
+ webgpu:api,validation,capability_checks,limits,maxComputeWorkgroupsPerDimension:validate,*
+-//FAIL: other `maxInterStageShaderVariables` cases w/ limitTest ∈ [underDefault, overMaximum]
++//FAIL: other `maxInterStageShaderVariables` cases w/ limitTest ÃƒÆ’Ã‚Â¢Ãƒâ€¹Ã¢â‚¬Â Ãƒâ€¹Ã¢â‚¬Â  [underDefault, overMaximum]
+ // https://github.com/gfx-rs/wgpu/issues/8945
+ webgpu:api,validation,capability_checks,limits,maxInterStageShaderVariables:createRenderPipeline,at_over:limitTest="atDefault";*
+ webgpu:api,validation,capability_checks,limits,maxInterStageShaderVariables:createRenderPipeline,at_over:limitTest="atMaximum";*
+@@ -78,12 +79,15 @@ webgpu:api,validation,capability_checks,limits,minUniformBufferOffsetAlignment:v
  webgpu:api,validation,compute_pipeline:basic:*
  webgpu:api,validation,compute_pipeline:limits,invocations_per_workgroup,each_component:*
  webgpu:api,validation,compute_pipeline:limits,invocations_per_workgroup:*
@@ -72,10 +91,11 @@ index 331532250d..7903a9c197 100644
  webgpu:api,validation,compute_pipeline:overrides,value,validation_error,f16:*
  webgpu:api,validation,compute_pipeline:overrides,value,validation_error:*
 +webgpu:api,validation,compute_pipeline:overrides,workgroup_size,limits,workgroup_storage_size:*
++webgpu:api,validation,compute_pipeline:overrides,workgroup_size,limits:*
  webgpu:api,validation,compute_pipeline:overrides,workgroup_size:*
  webgpu:api,validation,compute_pipeline:pipeline_layout,device_mismatch:*
  webgpu:api,validation,compute_pipeline:resource_compatibility:*
-@@ -218,6 +221,7 @@ webgpu:api,validation,image_copy,layout_related:required_bytes_in_copy:*
+@@ -218,6 +222,7 @@ webgpu:api,validation,image_copy,layout_related:required_bytes_in_copy:*
  webgpu:api,validation,image_copy,layout_related:rows_per_image_alignment:*
  webgpu:api,validation,image_copy,texture_related:*
  fails-if(dx12) webgpu:api,validation,layout_shader_compat:pipeline_layout_shader_exact_match:*
@@ -59055,7 +59075,7 @@ index 30008354fe..c3545b0495 100644
                          if let Err(e) = baked.encoder.open_pass(hal_label(
                              Some("(wgpu internal) Transit"),
 diff --git a/wgpu-core/src/device/resource.rs b/wgpu-core/src/device/resource.rs
-index e6f0a929ae..b60d3474fa 100644
+index e6f0a929ae..d20c5584a5 100644
 --- a/wgpu-core/src/device/resource.rs
 +++ b/wgpu-core/src/device/resource.rs
 @@ -1500,6 +1500,17 @@ impl Device {
@@ -59172,7 +59192,23 @@ index e6f0a929ae..b60d3474fa 100644
              label: descriptor.label.to_string(),
          };
  
-@@ -3888,6 +3905,30 @@ impl Device {
+@@ -3878,16 +3895,46 @@ impl Device {
+             )?;
+ 
+             if let Some(ref interface) = shader_module.interface {
++                let workgroup_size = interface.compute_workgroup_size(
++                    naga::ShaderStage::Compute,
++                    &final_entry_point_name,
++                    &desc.stage.constants,
++                );
+                 let _ = interface.check_stage(
+                     &mut binding_layout_source,
+                     &mut shader_binding_sizes,
+                     &final_entry_point_name,
+                     stage,
+                     io,
++                    workgroup_size,
+                 )?;
              }
          }
  
@@ -59203,7 +59239,7 @@ index e6f0a929ae..b60d3474fa 100644
          let pipeline_layout = match binding_layout_source {
              validation::BindingLayoutSource::Provided(pipeline_layout) => pipeline_layout,
              validation::BindingLayoutSource::Derived(entries) => {
-@@ -3943,6 +3984,7 @@ impl Device {
+@@ -3943,6 +3990,7 @@ impl Device {
              layout: pipeline_layout,
              device: self.clone(),
              _shader_module: shader_module,
@@ -59211,7 +59247,7 @@ index e6f0a929ae..b60d3474fa 100644
              late_sized_buffer_groups,
              label: desc.label.to_string(),
              tracking_data: TrackingData::new(self.tracker_indices.compute_pipelines.clone()),
-@@ -4078,13 +4120,11 @@ impl Device {
+@@ -4078,13 +4126,11 @@ impl Device {
                      last_stride = last_stride.max(attribute_stride);
                  }
                  vertex_steps.push(pipeline::VertexStep {
@@ -59226,7 +59262,63 @@ index e6f0a929ae..b60d3474fa 100644
                  vertex_buffers.push(hal::VertexBufferLayout {
                      array_stride: vb_state.array_stride,
                      step_mode: vb_state.step_mode,
-@@ -4622,6 +4662,19 @@ impl Device {
+@@ -4427,6 +4473,7 @@ impl Device {
+                                 &_vertex_entry_point_name,
+                                 stage,
+                                 io,
++                                None,
+                             )
+                             .map_err(stage_err)?;
+                         validated_stages |= stage_bit;
+@@ -4463,6 +4510,11 @@ impl Device {
+                         .map_err(stage_err)?;
+ 
+                     if let Some(ref interface) = task_shader_module.interface {
++                        let workgroup_size = interface.compute_workgroup_size(
++                            naga::ShaderStage::Task,
++                            &_task_entry_point_name,
++                            &stage_desc.constants,
++                        );
+                         io = interface
+                             .check_stage(
+                                 &mut binding_layout_source,
+@@ -4470,6 +4522,7 @@ impl Device {
+                                 &_task_entry_point_name,
+                                 stage,
+                                 io,
++                                workgroup_size,
+                             )
+                             .map_err(stage_err)?;
+                         validated_stages |= stage_bit;
+@@ -4504,6 +4557,11 @@ impl Device {
+                         .map_err(stage_err)?;
+ 
+                     if let Some(ref interface) = mesh_shader_module.interface {
++                        let workgroup_size = interface.compute_workgroup_size(
++                            naga::ShaderStage::Mesh,
++                            &_mesh_entry_point_name,
++                            &stage_desc.constants,
++                        );
+                         io = interface
+                             .check_stage(
+                                 &mut binding_layout_source,
+@@ -4511,6 +4569,7 @@ impl Device {
+                                 &_mesh_entry_point_name,
+                                 stage,
+                                 io,
++                                workgroup_size,
+                             )
+                             .map_err(stage_err)?;
+                         validated_stages |= stage_bit;
+@@ -4562,6 +4621,7 @@ impl Device {
+                             &fragment_entry_point_name,
+                             stage,
+                             io,
++                            None,
+                         )
+                         .map_err(stage_err)?;
+                     validated_stages |= stage_bit;
+@@ -4622,6 +4682,19 @@ impl Device {
              }
          };
  
@@ -59246,7 +59338,7 @@ index e6f0a929ae..b60d3474fa 100644
          // Multiview is only supported if the feature is enabled
          if let Some(mv_mask) = desc.multiview_mask {
              self.require_features(wgt::Features::MULTIVIEW)?;
-@@ -4918,10 +4971,6 @@ impl Device {
+@@ -4918,10 +4991,6 @@ impl Device {
              }
          }
  
@@ -59257,7 +59349,7 @@ index e6f0a929ae..b60d3474fa 100644
          if desc.count > wgt::QUERY_SET_MAX_QUERIES {
              return Err(Error::TooManyQueries {
                  count: desc.count,
-@@ -4940,6 +4989,10 @@ impl Device {
+@@ -4940,6 +5009,10 @@ impl Device {
              label: desc.label.to_string(),
              tracking_data: TrackingData::new(self.tracker_indices.query_sets.clone()),
              desc: desc.map_label(|_| ()),
@@ -59632,7 +59724,7 @@ index e609b9686a..3de4473577 100644
  
  impl Drop for QuerySet {
 diff --git a/wgpu-core/src/validation.rs b/wgpu-core/src/validation.rs
-index ff467be6ea..7b9bd1f9b9 100644
+index ff467be6ea..c7e539d6e2 100644
 --- a/wgpu-core/src/validation.rs
 +++ b/wgpu-core/src/validation.rs
 @@ -25,7 +25,7 @@ pub mod shader_io_deductions;
@@ -59819,7 +59911,7 @@ index ff467be6ea..7b9bd1f9b9 100644
              }
              if let Some(ref result) = entry_point.function.result {
                  Self::populate(
-@@ -1112,9 +1199,51 @@ impl Interface {
+@@ -1112,6 +1199,80 @@ impl Interface {
              limits,
              resources,
              entry_points,
@@ -59828,12 +59920,16 @@ index ff467be6ea..7b9bd1f9b9 100644
 +                && module
 +                    .global_variables
 +                    .iter()
-+                    .any(|(_, global)| global.space == naga::AddressSpace::WorkGroup))
++                    .any(|(_, global)| global.space == naga::AddressSpace::WorkGroup)
++                || module
++                    .entry_points
++                    .iter()
++                    .any(|entry_point| entry_point.workgroup_size_overrides.is_some()))
 +            .then(|| (module.clone(), info.clone())),
 +            linear_indexing_wgsl,
-         }
-     }
- 
++        }
++    }
++
 +    pub fn compute_workgroup_storage_size(
 +        &self,
 +        entry_point_name: &str,
@@ -59868,10 +59964,43 @@ index ff467be6ea..7b9bd1f9b9 100644
 +        self.workgroup_storage_sizes.get(entry_point_name).copied()
 +    }
 +
-     pub fn finalize_entry_point_name(
-         &self,
-         stage: naga::ShaderStage,
-@@ -1164,7 +1293,7 @@ impl Interface {
++    pub fn compute_workgroup_size(
++        &self,
++        stage: naga::ShaderStage,
++        entry_point_name: &str,
++        pipeline_constants: &naga::back::PipelineConstants,
++    ) -> Option<[u32; 3]> {
++        if let Some((module, info)) = self.workgroup_storage_module.as_ref() {
++            let (module, _) = naga::back::pipeline_constants::process_overrides(
++                module,
++                info,
++                Some((stage, entry_point_name)),
++                pipeline_constants,
++            )
++            .ok()?;
++            module
++                .entry_points
++                .iter()
++                .find(|entry_point| {
++                    entry_point.stage == stage && entry_point.name == entry_point_name
++                })
++                .map(|entry_point| entry_point.workgroup_size)
++        } else {
++            self.entry_points
++                .get(&(stage, entry_point_name.to_string()))
++                .map(|entry_point| entry_point.workgroup_size)
+         }
+     }
+ 
+@@ -1145,6 +1306,7 @@ impl Interface {
+         entry_point_name: &str,
+         shader_stage: ShaderStageForValidation,
+         inputs: StageIo,
++        resolved_workgroup_size: Option<[u32; 3]>,
+     ) -> Result<StageIo, StageError> {
+         // Since a shader module can have multiple entry points with the same name,
+         // we need to look for one with the right execution model.
+@@ -1164,7 +1326,7 @@ impl Interface {
                  match layouts {
                      BindingLayoutSource::Provided(pipeline_layout) => {
                          // update the required binding size for this buffer
@@ -59880,7 +60009,46 @@ index ff467be6ea..7b9bd1f9b9 100644
                              match shader_binding_sizes.entry(res.bind) {
                                  Entry::Occupied(e) => {
                                      *e.into_mut() = size.max(*e.get());
-@@ -1419,6 +1548,7 @@ impl Interface {
+@@ -1277,6 +1439,7 @@ impl Interface {
+ 
+         // check workgroup size limits
+         if shader_stage.to_naga().compute_like() {
++            let workgroup_size = resolved_workgroup_size.unwrap_or(entry_point.workgroup_size);
+             let (
+                 max_workgroup_size_limits,
+                 max_workgroup_size_total,
+@@ -1316,26 +1479,21 @@ impl Interface {
+                 _ => unreachable!(),
+             };
+ 
+-            let total_invocations = entry_point
+-                .workgroup_size
++            let total_invocations = workgroup_size
+                 .iter()
+                 .fold(1u32, |total, &dim| total.saturating_mul(dim));
+             let invalid_total_invocations =
+                 total_invocations > max_workgroup_size_total || total_invocations == 0;
+ 
+-            assert_eq!(
+-                entry_point.workgroup_size.len(),
+-                max_workgroup_size_limits.len()
+-            );
+-            let dimension_too_large = entry_point
+-                .workgroup_size
++            assert_eq!(workgroup_size.len(), max_workgroup_size_limits.len());
++            let dimension_too_large = workgroup_size
+                 .iter()
+                 .zip(max_workgroup_size_limits.iter())
+                 .any(|(dim, limit)| dim > limit);
+ 
+             if invalid_total_invocations || dimension_too_large {
+                 return Err(StageError::InvalidWorkgroupSize {
+-                    dimensions: entry_point.workgroup_size,
++                    dimensions: workgroup_size,
+                     total: total_invocations,
+                     per_dimension_limits: max_workgroup_size_limits,
+                     total_limit: max_workgroup_size_total,
+@@ -1419,6 +1577,7 @@ impl Interface {
                      has_draw_id = true;
                  }
                  Varying::BuiltIn(_) => {}
@@ -59888,7 +60056,7 @@ index ff467be6ea..7b9bd1f9b9 100644
              }
          }
  
-@@ -1437,7 +1567,20 @@ impl Interface {
+@@ -1437,7 +1596,20 @@ impl Interface {
                      None
                  };
  
@@ -59910,7 +60078,7 @@ index ff467be6ea..7b9bd1f9b9 100644
  
                  for deduction in deductions.clone() {
                      // NOTE: Deductions, in the current version of the spec. we implement, do not
-@@ -1465,7 +1608,7 @@ impl Interface {
+@@ -1465,7 +1637,7 @@ impl Interface {
                              }
                              num_user_defined_outputs += 1;
                          }
@@ -59919,7 +60087,7 @@ index ff467be6ea..7b9bd1f9b9 100644
                      };
  
                      if let Some(
-@@ -1509,7 +1652,7 @@ impl Interface {
+@@ -1509,7 +1681,7 @@ impl Interface {
                      self.limits.max_inter_stage_shader_variables;
  
                  let deductions = entry_point.inputs.iter().filter_map(|output| match output {
@@ -59928,7 +60096,7 @@ index ff467be6ea..7b9bd1f9b9 100644
                      Varying::BuiltIn(builtin) => {
                          MaxFragmentShaderInputDeduction::from_inter_stage_builtin(*builtin).or_else(
                              || {
-@@ -1548,7 +1691,7 @@ impl Interface {
+@@ -1548,7 +1720,7 @@ impl Interface {
                              }
                              num_user_defined_inputs += 1;
                          }
@@ -59937,7 +60105,7 @@ index ff467be6ea..7b9bd1f9b9 100644
                      };
                  }
  
-@@ -1654,7 +1797,7 @@ impl Interface {
+@@ -1654,7 +1826,7 @@ impl Interface {
              .iter()
              .filter_map(|output| match *output {
                  Varying::Local { location, ref iv } => Some((location, iv.clone())),
@@ -59946,7 +60114,7 @@ index ff467be6ea..7b9bd1f9b9 100644
              })
              .collect();
  
-@@ -1679,6 +1822,57 @@ impl Interface {
+@@ -1679,6 +1851,57 @@ impl Interface {
              .ok_or(StageError::MissingEntryPoint(pair.1))
              .map(|ep| ep.dual_source_blending)
      }
@@ -60004,7 +60172,7 @@ index ff467be6ea..7b9bd1f9b9 100644
  }
  
  /// Validate a list of color attachment formats against `maxColorAttachmentBytesPerSample`.
-@@ -1746,3 +1940,32 @@ impl ShaderStageForValidation {
+@@ -1746,3 +1969,32 @@ impl ShaderStageForValidation {
          }
      }
  }
