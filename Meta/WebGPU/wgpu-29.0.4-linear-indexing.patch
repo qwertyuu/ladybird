@@ -25,13 +25,14 @@ index 2426827ef4..890ea39b14 100644
  env_logger = { version = "0.11", git = "https://github.com/rust-cli/env_logger.git", rev = "d550741" }
  libtest-mimic = { version = "0.8", git = "https://github.com/cwfitzgerald/libtest-mimic.git", rev = "9979b3c" }
 diff --git a/cts_runner/fail.lst b/cts_runner/fail.lst
-index 112eba6a5a..a2375a3393 100644
+index 112eba6a5a..07893cd2d2 100644
 --- a/cts_runner/fail.lst
 +++ b/cts_runner/fail.lst
-@@ -16,167 +16,26 @@ webgpu:api,operation,rendering,3d_texture_slices:* // https://github.com/gfx-rs/
+@@ -15,168 +15,26 @@
+ webgpu:api,operation,rendering,3d_texture_slices:* // https://github.com/gfx-rs/wgpu/issues/9455
  
  webgpu:api,validation,buffer,create:new_usages,* // https://github.com/denoland/deno/issues/33846; possibly issues with wgpu extensions
- webgpu:api,validation,buffer,mapping:* // crash
+-webgpu:api,validation,buffer,mapping:* // crash
 -webgpu:api,validation,capability_checks,features,* // 21%, TypeError not thrown for missing features (needs deno_webgpu fix)
 -webgpu:api,validation,capability_checks,limits,* // 60%, workgroup storage size validation unimplemented; interstage vars counting; bind group timing on dx12
 -webgpu:api,validation,compute_pipeline:limits,workgroup_storage_size:* // 0%
@@ -212,18 +213,19 @@ index 955f1002c4..d71323025d 100644
  );
  core.registerErrorBuilder(
 diff --git a/cts_runner/test.lst b/cts_runner/test.lst
-index 331532250d..db7512e287 100644
+index 331532250d..44f9f5645b 100644
 --- a/cts_runner/test.lst
 +++ b/cts_runner/test.lst
-@@ -58,6 +58,7 @@ webgpu:api,operation,vertex_state,correctness:setVertexBuffer_offset_and_attribu
+@@ -58,6 +58,8 @@ webgpu:api,operation,vertex_state,correctness:setVertexBuffer_offset_and_attribu
  
  webgpu:api,validation,buffer,create:*
  webgpu:api,validation,buffer,destroy:*
++webgpu:api,validation,buffer,mapping:*
 +webgpu:api,validation,capability_checks,features,*
  webgpu:api,validation,capability_checks,limits,maxBindGroups:setBindGroup,*
  webgpu:api,validation,capability_checks,limits,maxBindingsPerBindGroup:validate,*
  webgpu:api,validation,capability_checks,limits,maxBufferSize:*
-@@ -78,12 +79,15 @@ webgpu:api,validation,capability_checks,limits,minUniformBufferOffsetAlignment:v
+@@ -78,12 +80,15 @@ webgpu:api,validation,capability_checks,limits,minUniformBufferOffsetAlignment:v
  webgpu:api,validation,compute_pipeline:basic:*
  webgpu:api,validation,compute_pipeline:limits,invocations_per_workgroup,each_component:*
  webgpu:api,validation,compute_pipeline:limits,invocations_per_workgroup:*
@@ -239,7 +241,7 @@ index 331532250d..db7512e287 100644
  webgpu:api,validation,compute_pipeline:overrides,workgroup_size:*
  webgpu:api,validation,compute_pipeline:pipeline_layout,device_mismatch:*
  webgpu:api,validation,compute_pipeline:resource_compatibility:*
-@@ -98,6 +102,7 @@ webgpu:api,validation,createBindGroup:buffer_offset_and_size_for_bind_groups_mat
+@@ -98,6 +103,7 @@ webgpu:api,validation,createBindGroup:buffer_offset_and_size_for_bind_groups_mat
  webgpu:api,validation,createBindGroup:buffer,effective_buffer_binding_size:*
  webgpu:api,validation,createBindGroup:buffer,resource_binding_size:*
  webgpu:api,validation,createBindGroup:buffer,resource_offset:*
@@ -247,7 +249,7 @@ index 331532250d..db7512e287 100644
  webgpu:api,validation,createBindGroup:buffer,usage:*
  webgpu:api,validation,createBindGroup:minBindingSize:*
  webgpu:api,validation,createBindGroup:multisampled_validation:*
-@@ -106,6 +111,7 @@ webgpu:api,validation,createBindGroup:storage_texture,*
+@@ -106,6 +112,7 @@ webgpu:api,validation,createBindGroup:storage_texture,*
  webgpu:api,validation,createBindGroup:texture_binding_must_have_correct_usage:*
  webgpu:api,validation,createBindGroup:texture_must_have_correct_component_type:*
  webgpu:api,validation,createBindGroup:texture_must_have_correct_dimension:*
@@ -255,7 +257,7 @@ index 331532250d..db7512e287 100644
  webgpu:api,validation,createBindGroupLayout:duplicate_bindings:*
  webgpu:api,validation,createBindGroupLayout:max_dynamic_buffers:*
  webgpu:api,validation,createBindGroupLayout:max_resources_per_stage,in_bind_group_layout:*
-@@ -114,6 +120,9 @@ webgpu:api,validation,createBindGroupLayout:maximum_binding_limit:*
+@@ -114,6 +121,9 @@ webgpu:api,validation,createBindGroupLayout:maximum_binding_limit:*
  webgpu:api,validation,createBindGroupLayout:multisampled_validation:*
  webgpu:api,validation,createBindGroupLayout:storage_texture,formats:*
  webgpu:api,validation,createBindGroupLayout:storage_texture,layout_dimension:*
@@ -265,7 +267,7 @@ index 331532250d..db7512e287 100644
  webgpu:api,validation,createPipelineLayout:*
  webgpu:api,validation,createSampler:*
  webgpu:api,validation,createTexture:*
-@@ -123,6 +132,7 @@ webgpu:api,validation,createView:cube_faces_square:*
+@@ -123,6 +133,7 @@ webgpu:api,validation,createView:cube_faces_square:*
  webgpu:api,validation,createView:dimension:*
  webgpu:api,validation,createView:format:*
  webgpu:api,validation,createView:mip_levels:*
@@ -273,7 +275,7 @@ index 331532250d..db7512e287 100644
  webgpu:api,validation,createView:texture_view_usage_with_view_format:*
  webgpu:api,validation,createView:texture_view_usage:*
  webgpu:api,validation,debugMarker:*
-@@ -165,12 +175,16 @@ webgpu:api,validation,encoding,cmds,render,state_tracking:vertex_buffers_inherit
+@@ -165,12 +176,16 @@ webgpu:api,validation,encoding,cmds,render,state_tracking:vertex_buffers_inherit
  webgpu:api,validation,encoding,cmds,setBindGroup:bind_group,device_mismatch:*
  webgpu:api,validation,encoding,cmds,setBindGroup:buffer_dynamic_offsets:*
  webgpu:api,validation,encoding,cmds,setBindGroup:dynamic_offsets_passed_but_not_expected:*
@@ -290,7 +292,7 @@ index 331532250d..db7512e287 100644
  webgpu:api,validation,encoding,encoder_open_state:compute_pass_commands:*
  webgpu:api,validation,encoding,encoder_open_state:non_pass_commands:*
  //FAIL: webgpu:api,validation,encoding,encoder_open_state:render_bundle_commands:*
-@@ -181,6 +195,8 @@ webgpu:api,validation,encoding,programmable,pipeline_bind_group_compat:*
+@@ -181,6 +196,8 @@ webgpu:api,validation,encoding,programmable,pipeline_bind_group_compat:*
  webgpu:api,validation,encoding,queries,begin_end:nesting:*
  webgpu:api,validation,encoding,queries,begin_end:occlusion_query,*
  webgpu:api,validation,encoding,queries,general:occlusion_query,*
@@ -299,7 +301,7 @@ index 331532250d..db7512e287 100644
  webgpu:api,validation,error_scope:*
  webgpu:api,validation,getBindGroupLayout:*
  webgpu:api,validation,image_copy,buffer_related:*
-@@ -218,6 +234,8 @@ webgpu:api,validation,image_copy,layout_related:required_bytes_in_copy:*
+@@ -218,6 +235,8 @@ webgpu:api,validation,image_copy,layout_related:required_bytes_in_copy:*
  webgpu:api,validation,image_copy,layout_related:rows_per_image_alignment:*
  webgpu:api,validation,image_copy,texture_related:*
  fails-if(dx12) webgpu:api,validation,layout_shader_compat:pipeline_layout_shader_exact_match:*
@@ -308,7 +310,7 @@ index 331532250d..db7512e287 100644
  webgpu:api,validation,query_set,destroy:*
  webgpu:api,validation,queue,buffer_mapped:copyBufferToBuffer:*
  webgpu:api,validation,queue,buffer_mapped:copyBufferToTexture:*
-@@ -225,9 +243,11 @@ webgpu:api,validation,queue,buffer_mapped:copyTextureToBuffer:*
+@@ -225,9 +244,11 @@ webgpu:api,validation,queue,buffer_mapped:copyTextureToBuffer:*
  webgpu:api,validation,queue,buffer_mapped:map_command_recording_order:*
  // `vulkan` failure: https://github.com/gfx-rs/wgpu/issues/????
  fails-if(vulkan) webgpu:api,validation,queue,buffer_mapped:writeBuffer:*
@@ -320,7 +322,7 @@ index 331532250d..db7512e287 100644
  webgpu:api,validation,queue,writeBuffer:usages:*
  webgpu:api,validation,queue,writeTexture:*
  webgpu:api,validation,render_pass,attachment_compatibility:render_pass_and_bundle,*
-@@ -235,11 +255,12 @@ webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle
+@@ -235,11 +256,12 @@ webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle
  webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle_and_pipeline,color_format:*
  webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle_and_pipeline,color_sparse:*
  webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle_and_pipeline,depth_format:*
@@ -334,7 +336,7 @@ index 331532250d..db7512e287 100644
  webgpu:api,validation,render_pass,render_pass_descriptor:depth_stencil_attachment,sample_counts_mismatch:*
  webgpu:api,validation,render_pass,render_pass_descriptor:occlusionQuerySet,query_set_type:*
  webgpu:api,validation,render_pass,render_pass_descriptor:resolveTarget,*
-@@ -251,6 +272,8 @@ webgpu:api,validation,render_pipeline,float32_blendable:*
+@@ -251,6 +273,8 @@ webgpu:api,validation,render_pipeline,float32_blendable:*
  webgpu:api,validation,render_pipeline,fragment_state:color_target_exists:*
  webgpu:api,validation,render_pipeline,fragment_state:dual_source_blending,*
  webgpu:api,validation,render_pipeline,fragment_state:limits,*
@@ -343,7 +345,7 @@ index 331532250d..db7512e287 100644
  webgpu:api,validation,render_pipeline,fragment_state:targets_blend:*
  webgpu:api,validation,render_pipeline,fragment_state:targets_format_filterable:*
  webgpu:api,validation,render_pipeline,fragment_state:targets_format_is_color_format:*
-@@ -264,11 +287,19 @@ fails-if(vulkan) webgpu:api,validation,render_pipeline,misc:external_texture:*
+@@ -264,11 +288,19 @@ fails-if(vulkan) webgpu:api,validation,render_pipeline,misc:external_texture:*
  webgpu:api,validation,render_pipeline,misc:no_attachment:*
  webgpu:api,validation,render_pipeline,misc:pipeline_layout,device_mismatch:*
  webgpu:api,validation,render_pipeline,misc:vertex_state_only:*
@@ -363,7 +365,7 @@ index 331532250d..db7512e287 100644
  fails-if(metal) webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_contained_in_stride:*
  fails-if(metal) webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_offset_alignment:*
  webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_shaderLocation_limit:*
-@@ -284,7 +315,7 @@ webgpu:api,validation,resource_usages,texture,in_pass_encoder:replaced_binding:*
+@@ -284,7 +316,7 @@ webgpu:api,validation,resource_usages,texture,in_pass_encoder:replaced_binding:*
  webgpu:api,validation,resource_usages,texture,in_pass_encoder:scope,*
  webgpu:api,validation,resource_usages,texture,in_pass_encoder:shader_stages_and_visibility,*
  webgpu:api,validation,resource_usages,texture,in_pass_encoder:subresources_and_binding_types_combination_for_aspect:*
@@ -372,7 +374,7 @@ index 331532250d..db7512e287 100644
  webgpu:api,validation,resource_usages,texture,in_pass_encoder:unused_bindings_in_pipeline:*
  webgpu:api,validation,resource_usages,texture,in_render_common:subresources,color_attachment_and_bind_group:*
  webgpu:api,validation,resource_usages,texture,in_render_common:subresources,color_attachments:*
-@@ -297,6 +328,7 @@ webgpu:api,validation,shader_module,*
+@@ -297,6 +329,7 @@ webgpu:api,validation,shader_module,*
  webgpu:api,validation,texture,bgra8unorm_storage:*
  webgpu:api,validation,texture,destroy:base:*
  webgpu:api,validation,texture,destroy:invalid_texture:*
@@ -380,7 +382,7 @@ index 331532250d..db7512e287 100644
  webgpu:api,validation,texture,destroy:twice:*
  webgpu:api,validation,texture,float32_filterable:create_bind_group:*
  webgpu:api,validation,texture,rg11b10ufloat_renderable:*
-@@ -347,118 +379,8 @@ webgpu:shader,execution,shader_io,fragment_builtins:subgroup_invocation_id:*
+@@ -347,118 +380,8 @@ webgpu:shader,execution,shader_io,fragment_builtins:subgroup_invocation_id:*
  webgpu:shader,execution,shader_io,fragment_builtins:subgroup_size:*
  webgpu:shader,execution,statement,compound:*
  
@@ -501,7 +503,7 @@ index 331532250d..db7512e287 100644
 -webgpu:shader,validation,statement,while:*
  webgpu:util,texture,texture_ok:*
 diff --git a/deno_webgpu/01_webgpu.js b/deno_webgpu/01_webgpu.js
-index 3e5f98a051..6e3c155c39 100644
+index 3e5f98a051..f3d865c081 100644
 --- a/deno_webgpu/01_webgpu.js
 +++ b/deno_webgpu/01_webgpu.js
 @@ -43,6 +43,7 @@ import {
@@ -522,7 +524,31 @@ index 3e5f98a051..6e3c155c39 100644
            "maxBindingsPerBindGroup",
            "maxDynamicUniformBuffersPerPipelineLayout",
            "maxDynamicStorageBuffersPerPipelineLayout",
-@@ -425,6 +425,25 @@ class GPUBufferUsage {
+@@ -369,6 +369,23 @@ ObjectDefineProperty(GPUQueuePrototype, privateCustomInspect, {
+ });
+ 
+ const GPUBufferPrototype = GPUBuffer.prototype;
++const GPUBufferMapAsync = GPUBufferPrototype.mapAsync;
++const GPUBufferBeginMapAsync = GPUBufferPrototype.beginMapAsync;
++ObjectDefineProperty(GPUBufferPrototype, "mapAsync", {
++  __proto__: null,
++  configurable: true,
++  writable: true,
++  value: function mapAsync(mode, offset = 0, size = undefined) {
++    const generation = GPUBufferBeginMapAsync.call(this, mode, offset, size);
++    if (generation === 0) {
++      return Promise.reject(
++        new DOMException("Buffer is already mapped or has a mapping pending", "OperationError"),
++      );
++    }
++    return GPUBufferMapAsync.call(this, mode, offset, size, generation);
++  },
++});
++delete GPUBufferPrototype.beginMapAsync;
+ ObjectDefineProperty(GPUBufferPrototype, privateCustomInspect, {
+   __proto__: null,
+   value(inspect, inspectOptions) {
+@@ -425,6 +442,25 @@ class GPUBufferUsage {
    }
  }
  
@@ -548,7 +574,7 @@ index 3e5f98a051..6e3c155c39 100644
  class GPUMapMode {
    constructor() {
      webidl.illegalConstructor();
-@@ -483,6 +502,23 @@ class GPUTextureUsage {
+@@ -483,6 +519,23 @@ class GPUTextureUsage {
    static get RENDER_ATTACHMENT() {
      return 0x10;
    }
@@ -807,18 +833,19 @@ index 58d1d5a97d..253630bdb6 100644
  }
  
 diff --git a/deno_webgpu/buffer.rs b/deno_webgpu/buffer.rs
-index 25b448a0aa..2d3cc6cf5f 100644
+index 25b448a0aa..3380b8fb15 100644
 --- a/deno_webgpu/buffer.rs
 +++ b/deno_webgpu/buffer.rs
-@@ -1,6 +1,6 @@
+@@ -1,6 +1,7 @@
  // Copyright 2018-2025 the Deno authors. MIT license.
  
 -use std::cell::RefCell;
 +use std::cell::{Cell, RefCell};
++use std::ops::Range;
  use std::rc::Rc;
  use std::time::Duration;
  
-@@ -34,6 +34,9 @@ pub enum BufferError {
+@@ -34,6 +35,9 @@ pub enum BufferError {
    #[class(generic)]
    #[error(transparent)]
    Canceled(#[from] oneshot::Canceled),
@@ -828,7 +855,7 @@ index 25b448a0aa..2d3cc6cf5f 100644
    #[class("DOMExceptionOperationError")]
    #[error(transparent)]
    Access(#[from] wgpu_core::resource::BufferAccessError),
-@@ -56,11 +59,13 @@ pub struct GPUBuffer {
+@@ -56,11 +60,39 @@ pub struct GPUBuffer {
  
    pub size: u64,
    pub usage: u32,
@@ -836,35 +863,116 @@ index 25b448a0aa..2d3cc6cf5f 100644
 +  pub destroyed: Cell<bool>,
  
    pub map_state: RefCell<&'static str>,
++  pub map_generation: Cell<u32>,
    pub map_mode: RefCell<Option<MapMode>>,
  
 -  pub mapped_js_buffers: RefCell<Vec<v8::Global<v8::ArrayBuffer>>>,
-+  pub mapped_js_buffers: Rc<RefCell<Vec<v8::Global<v8::ArrayBuffer>>>>,
++  pub mapped_js_buffers:
++    Rc<RefCell<Vec<(v8::Global<v8::ArrayBuffer>, Range<u64>)>>>,
++}
++
++fn stale_map_validation_error(
++  usage: u32,
++  buffer_size: u64,
++  mode: u32,
++  offset: u64,
++  size: Option<u64>,
++) -> Option<&'static str> {
++  let range_size = size.unwrap_or_else(|| buffer_size.saturating_sub(offset));
++  if offset % 8 != 0 {
++    return Some("Buffer map offset must be aligned to 8 bytes");
++  }
++  if range_size % 4 != 0 {
++    return Some("Buffer map size must be aligned to 4 bytes");
++  }
++  if offset > buffer_size || range_size > buffer_size.saturating_sub(offset) {
++    return Some("Buffer map range is out of bounds");
++  }
++  let required_usage = if mode & 0x0001 == 0x0001 { 0x0001 } else { 0x0002 };
++  if usage & required_usage == 0 {
++    return Some("Buffer is missing the required map usage");
++  }
++  None
  }
  
  impl Drop for GPUBuffer {
-@@ -127,6 +132,10 @@ impl GPUBuffer {
+@@ -114,6 +146,27 @@ impl GPUBuffer {
+     *self.map_state.borrow()
+   }
+ 
++  #[method]
++  fn begin_map_async(
++    &self,
++    #[webidl(options(enforce_range = true))] _mode: u32,
++    #[webidl(default = 0)] _offset: u64,
++    #[webidl] _size: Option<u64>,
++  ) -> u32 {
++    let mut state = self.map_state.borrow_mut();
++    if *state != "unmapped" {
++      self.error_handler.push_error(Some(super::error::GPUError::Validation(
++        "Buffer is already mapped or has a mapping pending".to_string(),
++      )));
++      0
++    } else {
++      let generation = self.map_generation.get().wrapping_add(1).max(1);
++      self.map_generation.set(generation);
++      *state = "pending";
++      generation
++    }
++  }
++
+   // In the successful case, the promise should resolve to undefined, but
+   // `#[undefined]` does not seem to work here.
+   // https://github.com/denoland/deno/issues/29603
+@@ -123,10 +176,25 @@ impl GPUBuffer {
+     #[webidl(options(enforce_range = true))] mode: u32,
+     #[webidl(default = 0)] offset: u64,
+     #[webidl] size: Option<u64>,
++    #[webidl(default = 0)] generation: u32,
+   ) -> Result<(), BufferError> {
++    let canceled_at_start = generation == 0
++      || generation != self.map_generation.get()
++      || *self.map_state.borrow() != "pending";
++
      let read_mode = (mode & 0x0001) == 0x0001;
      let write_mode = (mode & 0x0002) == 0x0002;
      if (read_mode && write_mode) || (!read_mode && !write_mode) {
++      if generation == self.map_generation.get() {
++        *self.map_state.borrow_mut() = "unmapped";
++      }
 +      self.error_handler.push_error(Some(super::error::GPUError::Validation(
 +        "exactly one of READ or WRITE map mode must be set".to_string(),
 +      )));
 +      tokio::time::sleep(Duration::from_millis(1)).await;
++      if canceled_at_start || generation != self.map_generation.get() {
++        return Err(BufferError::Abort("mapping was canceled"));
++      }
        return Err(BufferError::Operation(
          "exactly one of READ or WRITE map mode must be set",
        ));
-@@ -139,7 +148,8 @@ impl GPUBuffer {
+@@ -139,8 +207,19 @@ impl GPUBuffer {
        MapMode::Write
      };
  
 -    {
-+    let previous_map_state = *self.map_state.borrow();
-+    if previous_map_state == "unmapped" {
-       *self.map_state.borrow_mut() = "pending";
+-      *self.map_state.borrow_mut() = "pending";
++    if canceled_at_start {
++      if let Some(message) = stale_map_validation_error(
++        self.usage,
++        self.size,
++        if read_mode { 0x0001 } else { 0x0002 },
++        offset,
++        size,
++      ) {
++        self.error_handler.push_error(Some(super::error::GPUError::Validation(
++          message.to_string(),
++        )));
++      }
++      return Err(BufferError::Abort("mapping was canceled"));
      }
  
-@@ -165,7 +175,33 @@ impl GPUBuffer {
+     let (sender, receiver) =
+@@ -165,7 +244,40 @@ impl GPUBuffer {
          .err();
  
        if err.is_some() {
@@ -893,12 +1001,19 @@ index 25b448a0aa..2d3cc6cf5f 100644
 +          if self.error_handler.is_lost.get().is_some() {
 +            return Err(BufferError::Abort("device was lost while mapping buffer"));
 +          }
++          if generation != self.map_generation.get()
++            || *self.map_state.borrow() != "pending"
++          {
++            return Err(BufferError::Abort("mapping was canceled"));
++          }
 +        }
-+        *self.map_state.borrow_mut() = previous_map_state;
++        if generation == self.map_generation.get() {
++          *self.map_state.borrow_mut() = "unmapped";
++        }
          return Err(BufferError::Operation("validation error occurred"));
        }
      }
-@@ -174,11 +210,14 @@ impl GPUBuffer {
+@@ -174,11 +286,14 @@ impl GPUBuffer {
      let done_ = done.clone();
      let device_poll_fut = async move {
        while !*done.borrow() {
@@ -917,7 +1032,7 @@ index 25b448a0aa..2d3cc6cf5f 100644
          }
          tokio::time::sleep(Duration::from_millis(10)).await;
        }
-@@ -186,13 +225,27 @@ impl GPUBuffer {
+@@ -186,13 +301,32 @@ impl GPUBuffer {
      };
  
      let receiver_fut = async move {
@@ -937,17 +1052,22 @@ index 25b448a0aa..2d3cc6cf5f 100644
  
 -    tokio::try_join!(device_poll_fut, receiver_fut)?;
 +    if let Err(err) = tokio::try_join!(device_poll_fut, receiver_fut) {
-+      *self.map_state.borrow_mut() = previous_map_state;
++      if generation == self.map_generation.get() {
++        *self.map_state.borrow_mut() = "unmapped";
++      }
 +      return Err(err);
 +    }
 +
-+    if self.destroyed.get() || *self.map_state.borrow() != "pending" {
++    if self.destroyed.get()
++      || generation != self.map_generation.get()
++      || *self.map_state.borrow() != "pending"
++    {
 +      return Err(BufferError::Abort("mapping was canceled"));
 +    }
  
      *self.map_state.borrow_mut() = "mapped";
      *self.map_mode.borrow_mut() = Some(mode);
-@@ -206,10 +259,45 @@ impl GPUBuffer {
+@@ -206,10 +340,72 @@ impl GPUBuffer {
      #[webidl(default = 0)] offset: u64,
      #[webidl] size: Option<u64>,
    ) -> Result<v8::Local<'s, v8::ArrayBuffer>, BufferError> {
@@ -955,6 +1075,10 @@ index 25b448a0aa..2d3cc6cf5f 100644
 -      .instance
 -      .buffer_get_mapped_range(self.id, offset, size)
 -      .map_err(BufferError::Access)?;
++    if *self.map_state.borrow() != "mapped" {
++      return Err(BufferError::Operation("Buffer is not mapped"));
++    }
++
 +    let (slice_pointer, range_size) =
 +      match self.instance.buffer_get_mapped_range(self.id, offset, size) {
 +        Ok(range) => range,
@@ -986,18 +1110,41 @@ index 25b448a0aa..2d3cc6cf5f 100644
 +          let shared_backing_store = backing_store.make_shared();
 +          let array_buffer =
 +            v8::ArrayBuffer::with_backing_store(scope, &shared_backing_store);
++          let range = offset..offset + range_size;
++          if self
++            .mapped_js_buffers
++            .borrow()
++            .iter()
++            .any(|(_, mapped)| range.start < mapped.end && mapped.start < range.end)
++          {
++            return Err(BufferError::Operation(
++              "mapped buffer ranges must not overlap",
++            ));
++          }
 +          self
 +            .mapped_js_buffers
 +            .borrow_mut()
-+            .push(v8::Global::new(scope, array_buffer));
++            .push((v8::Global::new(scope, array_buffer), range));
 +          return Ok(array_buffer);
 +        }
 +        Err(error) => return Err(BufferError::Access(error)),
 +      };
++
++    let range = offset..offset + range_size;
++    if self
++      .mapped_js_buffers
++      .borrow()
++      .iter()
++      .any(|(_, mapped)| range.start < mapped.end && mapped.start < range.end)
++    {
++      return Err(BufferError::Operation(
++        "mapped buffer ranges must not overlap",
++      ));
++    }
  
      let mode = self.map_mode.borrow();
      let mode = mode.as_ref().unwrap();
-@@ -242,12 +330,10 @@ impl GPUBuffer {
+@@ -242,12 +438,10 @@ impl GPUBuffer {
      let shared_bs = bs.make_shared();
      let ab = v8::ArrayBuffer::with_backing_store(scope, &shared_bs);
  
@@ -1010,21 +1157,29 @@ index 25b448a0aa..2d3cc6cf5f 100644
 +    self
 +      .mapped_js_buffers
 +      .borrow_mut()
-+      .push(v8::Global::new(scope, ab));
++      .push((v8::Global::new(scope, ab), range));
  
      Ok(ab)
    }
-@@ -260,19 +346,38 @@ impl GPUBuffer {
+@@ -255,24 +449,46 @@ impl GPUBuffer {
+   #[nofast]
+   #[undefined]
+   fn unmap(&self, scope: &mut v8::HandleScope) -> Result<(), BufferError> {
+-    for ab in self.mapped_js_buffers.replace(vec![]) {
++    for (ab, _) in self.mapped_js_buffers.replace(vec![]) {
+       let ab = ab.open(scope);
        ab.detach(None);
      }
  
--    self
--      .instance
--      .buffer_unmap(self.id)
--      .map_err(BufferError::Access)?;
 +    // Calling unmap on an already-unmapped buffer is a no-op. Apart from
 +    // matching WebGPU's state transition, this avoids passing invalid buffers
 +    // (for example a buffer whose creation failed validation) back to wgpu.
+     self
+-      .instance
+-      .buffer_unmap(self.id)
+-      .map_err(BufferError::Access)?;
++      .map_generation
++      .set(self.map_generation.get().wrapping_add(1).max(1));
 +    if self.map_state.replace("unmapped") == "unmapped"
 +      || !self.valid
 +      || self.destroyed.get()
@@ -1048,7 +1203,7 @@ index 25b448a0aa..2d3cc6cf5f 100644
    #[undefined]
 -  fn destroy(&self) {
 +  fn destroy(&self, scope: &mut v8::HandleScope) {
-+    for ab in self.mapped_js_buffers.replace(vec![]) {
++    for (ab, _) in self.mapped_js_buffers.replace(vec![]) {
 +      let ab = ab.open(scope);
 +      ab.detach(None);
 +    }
@@ -1172,7 +1327,7 @@ index bd7a969598..290b0d06a7 100644
    }
  }
 diff --git a/deno_webgpu/device.rs b/deno_webgpu/device.rs
-index 2e25c97f76..f0e0415ba7 100644
+index 2e25c97f76..850260a784 100644
 --- a/deno_webgpu/device.rs
 +++ b/deno_webgpu/device.rs
 @@ -8,6 +8,7 @@ use std::rc::Rc;
@@ -1183,17 +1338,20 @@ index 2e25c97f76..f0e0415ba7 100644
  use deno_core::webidl::WebIdlInterfaceConverter;
  use deno_core::GarbageCollected;
  use deno_error::JsErrorBox;
-@@ -58,6 +59,9 @@ pub struct GPUDevice {
+@@ -58,6 +59,12 @@ pub struct GPUDevice {
    pub error_handler: super::error::ErrorHandler,
    pub lost_promise: v8::Global<v8::Promise>,
  
 +  pub mapped_buffer_ranges:
-+    RefCell<Vec<std::rc::Weak<RefCell<Vec<v8::Global<v8::ArrayBuffer>>>>>>,
++    RefCell<Vec<std::rc::Weak<RefCell<Vec<(
++      v8::Global<v8::ArrayBuffer>,
++      std::ops::Range<u64>,
++    )>>>>>,
 +
    // Weak reference to the JS object so we can attach a finalizer.
    pub(crate) weak: std::sync::OnceLock<v8::Weak<v8::Object>>,
  }
-@@ -137,15 +141,23 @@ impl GPUDevice {
+@@ -137,15 +144,23 @@ impl GPUDevice {
  
    #[fast]
    #[undefined]
@@ -1201,7 +1359,7 @@ index 2e25c97f76..f0e0415ba7 100644
 +  fn destroy(&self, scope: &mut v8::HandleScope) {
 +    for ranges in self.mapped_buffer_ranges.borrow_mut().drain(..) {
 +      if let Some(ranges) = ranges.upgrade() {
-+        for array_buffer in ranges.borrow_mut().drain(..) {
++        for (array_buffer, _) in ranges.borrow_mut().drain(..) {
 +          array_buffer.open(scope).detach(None);
 +        }
 +      }
@@ -1219,7 +1377,7 @@ index 2e25c97f76..f0e0415ba7 100644
    fn create_buffer(
      &self,
      #[webidl] descriptor: super::buffer::GPUBufferDescriptor,
-@@ -166,6 +178,14 @@ impl GPUDevice {
+@@ -166,6 +181,14 @@ impl GPUDevice {
        ));
      }
  
@@ -1234,14 +1392,17 @@ index 2e25c97f76..f0e0415ba7 100644
      // Validation of the usage needs to happen on the device timeline, so
      // don't raise an error immediately if it isn't valid. wgpu will
      // reject `BufferUsages::empty()`.
-@@ -184,8 +204,15 @@ impl GPUDevice {
+@@ -184,8 +207,18 @@ impl GPUDevice {
          .instance
          .device_create_buffer(self.id, &wgpu_descriptor, None);
  
 +    let valid = err.is_none();
      self.error_handler.push_error(err);
  
-+    let mapped_js_buffers = Rc::new(RefCell::new(vec![]));
++    let mapped_js_buffers: Rc<RefCell<Vec<(
++      v8::Global<v8::ArrayBuffer>,
++      std::ops::Range<u64>,
++    )>>> = Rc::new(RefCell::new(vec![]));
 +    self
 +      .mapped_buffer_ranges
 +      .borrow_mut()
@@ -1250,7 +1411,7 @@ index 2e25c97f76..f0e0415ba7 100644
      Ok(GPUBuffer {
        instance: self.instance.clone(),
        error_handler: self.error_handler.clone(),
-@@ -194,6 +221,8 @@ impl GPUDevice {
+@@ -194,17 +227,20 @@ impl GPUDevice {
        label: descriptor.label,
        size: descriptor.size,
        usage: descriptor.usage,
@@ -1259,7 +1420,11 @@ index 2e25c97f76..f0e0415ba7 100644
        map_state: RefCell::new(if descriptor.mapped_at_creation {
          "mapped"
        } else {
-@@ -204,7 +233,7 @@ impl GPUDevice {
+         "unmapped"
+       }),
++      map_generation: std::cell::Cell::new(0),
+       map_mode: RefCell::new(if descriptor.mapped_at_creation {
+         Some(wgpu_core::device::HostMap::Write)
        } else {
          None
        }),
@@ -1268,7 +1433,7 @@ index 2e25c97f76..f0e0415ba7 100644
      })
    }
  
-@@ -214,6 +243,12 @@ impl GPUDevice {
+@@ -214,6 +250,12 @@ impl GPUDevice {
      &self,
      #[webidl] descriptor: super::texture::GPUTextureDescriptor,
    ) -> Result<GPUTexture, JsErrorBox> {
@@ -1281,7 +1446,7 @@ index 2e25c97f76..f0e0415ba7 100644
      let wgpu_descriptor = wgpu_core::resource::TextureDescriptor {
        label: crate::transform_label(descriptor.label.clone()),
        size: descriptor.size.into(),
-@@ -239,6 +274,7 @@ impl GPUDevice {
+@@ -239,6 +281,7 @@ impl GPUDevice {
      Ok(GPUTexture {
        instance: self.instance.clone(),
        error_handler: self.error_handler.clone(),
@@ -1289,7 +1454,7 @@ index 2e25c97f76..f0e0415ba7 100644
        id,
        default_view_id: Default::default(),
        label: descriptor.label,
-@@ -297,6 +333,12 @@ impl GPUDevice {
+@@ -297,6 +340,12 @@ impl GPUDevice {
      let mut entries = Vec::with_capacity(descriptor.entries.len());
  
      for entry in descriptor.entries {
@@ -1302,7 +1467,7 @@ index 2e25c97f76..f0e0415ba7 100644
        let n_entries = [
          entry.buffer.is_some(),
          entry.sampler.is_some(),
-@@ -364,7 +406,7 @@ impl GPUDevice {
+@@ -364,7 +413,7 @@ impl GPUDevice {
      Ok(GPUBindGroupLayout {
        instance: self.instance.clone(),
        id,
@@ -1311,7 +1476,7 @@ index 2e25c97f76..f0e0415ba7 100644
      })
    }
  
-@@ -387,7 +429,7 @@ impl GPUDevice {
+@@ -387,7 +436,7 @@ impl GPUDevice {
      let wgpu_descriptor = wgpu_core::binding_model::PipelineLayoutDescriptor {
        label: crate::transform_label(descriptor.label.clone()),
        bind_group_layouts: Cow::Owned(bind_group_layouts),
@@ -1320,7 +1485,7 @@ index 2e25c97f76..f0e0415ba7 100644
      };
  
      let (id, err) = self.instance.device_create_pipeline_layout(
-@@ -479,7 +521,7 @@ impl GPUDevice {
+@@ -479,7 +528,7 @@ impl GPUDevice {
        runtime_checks: wgpu_types::ShaderRuntimeChecks::default(),
      };
  
@@ -1329,7 +1494,7 @@ index 2e25c97f76..f0e0415ba7 100644
        self.id,
        &wgpu_descriptor,
        wgpu_core::pipeline::ShaderModuleSource::Wgsl(Cow::Borrowed(
-@@ -488,8 +530,12 @@ impl GPUDevice {
+@@ -488,8 +537,12 @@ impl GPUDevice {
        None,
      );
  
@@ -1344,7 +1509,7 @@ index 2e25c97f76..f0e0415ba7 100644
      let compilation_info = make_cppgc_object(scope, compilation_info);
      let compilation_info = v8::Global::new(scope, compilation_info);
      self.error_handler.push_error(err);
-@@ -518,10 +564,11 @@ impl GPUDevice {
+@@ -518,10 +571,11 @@ impl GPUDevice {
    fn create_render_pipeline(
      &self,
      #[webidl] descriptor: super::render_pipeline::GPURenderPipelineDescriptor,
@@ -1358,7 +1523,7 @@ index 2e25c97f76..f0e0415ba7 100644
    }
  
    #[async_method(fake)]
-@@ -563,6 +610,14 @@ impl GPUDevice {
+@@ -563,6 +617,14 @@ impl GPUDevice {
      let resolver = v8::PromiseResolver::new(scope).unwrap();
      let promise = resolver.get_promise(scope);
  
@@ -1373,7 +1538,7 @@ index 2e25c97f76..f0e0415ba7 100644
      let (pipeline, err) = self.new_render_pipeline(descriptor);
      if let Some(err) = err {
        let err = make_pipeline_error(
-@@ -614,7 +669,7 @@ impl GPUDevice {
+@@ -614,7 +676,7 @@ impl GPUDevice {
        instance: self.instance.clone(),
        error_handler: self.error_handler.clone(),
        id,
@@ -1382,7 +1547,7 @@ index 2e25c97f76..f0e0415ba7 100644
        #[cfg(target_vendor = "apple")]
        weak: std::sync::OnceLock::new(),
      };
-@@ -651,7 +706,16 @@ impl GPUDevice {
+@@ -651,7 +713,16 @@ impl GPUDevice {
      &self,
      #[webidl]
      descriptor: super::render_bundle::GPURenderBundleEncoderDescriptor,
@@ -1400,7 +1565,7 @@ index 2e25c97f76..f0e0415ba7 100644
      let wgpu_descriptor = wgpu_core::command::RenderBundleEncoderDescriptor {
        label: crate::transform_label(descriptor.label.clone()),
        color_formats: Cow::Owned(
-@@ -672,24 +736,19 @@ impl GPUDevice {
+@@ -672,24 +743,19 @@ impl GPUDevice {
        multiview: None,
      };
  
@@ -1431,7 +1596,7 @@ index 2e25c97f76..f0e0415ba7 100644
    }
  
    #[required(1)]
-@@ -697,7 +756,20 @@ impl GPUDevice {
+@@ -697,7 +763,20 @@ impl GPUDevice {
    fn create_query_set(
      &self,
      #[webidl] descriptor: crate::query_set::GPUQuerySetDescriptor,
@@ -1453,7 +1618,7 @@ index 2e25c97f76..f0e0415ba7 100644
      let wgpu_descriptor = wgpu_core::resource::QuerySetDescriptor {
        label: crate::transform_label(descriptor.label.clone()),
        ty: descriptor.r#type.clone().into(),
-@@ -711,13 +783,13 @@ impl GPUDevice {
+@@ -711,13 +790,13 @@ impl GPUDevice {
  
      self.error_handler.push_error(err);
  
@@ -1469,7 +1634,7 @@ index 2e25c97f76..f0e0415ba7 100644
    }
  
    #[getter]
-@@ -784,6 +856,38 @@ impl GPUDevice {
+@@ -784,6 +863,38 @@ impl GPUDevice {
  }
  
  impl GPUDevice {
