@@ -25,10 +25,10 @@ index 2426827ef4..890ea39b14 100644
  env_logger = { version = "0.11", git = "https://github.com/rust-cli/env_logger.git", rev = "d550741" }
  libtest-mimic = { version = "0.8", git = "https://github.com/cwfitzgerald/libtest-mimic.git", rev = "9979b3c" }
 diff --git a/cts_runner/fail.lst b/cts_runner/fail.lst
-index 112eba6a5a..c8729ca6d7 100644
+index 112eba6a5a..a2375a3393 100644
 --- a/cts_runner/fail.lst
 +++ b/cts_runner/fail.lst
-@@ -16,167 +16,27 @@ webgpu:api,operation,rendering,3d_texture_slices:* // https://github.com/gfx-rs/
+@@ -16,167 +16,26 @@ webgpu:api,operation,rendering,3d_texture_slices:* // https://github.com/gfx-rs/
  
  webgpu:api,validation,buffer,create:new_usages,* // https://github.com/denoland/deno/issues/33846; possibly issues with wgpu extensions
  webgpu:api,validation,buffer,mapping:* // crash
@@ -87,7 +87,7 @@ index 112eba6a5a..c8729ca6d7 100644
 -webgpu:api,validation,texture,destroy:submit_a_destroyed_texture_as_attachment:* // 44%, https://github.com/gfx-rs/wgpu/issues/8714
  
  webgpu:shader,execution,expression,call,builtin,atan2:f16:* // dx12, fails with dxc, passes with fxc, https://github.com/gfx-rs/wgpu/issues/9179
- 
+-
 -webgpu:shader,validation,decl,context_dependent_resolution:* // 92%, f16 as reserved keyword when enabled
 -webgpu:shader,validation,decl,let:* // texture/sampler let
 -webgpu:shader,validation,decl,override:* // 93%, unrestricted_pointer_parameters not implemented, https://github.com/gfx-rs/wgpu/issues/5158
@@ -198,6 +198,19 @@ index 112eba6a5a..c8729ca6d7 100644
 -webgpu:shader,validation,statement,switch:* // https://github.com/gfx-rs/wgpu/issues/7650
 -webgpu:shader,validation,types,* // 95%, texture_external not supported (2 tests), atomic validation gaps (8 tests), pointer validation gaps (5 tests), 16-bit normalized storage texture formats (36 tests)
 -webgpu:shader,validation,uniformity,* // 21%, https://github.com/gfx-rs/wgpu/issues/4369
+diff --git a/cts_runner/src/bootstrap.js b/cts_runner/src/bootstrap.js
+index 955f1002c4..d71323025d 100644
+--- a/cts_runner/src/bootstrap.js
++++ b/cts_runner/src/bootstrap.js
+@@ -297,7 +297,7 @@ core.registerErrorBuilder(
+ core.registerErrorBuilder(
+     "DOMExceptionAbortError",
+     function DOMExceptionAbortError(msg) {
+-      return new domException.DOMException(msg, "AbortError");
++      return new DOMException(msg, "AbortError");
+     },
+ );
+ core.registerErrorBuilder(
 diff --git a/cts_runner/test.lst b/cts_runner/test.lst
 index 331532250d..db7512e287 100644
 --- a/cts_runner/test.lst
@@ -794,7 +807,7 @@ index 58d1d5a97d..253630bdb6 100644
  }
  
 diff --git a/deno_webgpu/buffer.rs b/deno_webgpu/buffer.rs
-index 25b448a0aa..5b872c5fb3 100644
+index 25b448a0aa..2d3cc6cf5f 100644
 --- a/deno_webgpu/buffer.rs
 +++ b/deno_webgpu/buffer.rs
 @@ -1,6 +1,6 @@
@@ -805,7 +818,17 @@ index 25b448a0aa..5b872c5fb3 100644
  use std::rc::Rc;
  use std::time::Duration;
  
-@@ -56,11 +56,13 @@ pub struct GPUBuffer {
+@@ -34,6 +34,9 @@ pub enum BufferError {
+   #[class(generic)]
+   #[error(transparent)]
+   Canceled(#[from] oneshot::Canceled),
++  #[class("DOMExceptionAbortError")]
++  #[error("{0}")]
++  Abort(&'static str),
+   #[class("DOMExceptionOperationError")]
+   #[error(transparent)]
+   Access(#[from] wgpu_core::resource::BufferAccessError),
+@@ -56,11 +59,13 @@ pub struct GPUBuffer {
  
    pub size: u64,
    pub usage: u32,
@@ -820,7 +843,18 @@ index 25b448a0aa..5b872c5fb3 100644
  }
  
  impl Drop for GPUBuffer {
-@@ -139,7 +141,8 @@ impl GPUBuffer {
+@@ -127,6 +132,10 @@ impl GPUBuffer {
+     let read_mode = (mode & 0x0001) == 0x0001;
+     let write_mode = (mode & 0x0002) == 0x0002;
+     if (read_mode && write_mode) || (!read_mode && !write_mode) {
++      self.error_handler.push_error(Some(super::error::GPUError::Validation(
++        "exactly one of READ or WRITE map mode must be set".to_string(),
++      )));
++      tokio::time::sleep(Duration::from_millis(1)).await;
+       return Err(BufferError::Operation(
+         "exactly one of READ or WRITE map mode must be set",
+       ));
+@@ -139,7 +148,8 @@ impl GPUBuffer {
        MapMode::Write
      };
  
@@ -830,19 +864,41 @@ index 25b448a0aa..5b872c5fb3 100644
        *self.map_state.borrow_mut() = "pending";
      }
  
-@@ -166,6 +169,11 @@ impl GPUBuffer {
+@@ -165,7 +175,33 @@ impl GPUBuffer {
+         .err();
  
        if err.is_some() {
++        if matches!(
++          &err,
++          Some(wgpu_core::resource::BufferAccessError::Device(
++            wgpu_core::device::DeviceError::Lost
++          ))
++        ) {
++          tokio::time::sleep(Duration::from_millis(1)).await;
++          return Err(BufferError::Abort("device was lost while mapping buffer"));
++        }
++        let reject_early = matches!(
++          &err,
++          Some(
++            wgpu_core::resource::BufferAccessError::AlreadyMapped
++              | wgpu_core::resource::BufferAccessError::MapAlreadyPending
++          )
++        );
          self.error_handler.push_error(err);
 +        // Let mapAsync return its pending promise before resetting the state
 +        // for the rejected validation operation. Restore the state that was
 +        // present before this request (which may already have been mapped).
-+        tokio::time::sleep(Duration::from_millis(1)).await;
++        if !reject_early {
++          tokio::time::sleep(Duration::from_millis(1)).await;
++          if self.error_handler.is_lost.get().is_some() {
++            return Err(BufferError::Abort("device was lost while mapping buffer"));
++          }
++        }
 +        *self.map_state.borrow_mut() = previous_map_state;
          return Err(BufferError::Operation("validation error occurred"));
        }
      }
-@@ -174,11 +182,14 @@ impl GPUBuffer {
+@@ -174,11 +210,14 @@ impl GPUBuffer {
      let done_ = done.clone();
      let device_poll_fut = async move {
        while !*done.borrow() {
@@ -861,7 +917,21 @@ index 25b448a0aa..5b872c5fb3 100644
          }
          tokio::time::sleep(Duration::from_millis(10)).await;
        }
-@@ -192,7 +203,14 @@ impl GPUBuffer {
+@@ -186,13 +225,27 @@ impl GPUBuffer {
+     };
+ 
+     let receiver_fut = async move {
+-      receiver.await??;
++      match receiver.await {
++        Err(err) => return Err(BufferError::Canceled(err)),
++        Ok(Err(wgpu_core::resource::BufferAccessError::MapAborted)) => {
++          return Err(BufferError::Abort("mapping was canceled"));
++        }
++        Ok(Err(err)) => return Err(BufferError::Access(err)),
++        Ok(Ok(())) => {}
++      }
+       let mut done = done_.borrow_mut();
+       *done = true;
        Ok::<(), BufferError>(())
      };
  
@@ -872,12 +942,12 @@ index 25b448a0aa..5b872c5fb3 100644
 +    }
 +
 +    if self.destroyed.get() || *self.map_state.borrow() != "pending" {
-+      return Err(BufferError::Operation("mapping was canceled"));
++      return Err(BufferError::Abort("mapping was canceled"));
 +    }
  
      *self.map_state.borrow_mut() = "mapped";
      *self.map_mode.borrow_mut() = Some(mode);
-@@ -206,10 +224,45 @@ impl GPUBuffer {
+@@ -206,10 +259,45 @@ impl GPUBuffer {
      #[webidl(default = 0)] offset: u64,
      #[webidl] size: Option<u64>,
    ) -> Result<v8::Local<'s, v8::ArrayBuffer>, BufferError> {
@@ -927,7 +997,7 @@ index 25b448a0aa..5b872c5fb3 100644
  
      let mode = self.map_mode.borrow();
      let mode = mode.as_ref().unwrap();
-@@ -242,12 +295,10 @@ impl GPUBuffer {
+@@ -242,12 +330,10 @@ impl GPUBuffer {
      let shared_bs = bs.make_shared();
      let ab = v8::ArrayBuffer::with_backing_store(scope, &shared_bs);
  
@@ -944,7 +1014,7 @@ index 25b448a0aa..5b872c5fb3 100644
  
      Ok(ab)
    }
-@@ -260,19 +311,38 @@ impl GPUBuffer {
+@@ -260,19 +346,38 @@ impl GPUBuffer {
        ab.detach(None);
      }
  
