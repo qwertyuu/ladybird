@@ -25,7 +25,7 @@ index 2426827ef4..890ea39b14 100644
  env_logger = { version = "0.11", git = "https://github.com/rust-cli/env_logger.git", rev = "d550741" }
  libtest-mimic = { version = "0.8", git = "https://github.com/cwfitzgerald/libtest-mimic.git", rev = "9979b3c" }
 diff --git a/cts_runner/fail.lst b/cts_runner/fail.lst
-index 112eba6a5a..a296d48225 100644
+index 112eba6a5a..04d3acda06 100644
 --- a/cts_runner/fail.lst
 +++ b/cts_runner/fail.lst
 @@ -16,18 +16,11 @@ webgpu:api,operation,rendering,3d_texture_slices:* // https://github.com/gfx-rs/
@@ -48,8 +48,11 @@ index 112eba6a5a..a296d48225 100644
  webgpu:api,validation,createView:texture_state:* // 0%, https://github.com/gfx-rs/wgpu/issues/7881
  webgpu:api,validation,encoding,cmds,copyTextureToTexture:copy_ranges:* // ***, https://github.com/gfx-rs/wgpu/issues/8118
  webgpu:api,validation,encoding,cmds,debug:* // 92%, https://github.com/gfx-rs/wgpu/issues/8039
-@@ -41,26 +34,15 @@ webgpu:api,validation,encoding,cmds,setImmediates:* // 0%, feature not implement
- webgpu:api,validation,encoding,createRenderBundleEncoder:* // 26%, empty attachments, format compatibility
+@@ -38,29 +31,17 @@ webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoder
+ webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoderType="render%20pass";state="destroyed";* // https://github.com/gfx-rs/wgpu/issues/7881
+ webgpu:api,validation,encoding,cmds,setBindGroup:u32array_start_and_length:* // deno unwrap
+ webgpu:api,validation,encoding,cmds,setImmediates:* // 0%, feature not implemented
+-webgpu:api,validation,encoding,createRenderBundleEncoder:* // 26%, empty attachments, format compatibility
  webgpu:api,validation,encoding,encoder_open_state:* // https://github.com/gfx-rs/wgpu/issues/7857
  webgpu:api,validation,encoding,queries,resolveQuerySet:* // 93%, https://github.com/gfx-rs/wgpu/issues/7881
 -webgpu:api,validation,encoding,render_bundle:* // 81%, readonly flag normalization mismatch
@@ -76,7 +79,7 @@ index 112eba6a5a..a296d48225 100644
  webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_contained_in_stride:* // fails on metal in CI https://github.com/gfx-rs/wgpu/issues/8312
  webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_offset_alignment:* // fails on metal in CI
  webgpu:api,validation,resource_usages,texture,in_pass_encoder:subresources_and_binding_types_combination_for_color:* // 92%, https://github.com/gfx-rs/wgpu/issues/3126
-@@ -70,113 +52,3 @@ webgpu:api,validation,texture,destroy:submit_a_destroyed_texture_as_attachment:*
+@@ -70,113 +51,3 @@ webgpu:api,validation,texture,destroy:submit_a_destroyed_texture_as_attachment:*
  
  webgpu:shader,execution,expression,call,builtin,atan2:f16:* // dx12, fails with dxc, passes with fxc, https://github.com/gfx-rs/wgpu/issues/9179
  
@@ -191,7 +194,7 @@ index 112eba6a5a..a296d48225 100644
 -webgpu:shader,validation,types,* // 95%, texture_external not supported (2 tests), atomic validation gaps (8 tests), pointer validation gaps (5 tests), 16-bit normalized storage texture formats (36 tests)
 -webgpu:shader,validation,uniformity,* // 21%, https://github.com/gfx-rs/wgpu/issues/4369
 diff --git a/cts_runner/test.lst b/cts_runner/test.lst
-index 331532250d..9a2702d857 100644
+index 331532250d..c0164a74d4 100644
 --- a/cts_runner/test.lst
 +++ b/cts_runner/test.lst
 @@ -58,6 +58,7 @@ webgpu:api,operation,vertex_state,correctness:setVertexBuffer_offset_and_attribu
@@ -228,7 +231,15 @@ index 331532250d..9a2702d857 100644
  webgpu:api,validation,createPipelineLayout:*
  webgpu:api,validation,createSampler:*
  webgpu:api,validation,createTexture:*
-@@ -181,6 +188,7 @@ webgpu:api,validation,encoding,programmable,pipeline_bind_group_compat:*
+@@ -171,6 +178,7 @@ webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoder
+ webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoderType="render%20bundle";state="valid";*
+ webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoderType="render%20pass";state="invalid";*
+ webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoderType="render%20pass";state="valid";*
++webgpu:api,validation,encoding,createRenderBundleEncoder:*
+ webgpu:api,validation,encoding,encoder_open_state:compute_pass_commands:*
+ webgpu:api,validation,encoding,encoder_open_state:non_pass_commands:*
+ //FAIL: webgpu:api,validation,encoding,encoder_open_state:render_bundle_commands:*
+@@ -181,6 +189,7 @@ webgpu:api,validation,encoding,programmable,pipeline_bind_group_compat:*
  webgpu:api,validation,encoding,queries,begin_end:nesting:*
  webgpu:api,validation,encoding,queries,begin_end:occlusion_query,*
  webgpu:api,validation,encoding,queries,general:occlusion_query,*
@@ -236,7 +247,7 @@ index 331532250d..9a2702d857 100644
  webgpu:api,validation,error_scope:*
  webgpu:api,validation,getBindGroupLayout:*
  webgpu:api,validation,image_copy,buffer_related:*
-@@ -218,6 +226,7 @@ webgpu:api,validation,image_copy,layout_related:required_bytes_in_copy:*
+@@ -218,6 +227,7 @@ webgpu:api,validation,image_copy,layout_related:required_bytes_in_copy:*
  webgpu:api,validation,image_copy,layout_related:rows_per_image_alignment:*
  webgpu:api,validation,image_copy,texture_related:*
  fails-if(dx12) webgpu:api,validation,layout_shader_compat:pipeline_layout_shader_exact_match:*
@@ -244,7 +255,7 @@ index 331532250d..9a2702d857 100644
  webgpu:api,validation,query_set,destroy:*
  webgpu:api,validation,queue,buffer_mapped:copyBufferToBuffer:*
  webgpu:api,validation,queue,buffer_mapped:copyBufferToTexture:*
-@@ -228,6 +237,7 @@ fails-if(vulkan) webgpu:api,validation,queue,buffer_mapped:writeBuffer:*
+@@ -228,6 +238,7 @@ fails-if(vulkan) webgpu:api,validation,queue,buffer_mapped:writeBuffer:*
  webgpu:api,validation,queue,submit:command_buffer,*
  webgpu:api,validation,queue,writeBuffer:buffer_state:*
  webgpu:api,validation,queue,writeBuffer:buffer,device_mismatch:*
@@ -252,7 +263,7 @@ index 331532250d..9a2702d857 100644
  webgpu:api,validation,queue,writeBuffer:usages:*
  webgpu:api,validation,queue,writeTexture:*
  webgpu:api,validation,render_pass,attachment_compatibility:render_pass_and_bundle,*
-@@ -235,11 +245,12 @@ webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle
+@@ -235,11 +246,12 @@ webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle
  webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle_and_pipeline,color_format:*
  webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle_and_pipeline,color_sparse:*
  webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle_and_pipeline,depth_format:*
@@ -266,7 +277,7 @@ index 331532250d..9a2702d857 100644
  webgpu:api,validation,render_pass,render_pass_descriptor:depth_stencil_attachment,sample_counts_mismatch:*
  webgpu:api,validation,render_pass,render_pass_descriptor:occlusionQuerySet,query_set_type:*
  webgpu:api,validation,render_pass,render_pass_descriptor:resolveTarget,*
-@@ -251,6 +262,8 @@ webgpu:api,validation,render_pipeline,float32_blendable:*
+@@ -251,6 +263,8 @@ webgpu:api,validation,render_pipeline,float32_blendable:*
  webgpu:api,validation,render_pipeline,fragment_state:color_target_exists:*
  webgpu:api,validation,render_pipeline,fragment_state:dual_source_blending,*
  webgpu:api,validation,render_pipeline,fragment_state:limits,*
@@ -275,7 +286,7 @@ index 331532250d..9a2702d857 100644
  webgpu:api,validation,render_pipeline,fragment_state:targets_blend:*
  webgpu:api,validation,render_pipeline,fragment_state:targets_format_filterable:*
  webgpu:api,validation,render_pipeline,fragment_state:targets_format_is_color_format:*
-@@ -264,11 +277,19 @@ fails-if(vulkan) webgpu:api,validation,render_pipeline,misc:external_texture:*
+@@ -264,11 +278,19 @@ fails-if(vulkan) webgpu:api,validation,render_pipeline,misc:external_texture:*
  webgpu:api,validation,render_pipeline,misc:no_attachment:*
  webgpu:api,validation,render_pipeline,misc:pipeline_layout,device_mismatch:*
  webgpu:api,validation,render_pipeline,misc:vertex_state_only:*
@@ -295,7 +306,7 @@ index 331532250d..9a2702d857 100644
  fails-if(metal) webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_contained_in_stride:*
  fails-if(metal) webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_offset_alignment:*
  webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_shaderLocation_limit:*
-@@ -347,118 +368,8 @@ webgpu:shader,execution,shader_io,fragment_builtins:subgroup_invocation_id:*
+@@ -347,118 +369,8 @@ webgpu:shader,execution,shader_io,fragment_builtins:subgroup_invocation_id:*
  webgpu:shader,execution,shader_io,fragment_builtins:subgroup_size:*
  webgpu:shader,execution,statement,compound:*
  
@@ -1030,7 +1041,7 @@ index bd7a969598..290b0d06a7 100644
    }
  }
 diff --git a/deno_webgpu/device.rs b/deno_webgpu/device.rs
-index 2e25c97f76..6de2eb4b92 100644
+index 2e25c97f76..f0e0415ba7 100644
 --- a/deno_webgpu/device.rs
 +++ b/deno_webgpu/device.rs
 @@ -8,6 +8,7 @@ use std::rc::Rc;
@@ -1258,25 +1269,23 @@ index 2e25c97f76..6de2eb4b92 100644
      let wgpu_descriptor = wgpu_core::command::RenderBundleEncoderDescriptor {
        label: crate::transform_label(descriptor.label.clone()),
        color_formats: Cow::Owned(
-@@ -672,8 +736,15 @@ impl GPUDevice {
+@@ -672,24 +736,19 @@ impl GPUDevice {
        multiview: None,
      };
  
 -    let res =
 -      wgpu_core::command::RenderBundleEncoder::new(&wgpu_descriptor, self.id);
-+    let max_color_attachment_bytes_per_sample = self
+-    let (encoder, err) = match res {
+-      Ok(encoder) => (encoder, None),
+-      Err(e) => (
+-        wgpu_core::command::RenderBundleEncoder::dummy(self.id),
+-        Some(e),
+-      ),
+-    };
++    let (encoder_ptr, err) = self
 +      .instance
-+      .device_limits(self.id)
-+      .max_color_attachment_bytes_per_sample;
-+    let res = wgpu_core::command::RenderBundleEncoder::new(
-+      &wgpu_descriptor,
-+      self.id,
-+      max_color_attachment_bytes_per_sample,
-+    );
-     let (encoder, err) = match res {
-       Ok(encoder) => (encoder, None),
-       Err(e) => (
-@@ -684,12 +755,12 @@ impl GPUDevice {
++      .device_create_render_bundle_encoder(self.id, &wgpu_descriptor);
++    let encoder = unsafe { *Box::from_raw(encoder_ptr) };
  
      self.error_handler.push_error(err);
  
@@ -1291,7 +1300,7 @@ index 2e25c97f76..6de2eb4b92 100644
    }
  
    #[required(1)]
-@@ -697,7 +768,20 @@ impl GPUDevice {
+@@ -697,7 +756,20 @@ impl GPUDevice {
    fn create_query_set(
      &self,
      #[webidl] descriptor: crate::query_set::GPUQuerySetDescriptor,
@@ -1313,7 +1322,7 @@ index 2e25c97f76..6de2eb4b92 100644
      let wgpu_descriptor = wgpu_core::resource::QuerySetDescriptor {
        label: crate::transform_label(descriptor.label.clone()),
        ty: descriptor.r#type.clone().into(),
-@@ -711,13 +795,13 @@ impl GPUDevice {
+@@ -711,13 +783,13 @@ impl GPUDevice {
  
      self.error_handler.push_error(err);
  
@@ -1329,7 +1338,7 @@ index 2e25c97f76..6de2eb4b92 100644
    }
  
    #[getter]
-@@ -784,6 +868,38 @@ impl GPUDevice {
+@@ -784,6 +856,38 @@ impl GPUDevice {
  }
  
  impl GPUDevice {
@@ -58061,14 +58070,26 @@ index c073393455..deb8cfae66 100644
          self.pipeline_layout = None;
          self.manager = compat::BoundBindGroupLayouts::new();
 diff --git a/wgpu-core/src/command/bundle.rs b/wgpu-core/src/command/bundle.rs
-index d26dae86a3..4f5110b630 100644
+index d26dae86a3..88c9296f3d 100644
 --- a/wgpu-core/src/command/bundle.rs
 +++ b/wgpu-core/src/command/bundle.rs
-@@ -170,15 +170,10 @@ impl RenderBundleEncoder {
+@@ -104,7 +104,10 @@ use crate::{
+         bind::Binder, BasePass, BindGroupStateChange, ColorAttachmentError, DrawError,
+         IdReferences, MapPassErr, PassErrorScope, RenderCommand, RenderCommandError, StateChange,
+     },
+-    device::{AttachmentData, Device, DeviceError, MissingDownlevelFlags, RenderPassContext},
++    device::{
++        AttachmentData, Device, DeviceError, MissingDownlevelFlags, MissingFeatures,
++        RenderPassContext,
++    },
+     hub::Hub,
+     id,
+     init_tracker::{BufferInitTrackerAction, MemoryInitKind, TextureInitTrackerAction},
+@@ -170,47 +173,70 @@ impl RenderBundleEncoder {
      pub fn new(
          desc: &RenderBundleEncoderDescriptor,
          parent_id: id::DeviceId,
-+        max_color_attachment_bytes_per_sample: u32,
++        device: &Device,
      ) -> Result<Self, CreateRenderBundleError> {
          let (is_depth_read_only, is_stencil_read_only) = match desc.depth_stencil {
 -            Some(ds) => {
@@ -58082,19 +58103,82 @@ index d26dae86a3..4f5110b630 100644
              // There's no depth/stencil attachment, so these values just don't
              // matter.  Choose the most accommodating value, to simplify
              // validation.
-@@ -188,6 +183,11 @@ impl RenderBundleEncoder {
-         // TODO: should be device.limits.max_color_attachments
-         let max_color_attachments = hal::MAX_COLOR_ATTACHMENTS;
+             None => (true, true),
+         };
  
+-        // TODO: should be device.limits.max_color_attachments
+-        let max_color_attachments = hal::MAX_COLOR_ATTACHMENTS;
++        if desc.color_formats.is_empty() && desc.depth_stencil.is_none() {
++            return Err(CreateRenderBundleError::NoAttachments);
++        }
++
++        let max_color_attachments = device.limits.max_color_attachments as usize;
++        if desc.color_formats.len() > max_color_attachments {
++            return Err(CreateRenderBundleError::ColorAttachment(
++                ColorAttachmentError::TooMany {
++                    given: desc.color_formats.len(),
++                    limit: max_color_attachments,
++                },
++            ));
++        }
++
++        for format in desc.color_formats.iter().flatten().copied() {
++            let format_features = device.describe_format_features(format)?;
++            if !hal::FormatAspects::from(format).contains(hal::FormatAspects::COLOR)
++                || !format_features
++                    .allowed_usages
++                    .contains(wgt::TextureUsages::RENDER_ATTACHMENT)
++            {
++                return Err(CreateRenderBundleError::InvalidColorFormat(format));
++            }
++        }
++
++        if let Some(depth_stencil) = desc.depth_stencil {
++            let format = depth_stencil.format;
++            let format_features = device.describe_format_features(format)?;
++            if !format.is_depth_stencil_format()
++                || !format_features
++                    .allowed_usages
++                    .contains(wgt::TextureUsages::RENDER_ATTACHMENT)
++            {
++                return Err(CreateRenderBundleError::InvalidDepthStencilFormat(format));
++            }
++        }
++
 +        crate::validation::validate_color_attachment_bytes_per_sample(
 +            desc.color_formats.iter().flatten().copied(),
-+            max_color_attachment_bytes_per_sample,
++            device.limits.max_color_attachment_bytes_per_sample,
 +        )?;
-+
-         //TODO: validate that attachment formats are renderable,
-         // have expected aspects, support multisampling.
+ 
+-        //TODO: validate that attachment formats are renderable,
+-        // have expected aspects, support multisampling.
          Ok(Self {
-@@ -351,6 +351,10 @@ impl RenderBundleEncoder {
+             base: BasePass::new(&desc.label),
+             parent_id,
+             context: RenderPassContext {
+                 attachments: AttachmentData {
+-                    colors: if desc.color_formats.len() > max_color_attachments {
+-                        return Err(CreateRenderBundleError::ColorAttachment(
+-                            ColorAttachmentError::TooMany {
+-                                given: desc.color_formats.len(),
+-                                limit: max_color_attachments,
+-                            },
+-                        ));
+-                    } else {
+-                        desc.color_formats.iter().cloned().collect()
+-                    },
++                    colors: desc.color_formats.iter().cloned().collect(),
+                     resolves: ArrayVec::new(),
+                     depth_stencil: desc.depth_stencil.map(|ds| ds.format),
+                 },
+                 sample_count: {
+                     let sc = desc.sample_count;
+-                    if sc == 0 || sc > 32 || !sc.is_power_of_two() {
++                    if sc != 1 && sc != 4 {
+                         return Err(CreateRenderBundleError::InvalidSampleCount(sc));
+                     }
+                     sc
+@@ -351,6 +377,10 @@ impl RenderBundleEncoder {
                      set_vertex_buffer(&mut state, &buffer_guard, slot, buffer, offset, size)
                          .map_pass_err(scope)?;
                  }
@@ -58105,7 +58189,7 @@ index d26dae86a3..4f5110b630 100644
                  &RenderCommand::SetImmediate {
                      offset,
                      size_bytes,
-@@ -694,6 +698,19 @@ fn set_vertex_buffer(
+@@ -694,6 +724,19 @@ fn set_vertex_buffer(
      Ok(())
  }
  
@@ -58125,7 +58209,33 @@ index d26dae86a3..4f5110b630 100644
  fn set_immediates(
      state: &mut State,
      offset: u32,
-@@ -1144,7 +1161,8 @@ impl RenderBundle {
+@@ -885,6 +928,14 @@ pub enum CreateRenderBundleError {
+     ColorAttachment(#[from] ColorAttachmentError),
+     #[error("Invalid number of samples {0}")]
+     InvalidSampleCount(u32),
++    #[error("No color or depth-stencil attachment format was specified")]
++    NoAttachments,
++    #[error("Invalid color attachment format {0:?}")]
++    InvalidColorFormat(wgt::TextureFormat),
++    #[error("Invalid depth-stencil attachment format {0:?}")]
++    InvalidDepthStencilFormat(wgt::TextureFormat),
++    #[error(transparent)]
++    MissingFeatures(#[from] MissingFeatures),
+ }
+ 
+ impl WebGpuError for CreateRenderBundleError {
+@@ -892,6 +943,10 @@ impl WebGpuError for CreateRenderBundleError {
+         match self {
+             Self::ColorAttachment(e) => e.webgpu_error_type(),
+             Self::InvalidSampleCount(_) => ErrorType::Validation,
++            Self::NoAttachments
++            | Self::InvalidColorFormat(_)
++            | Self::InvalidDepthStencilFormat(_) => ErrorType::Validation,
++            Self::MissingFeatures(e) => e.webgpu_error_type(),
+         }
+     }
+ }
+@@ -1144,7 +1199,8 @@ impl RenderBundle {
                  | Cmd::SetBlendConstant(_)
                  | Cmd::SetStencilReference(_)
                  | Cmd::SetViewport { .. }
@@ -58135,7 +58245,7 @@ index d26dae86a3..4f5110b630 100644
              }
          }
  
-@@ -1407,6 +1425,21 @@ impl State {
+@@ -1407,6 +1463,21 @@ impl State {
                  .check_compatibility(pipeline.pipeline.as_ref())?;
              self.binder.check_late_buffer_bindings()?;
  
@@ -58157,7 +58267,7 @@ index d26dae86a3..4f5110b630 100644
              if family == DrawCommandFamily::DrawIndexed {
                  let pipeline = &pipeline.pipeline;
                  let index_format = match &self.index {
-@@ -1585,16 +1618,23 @@ pub mod bundle_ffi {
+@@ -1585,16 +1656,23 @@ pub mod bundle_ffi {
      pub fn wgpu_render_bundle_set_vertex_buffer(
          bundle: &mut RenderBundleEncoder,
          slot: u32,
@@ -59338,7 +59448,7 @@ index a9208a76b9..7d4a8e2f0a 100644
          kind: init_kind,
      };
 diff --git a/wgpu-core/src/device/global.rs b/wgpu-core/src/device/global.rs
-index 4c76fa6d06..978e30c352 100644
+index 4c76fa6d06..1d1578b38f 100644
 --- a/wgpu-core/src/device/global.rs
 +++ b/wgpu-core/src/device/global.rs
 @@ -998,6 +998,7 @@ impl Global {
@@ -59366,23 +59476,21 @@ index 4c76fa6d06..978e30c352 100644
      }
  
      /// # Safety
-@@ -1201,7 +1203,14 @@ impl Global {
+@@ -1201,7 +1203,12 @@ impl Global {
      ) {
          profiling::scope!("Device::create_render_bundle_encoder");
          api_log!("Device::device_create_render_bundle_encoder");
 -        let (encoder, error) = match command::RenderBundleEncoder::new(desc, device_id) {
-+        let max_color_attachment_bytes_per_sample = self
-+            .device_limits(device_id)
-+            .max_color_attachment_bytes_per_sample;
++        let device = self.hub.devices.get(device_id);
 +        let (encoder, error) = match command::RenderBundleEncoder::new(
 +            desc,
 +            device_id,
-+            max_color_attachment_bytes_per_sample,
++            &device,
 +        ) {
              Ok(encoder) => (encoder, None),
              Err(e) => (command::RenderBundleEncoder::dummy(device_id), Some(e)),
          };
-@@ -2076,7 +2085,15 @@ impl Global {
+@@ -2076,7 +2083,15 @@ impl Global {
          let hub = &self.hub;
  
          let map_result = match hub.buffers.get(buffer_id).get() {
@@ -59487,7 +59595,7 @@ index 30008354fe..c3545b0495 100644
                          if let Err(e) = baked.encoder.open_pass(hal_label(
                              Some("(wgpu internal) Transit"),
 diff --git a/wgpu-core/src/device/resource.rs b/wgpu-core/src/device/resource.rs
-index e6f0a929ae..1cbb98fc4b 100644
+index e6f0a929ae..95624bf05a 100644
 --- a/wgpu-core/src/device/resource.rs
 +++ b/wgpu-core/src/device/resource.rs
 @@ -1500,6 +1500,17 @@ impl Device {
@@ -59861,6 +59969,15 @@ index e6f0a929ae..1cbb98fc4b 100644
          // Multiview is only supported if the feature is enabled
          if let Some(mv_mask) = desc.multiview_mask {
              self.require_features(wgt::Features::MULTIVIEW)?;
+@@ -4854,7 +5006,7 @@ impl Device {
+         format_features
+     }
+ 
+-    fn describe_format_features(
++    pub(crate) fn describe_format_features(
+         &self,
+         format: TextureFormat,
+     ) -> Result<wgt::TextureFormatFeatures, MissingFeatures> {
 @@ -4918,10 +5070,6 @@ impl Device {
              }
          }
@@ -61321,7 +61438,7 @@ index 167c67a606..3dae6ca060 100644
 +    Snorm1010102 = "snorm10-10-10-2",
  }
 diff --git a/wgpu/src/backend/wgpu_core.rs b/wgpu/src/backend/wgpu_core.rs
-index 612a226712..328445ae7d 100644
+index 612a226712..4424a526b3 100644
 --- a/wgpu/src/backend/wgpu_core.rs
 +++ b/wgpu/src/backend/wgpu_core.rs
 @@ -902,6 +902,19 @@ impl dispatch::InstanceInterface for ContextWgpuCore {
@@ -61353,7 +61470,26 @@ index 612a226712..328445ae7d 100644
              self.context
                  .0
                  .device_create_shader_module(self.id, &descriptor, source, None);
-@@ -3190,7 +3203,7 @@ impl dispatch::RenderPassInterface for CoreRenderPass {
+@@ -1805,10 +1818,14 @@ impl dispatch::DeviceInterface for CoreDevice {
+             sample_count: desc.sample_count,
+             multiview: desc.multiview,
+         };
+-        let encoder = match wgc::command::RenderBundleEncoder::new(&descriptor, self.id) {
+-            Ok(encoder) => encoder,
+-            Err(e) => panic!("Error in Device::create_render_bundle_encoder: {e}"),
+-        };
++        let (encoder_ptr, error) = self
++            .context
++            .0
++            .device_create_render_bundle_encoder(self.id, &descriptor);
++        let encoder = unsafe { *Box::from_raw(encoder_ptr) };
++        if let Some(error) = error {
++            panic!("Error in Device::create_render_bundle_encoder: {error}");
++        }
+ 
+         CoreRenderBundleEncoder {
+             context: self.context.clone(),
+@@ -3190,7 +3207,7 @@ impl dispatch::RenderPassInterface for CoreRenderPass {
          if let Err(cause) = self.context.0.render_pass_set_vertex_buffer(
              &mut self.pass,
              slot,
@@ -61362,7 +61498,7 @@ index 612a226712..328445ae7d 100644
              offset,
              size,
          ) {
-@@ -3772,7 +3785,7 @@ impl dispatch::RenderBundleEncoderInterface for CoreRenderBundleEncoder {
+@@ -3772,7 +3789,7 @@ impl dispatch::RenderBundleEncoderInterface for CoreRenderBundleEncoder {
      ) {
          let buffer = buffer.as_core();
  
