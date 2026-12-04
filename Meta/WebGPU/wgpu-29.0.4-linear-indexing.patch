@@ -12788,7 +12788,7 @@ index f63ebf3ae7..7fd440ae49 100644
      ///
      /// Naga IR does not have "phi" instructions. If you need to use
 diff --git a/naga/src/proc/constant_evaluator.rs b/naga/src/proc/constant_evaluator.rs
-index f14d7026f4..dd852940a0 100644
+index f14d7026f4..1818beea22 100644
 --- a/naga/src/proc/constant_evaluator.rs
 +++ b/naga/src/proc/constant_evaluator.rs
 @@ -796,7 +796,7 @@ impl ExpressionKindTracker {
@@ -12862,7 +12862,7 @@ index f14d7026f4..dd852940a0 100644
              Expression::Load { .. } => Err(ConstantEvaluatorError::Load),
              Expression::LocalVariable(_) => Err(ConstantEvaluatorError::LocalVariable),
              Expression::Derivative { .. } => Err(ConstantEvaluatorError::Derivative),
-@@ -1572,15 +1599,43 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1572,15 +1599,45 @@ impl<'a> ConstantEvaluator<'a> {
                  Float::F16([e]) => Ok(Float::F16([e.asinh()])),
              }),
              crate::MathFunction::Acosh => {
@@ -12876,6 +12876,8 @@ index f14d7026f4..dd852940a0 100644
 +                            Ok(Float::Abstract([result]))
 +                        }
 +                    }
++                    // The f32 `acosh` implementation can overflow internally for
++                    // large finite inputs. Evaluate in f64, then round to f32.
 +                    Float::F32([e]) => {
 +                        let result = (e as f64).acosh() as f32;
 +                        if result.is_nan() {
@@ -12904,15 +12906,15 @@ index f14d7026f4..dd852940a0 100644
 +                    Float::Abstract([e]) if e.abs() < 1.0 => Ok(Float::Abstract([e.atanh()])),
 +                    Float::F32([e]) if e.abs() < 1.0 => {
 +                        Ok(Float::F32([(e as f64).atanh() as f32]))
-+                    }
+                     }
 +                    Float::F16([e]) if e.abs() < f16::ONE => {
 +                        Ok(Float::F16([f16::from_f64(f64::from(e).atanh())]))
-                     }
++                    }
 +                    _ => Err(ConstantEvaluatorError::InvalidMathArgValue("atanh".into())),
                  })
              }
              crate::MathFunction::Radians => {
-@@ -1687,7 +1742,18 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1687,7 +1744,18 @@ impl<'a> ConstantEvaluator<'a> {
              }
              crate::MathFunction::Pow => {
                  component_wise_float!(self, span, [arg, arg1.unwrap()], |e1, e2| {
@@ -12932,7 +12934,37 @@ index f14d7026f4..dd852940a0 100644
                  })
              }
  
-@@ -1733,9 +1799,36 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1702,12 +1770,23 @@ impl<'a> ConstantEvaluator<'a> {
+                 })
+             }
+             crate::MathFunction::Fma => {
+-                component_wise_float!(
+-                    self,
+-                    span,
+-                    [arg, arg1.unwrap(), arg2.unwrap()],
+-                    |e1, e2, e3| { Ok([e1.mul_add(e2, e3)]) }
+-                )
++                component_wise_float(self, span, [arg, arg1.unwrap(), arg2.unwrap()], |values| {
++                    match values {
++                        Float::Abstract([e1, e2, e3]) => {
++                            // WGSL's abstract-float constant evaluation requires each
++                            // intermediate result to remain representable. Check the
++                            // multiplication before applying the fused addition.
++                            let product = e1 * e2;
++                            let result = e1.mul_add(e2, e3);
++                            if !product.is_finite() || !result.is_finite() {
++                                return Err(ConstantEvaluatorError::Overflow("fma".into()));
++                            }
++                            Ok(Float::Abstract([result]))
++                        }
++                        Float::F32([e1, e2, e3]) => Ok(Float::F32([e1.mul_add(e2, e3)])),
++                        Float::F16([e1, e2, e3]) => Ok(Float::F16([e1.mul_add(e2, e3)])),
++                    }
++                })
+             }
+             crate::MathFunction::Step => {
+                 component_wise_float(self, span, [arg, arg1.unwrap()], |x| match x {
+@@ -1733,9 +1812,36 @@ impl<'a> ConstantEvaluator<'a> {
              }
              crate::MathFunction::InverseSqrt => {
                  component_wise_float(self, span, [arg], |e| match e {
@@ -12972,7 +13004,7 @@ index f14d7026f4..dd852940a0 100644
                  })
              }
  
-@@ -1776,6 +1869,38 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1776,6 +1882,38 @@ impl<'a> ConstantEvaluator<'a> {
              crate::MathFunction::FirstLeadingBit => {
                  component_wise_concrete_int(self, span, [arg], |ci| Ok(first_leading_bit(ci)))
              }
@@ -13011,7 +13043,7 @@ index f14d7026f4..dd852940a0 100644
  
              // vector
              crate::MathFunction::Dot4I8Packed => {
-@@ -1785,6 +1910,62 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1785,6 +1923,62 @@ impl<'a> ConstantEvaluator<'a> {
                  self.packed_dot_product(arg, arg1.unwrap(), span, false)
              }
              crate::MathFunction::Cross => self.cross_product(arg, arg1.unwrap(), span),
@@ -13074,7 +13106,47 @@ index f14d7026f4..dd852940a0 100644
              crate::MathFunction::Dot => {
                  // https://www.w3.org/TR/WGSL/#dot-builtin
                  let e1 = self.extract_vec(arg, false)?;
-@@ -1907,8 +2088,15 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1849,6 +2043,7 @@ impl<'a> ConstantEvaluator<'a> {
+             crate::MathFunction::Length => {
+                 // https://www.w3.org/TR/WGSL/#length-builtin
+                 let e1 = self.extract_vec(arg, true)?;
++                let abstract_float = matches!(&e1, LiteralVector::AbstractFloat(_));
+ 
+                 fn float_length<F>(e: &[F]) -> F
+                 where
+@@ -1866,6 +2061,11 @@ impl<'a> ConstantEvaluator<'a> {
+                 let result = match_literal_vector!(match e1 => Literal {
+                     Float => |e1| { float_length(e1) },
+                 })?;
++                if abstract_float
++                    && matches!(result, crate::Literal::AbstractFloat(value) if !value.is_finite())
++                {
++                    return Err(ConstantEvaluatorError::InvalidMathArgValue("length".into()));
++                }
+                 self.register_evaluated_expr(Expression::Literal(result), span)
+             }
+             crate::MathFunction::Distance => {
+@@ -1875,6 +2075,7 @@ impl<'a> ConstantEvaluator<'a> {
+                 if e1.len() != e2.len() {
+                     return Err(ConstantEvaluatorError::InvalidMathArg);
+                 }
++                let abstract_float = matches!(&e1, LiteralVector::AbstractFloat(_));
+ 
+                 fn float_distance<F>(a: &[F], b: &[F]) -> F
+                 where
+@@ -1896,6 +2097,11 @@ impl<'a> ConstantEvaluator<'a> {
+                 let result = match_literal_vector!(match (e1, e2) => Literal {
+                     Float => |e1, e2| { float_distance(e1, e2) },
+                 })?;
++                if abstract_float
++                    && matches!(result, crate::Literal::AbstractFloat(value) if !value.is_finite())
++                {
++                    return Err(ConstantEvaluatorError::InvalidMathArgValue("distance".into()));
++                }
+                 self.register_evaluated_expr(Expression::Literal(result), span)
+             }
+             crate::MathFunction::Normalize => {
+@@ -1907,8 +2113,15 @@ impl<'a> ConstantEvaluator<'a> {
                      F: core::ops::Mul<F>,
                      F: num_traits::Float + iter::Sum,
                  {
@@ -13091,7 +13163,7 @@ index f14d7026f4..dd852940a0 100644
                      for &ei in e {
                          out.push(ei / len);
                      }
-@@ -1918,44 +2106,934 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1918,44 +2131,940 @@ impl<'a> ConstantEvaluator<'a> {
                  let result = match_literal_vector!(match e1 => LiteralVector {
                      Float => |e1| { float_normalize(e1) },
                  })?;
@@ -13211,6 +13283,9 @@ index f14d7026f4..dd852940a0 100644
 +                let result = match_literal_vector!(match (e1, e2, factor) => LiteralVector {
 +                    Float => |e1, e2, factor| { float_mix(e1, e2, factor) },
 +                })?;
++                if matches!(&result, LiteralVector::AbstractFloat(values) if values.iter().any(|value| !value.is_finite())) {
++                    return Err(ConstantEvaluatorError::InvalidMathArgValue("mix".into()));
++                }
 +                result.register_as_evaluated_expr(self, span)
 +            }
 +            crate::MathFunction::SmoothStep => {
@@ -13441,7 +13516,7 @@ index f14d7026f4..dd852940a0 100644
 +            };
 +            fractions.push(self.register_evaluated_expr(Expression::Literal(fraction), span)?);
 +            wholes.push(self.register_evaluated_expr(Expression::Literal(whole), span)?);
-+        }
+         }
 +        let fraction = if matches!(self.types[fract_ty].inner, TypeInner::Vector { .. }) {
 +            self.register_evaluated_expr(
 +                Expression::Compose {
@@ -13670,6 +13745,9 @@ index f14d7026f4..dd852940a0 100644
 +        let result = match_literal_vector!(match (incident, normal) => LiteralVector {
 +            Float => |incident, normal| { calculate(incident, normal) },
 +        })?;
++        if matches!(&result, LiteralVector::AbstractFloat(values) if values.iter().any(|value| !value.is_finite())) {
++            return Err(ConstantEvaluatorError::InvalidMathArgValue("reflect".into()));
++        }
 +        result.register_as_evaluated_expr(self, span)
 +    }
 +
@@ -13816,7 +13894,7 @@ index f14d7026f4..dd852940a0 100644
 +            } else {
 +                Literal::U32(byte)
 +            });
-         }
++        }
 +        LiteralVector::from_literal_vec(result)?.register_as_evaluated_expr(self, span)
 +    }
 +
@@ -14056,7 +14134,17 @@ index f14d7026f4..dd852940a0 100644
      }
  
      /// Dot product of two packed vectors (`dot4I8Packed` and `dot4U8Packed`)
-@@ -2074,6 +3152,7 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2028,6 +3137,9 @@ impl<'a> ConstantEvaluator<'a> {
+                 [Li::AbstractFloat(b0), Li::AbstractFloat(b1), Li::AbstractFloat(b2)],
+             ) => {
+                 let p = cross_product([a0, a1, a2], [b0, b1, b2]);
++                if p.iter().any(|value| !value.is_finite()) {
++                    return Err(ConstantEvaluatorError::InvalidMathArgValue("cross".into()));
++                }
+                 [
+                     Li::AbstractFloat(p[0]),
+                     Li::AbstractFloat(p[1]),
+@@ -2074,6 +3186,7 @@ impl<'a> ConstantEvaluator<'a> {
          expr: Handle<Expression>,
      ) -> Result<([Literal; N], Handle<Type>), ConstantEvaluatorError> {
          let span = self.expressions.get_span(expr);
@@ -14064,7 +14152,7 @@ index f14d7026f4..dd852940a0 100644
          let expr = self.eval_zero_value_and_splat(expr, span)?;
          let Expression::Compose { ty, ref components } = self.expressions[expr] else {
              return Err(ConstantEvaluatorError::InvalidMathArg);
-@@ -2106,6 +3185,7 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2106,6 +3219,7 @@ impl<'a> ConstantEvaluator<'a> {
          allow_single: bool,
      ) -> Result<LiteralVector, ConstantEvaluatorError> {
          let span = self.expressions.get_span(expr);
@@ -14072,7 +14160,7 @@ index f14d7026f4..dd852940a0 100644
          let expr = self.eval_zero_value_and_splat(expr, span)?;
  
          match self.expressions[expr] {
-@@ -2521,6 +3601,69 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2521,6 +3635,69 @@ impl<'a> ConstantEvaluator<'a> {
          self.register_evaluated_expr(expr, span)
      }
  
@@ -14142,7 +14230,7 @@ index f14d7026f4..dd852940a0 100644
      /// Convert the scalar leaves of  `expr` to `target`, handling arrays.
      ///
      /// `expr` must be a `Compose` expression whose type is a scalar, vector,
-@@ -2670,6 +3813,14 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2670,6 +3847,14 @@ impl<'a> ConstantEvaluator<'a> {
                  let literal = match op {
                      BinaryOperator::Equal => Literal::Bool(left_value == right_value),
                      BinaryOperator::NotEqual => Literal::Bool(left_value != right_value),
@@ -14157,7 +14245,7 @@ index f14d7026f4..dd852940a0 100644
                      BinaryOperator::Less => Literal::Bool(left_value < right_value),
                      BinaryOperator::LessEqual => Literal::Bool(left_value <= right_value),
                      BinaryOperator::Greater => Literal::Bool(left_value > right_value),
-@@ -2680,20 +3831,20 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2680,20 +3865,20 @@ impl<'a> ConstantEvaluator<'a> {
                              BinaryOperator::Add => a.wrapping_add(b),
                              BinaryOperator::Subtract => a.wrapping_sub(b),
                              BinaryOperator::Multiply => a.wrapping_mul(b),
@@ -14186,7 +14274,7 @@ index f14d7026f4..dd852940a0 100644
                              BinaryOperator::And => a & b,
                              BinaryOperator::ExclusiveOr => a ^ b,
                              BinaryOperator::InclusiveOr => a | b,
-@@ -2818,8 +3969,8 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2818,8 +4003,8 @@ impl<'a> ConstantEvaluator<'a> {
                              Literal::AbstractFloat(result)
                          }
                          (Literal::Bool(a), Literal::Bool(b)) => Literal::Bool(match op {
@@ -14197,7 +14285,7 @@ index f14d7026f4..dd852940a0 100644
                              _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
                          }),
                          _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
-@@ -2906,6 +4057,12 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2906,6 +4091,12 @@ impl<'a> ConstantEvaluator<'a> {
                  compose_ty, TypeInner::Vector { scalar, .. }
                  if scalar.kind != ScalarKind::Bool
              );
@@ -14210,7 +14298,7 @@ index f14d7026f4..dd852940a0 100644
              let is_allowed_vec_scalar_op = matches!(
                  op,
                  BinaryOperator::Add
-@@ -2916,7 +4073,9 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2916,7 +4107,9 @@ impl<'a> ConstantEvaluator<'a> {
              );
              let is_mat = matches!(compose_ty, TypeInner::Matrix { .. });
              let is_allowed_mat_scalar_op = matches!(op, BinaryOperator::Multiply);
