@@ -9003,10 +9003,10 @@ index ec7de54092..e7a6b9827c 100644
                  labels: vec![(span, "see msg".into())],
 diff --git a/naga/src/front/wgsl/lower/behavior.rs b/naga/src/front/wgsl/lower/behavior.rs
 new file mode 100644
-index 0000000000..fd26c1b41f
+index 0000000000..7d5ab07eee
 --- /dev/null
 +++ b/naga/src/front/wgsl/lower/behavior.rs
-@@ -0,0 +1,366 @@
+@@ -0,0 +1,397 @@
 +//! WGSL statement behavior analysis (WGSL §9.7).
 +
 +use alloc::vec;
@@ -9108,6 +9108,36 @@ index 0000000000..fd26c1b41f
 +            _ => {}
 +        }
 +    }
++}
++
++fn find_empty_statement_behavior(block: &ir::Block, functions: &[u8]) -> Option<Span> {
++    use ir::Statement as S;
++
++    for (statement, span) in block.span_iter() {
++        if statement_behavior(statement, functions) == 0 {
++            return Some(*span);
++        }
++
++        let nested = match statement {
++            S::Block(block) | S::DiagnosticFilterBlock { block, .. } => {
++                find_empty_statement_behavior(block, functions)
++            }
++            S::If { accept, reject, .. } => find_empty_statement_behavior(accept, functions)
++                .or_else(|| find_empty_statement_behavior(reject, functions)),
++            S::Switch { cases, .. } => cases
++                .iter()
++                .find_map(|case| find_empty_statement_behavior(&case.body, functions)),
++            S::Loop { body, continuing, .. } => {
++                find_empty_statement_behavior(body, functions)
++                    .or_else(|| find_empty_statement_behavior(continuing, functions))
++            }
++            _ => None,
++        };
++        if nested.is_some() {
++            return nested;
++        }
++    }
++    None
 +}
 +
 +fn collect_expression_locals(
@@ -9350,8 +9380,9 @@ index 0000000000..fd26c1b41f
 +            };
 +        let mut error = None;
 +        validate_loop_continuing(&function.body, functions, &mut error);
-+        if !valid || error.is_some() {
-+            Err(error.unwrap_or_else(|| {
++        let empty_behavior = find_empty_statement_behavior(&function.body, functions);
++        if !valid || error.is_some() || empty_behavior.is_some() {
++            Err(error.or(empty_behavior).unwrap_or_else(|| {
 +                function
 +                    .body
 +                    .span_iter()
@@ -11235,7 +11266,7 @@ index e11d1815c5..35542f548b 100644
  
  #[test]
 diff --git a/naga/src/front/wgsl/parse/mod.rs b/naga/src/front/wgsl/parse/mod.rs
-index 7da8f4db14..83b55af67e 100644
+index 7da8f4db14..406b290ecf 100644
 --- a/naga/src/front/wgsl/parse/mod.rs
 +++ b/naga/src/front/wgsl/parse/mod.rs
 @@ -83,6 +83,59 @@ struct ExpressionContext<'input, 'temp, 'out> {
@@ -11327,7 +11358,7 @@ index 7da8f4db14..83b55af67e 100644
      interpolation: ParsedAttribute<crate::Interpolation>,
      sampling: ParsedAttribute<crate::Sampling>,
      invariant: ParsedAttribute<bool>,
-@@ -189,11 +254,29 @@ impl<'a> BindingParser<'a> {
+@@ -189,11 +254,27 @@ impl<'a> BindingParser<'a> {
              "builtin" => {
                  lexer.expect(Token::Paren('('))?;
                  let (raw, span) = lexer.next_ident_with_span()?;
@@ -11343,9 +11374,7 @@ index 7da8f4db14..83b55af67e 100644
 +                {
 +                    let (mode, mode_span) = lexer.next_ident_with_span()?;
 +                    let mode = match (built_in, mode) {
-+                        (crate::BuiltIn::FragDepth, "less") => {
-+                            crate::ConservativeDepth::LessEqual
-+                        }
++                        (crate::BuiltIn::FragDepth, "less") => crate::ConservativeDepth::LessEqual,
 +                        (crate::BuiltIn::FragDepth, "greater") => {
 +                            crate::ConservativeDepth::GreaterEqual
 +                        }
@@ -11362,7 +11391,7 @@ index 7da8f4db14..83b55af67e 100644
                  lexer.expect(Token::Paren(')'))?;
              }
              "interpolate" => {
-@@ -201,7 +284,9 @@ impl<'a> BindingParser<'a> {
+@@ -201,7 +282,9 @@ impl<'a> BindingParser<'a> {
                  let (raw, span) = lexer.next_ident_with_span()?;
                  self.interpolation
                      .set(conv::map_interpolation(raw, span)?, name_span)?;
@@ -11373,7 +11402,7 @@ index 7da8f4db14..83b55af67e 100644
                      let (raw, span) = lexer.next_ident_with_span()?;
                      self.sampling
                          .set(conv::map_sampling(raw, span)?, name_span)?;
-@@ -241,14 +326,15 @@ impl<'a> BindingParser<'a> {
+@@ -241,14 +324,24 @@ impl<'a> BindingParser<'a> {
          match (
              self.location.value,
              self.built_in.value,
@@ -11387,21 +11416,41 @@ index 7da8f4db14..83b55af67e 100644
 -            (None, None, None, None, false, None, None) => Ok(None),
 -            (Some(location), None, interpolation, sampling, false, blend_src, per_primitive) => {
 +            (None, None, None, None, None, false, None, None) => Ok(None),
-+            (Some(location), None, None, interpolation, sampling, false, blend_src, per_primitive) => {
++            (
++                Some(location),
++                None,
++                None,
++                interpolation,
++                sampling,
++                false,
++                blend_src,
++                per_primitive,
++            ) => {
                  // Before handing over the completed `Module`, we call
                  // `apply_default_interpolation` to ensure that the interpolation and
                  // sampling have been explicitly specified on all vertex shader output and fragment
-@@ -261,15 +347,18 @@ impl<'a> BindingParser<'a> {
+@@ -261,15 +354,25 @@ impl<'a> BindingParser<'a> {
                      per_primitive: per_primitive.is_some(),
                  }))
              }
 -            (None, Some(crate::BuiltIn::Position { .. }), None, None, invariant, None, None) => {
-+            (None, Some(crate::BuiltIn::Position { .. }), None, None, None, invariant, None, None) => {
-                 Ok(Some(ast::Binding::BuiltIn(crate::BuiltIn::Position {
-                     invariant,
-                 })))
-             }
+-                Ok(Some(ast::Binding::BuiltIn(crate::BuiltIn::Position {
+-                    invariant,
+-                })))
+-            }
 -            (None, Some(built_in), None, None, false, None, None) => {
++            (
++                None,
++                Some(crate::BuiltIn::Position { .. }),
++                None,
++                None,
++                None,
++                invariant,
++                None,
++                None,
++            ) => Ok(Some(ast::Binding::BuiltIn(crate::BuiltIn::Position {
++                invariant,
++            }))),
 +            (None, Some(crate::BuiltIn::FragDepth), Some(mode), None, None, false, None, None) => {
 +                Ok(Some(ast::Binding::BuiltInFragDepth(mode)))
 +            }
@@ -11413,7 +11462,7 @@ index 7da8f4db14..83b55af67e 100644
          }
      }
  }
-@@ -432,11 +521,13 @@ impl Parser {
+@@ -432,11 +535,13 @@ impl Parser {
          }
  
          let expr = match token {
@@ -11429,7 +11478,7 @@ index 7da8f4db14..83b55af67e 100644
              }
              (Token::Word("true"), _) => ast::Expression::Literal(ast::Literal::Bool(true)),
              (Token::Word("false"), _) => ast::Expression::Literal(ast::Literal::Bool(false)),
-@@ -507,7 +598,7 @@ impl Parser {
+@@ -507,7 +612,7 @@ impl Parser {
                  return Err(Box::new(Error::Unexpected(
                      other.1,
                      ExpectedToken::PrimaryExpression,
@@ -11438,7 +11487,7 @@ index 7da8f4db14..83b55af67e 100644
              }
          };
  
-@@ -655,15 +746,20 @@ impl Parser {
+@@ -655,15 +760,20 @@ impl Parser {
                      this.component_or_swizzle_specifier(span, lexer, ctx, expr)?
                  }
                  (Token::Word(word), span) => {
@@ -11467,7 +11516,7 @@ index 7da8f4db14..83b55af67e 100644
                  }
                  (_, span) => {
                      return Err(Box::new(Error::Unexpected(span, expected_token)));
-@@ -1036,13 +1132,24 @@ impl Parser {
+@@ -1036,13 +1146,24 @@ impl Parser {
                  block.stmts.push(ast::Statement {
                      kind: ast::StatementKind::Phony(expr),
                      span,
@@ -11492,7 +11541,7 @@ index 7da8f4db14..83b55af67e 100644
          let (op, value) = match lexer.next() {
              (Token::Operation('='), _) => {
                  let value = self.expression(lexer, ctx)?;
-@@ -1075,20 +1182,22 @@ impl Parser {
+@@ -1075,20 +1196,22 @@ impl Parser {
                      _ => unreachable!(),
                  };
  
@@ -11517,7 +11566,7 @@ index 7da8f4db14..83b55af67e 100644
          });
          Ok(())
      }
-@@ -1120,12 +1229,30 @@ impl Parser {
+@@ -1120,12 +1243,30 @@ impl Parser {
          let arguments = self.arguments(lexer, context)?;
          let span = lexer.span_with_start(name_span);
  
@@ -11548,7 +11597,16 @@ index 7da8f4db14..83b55af67e 100644
          });
  
          self.pop_rule_span(lexer);
-@@ -1236,6 +1363,7 @@ impl Parser {
+@@ -1201,6 +1342,8 @@ impl Parser {
+                     if class_str != "function" {
+                         return Err(Box::new(Error::InvalidLocalVariableAddressSpace(span)));
+                     }
++                    // WGSL permits a trailing comma in a template argument list.
++                    lexer.next_if(Token::Separator(','));
+                     lexer.expect(Token::TemplateArgsEnd)?;
+                 }
+ 
+@@ -1236,6 +1379,7 @@ impl Parser {
          block.stmts.push(ast::Statement {
              kind: ast::StatementKind::LocalDecl(local_decl),
              span,
@@ -11556,7 +11614,7 @@ index 7da8f4db14..83b55af67e 100644
          });
  
          Ok(())
-@@ -1251,6 +1379,22 @@ impl Parser {
+@@ -1251,6 +1395,22 @@ impl Parser {
          self.track_recursion(|this| {
              this.push_rule_span(Rule::Statement, lexer);
  
@@ -11579,7 +11637,7 @@ index 7da8f4db14..83b55af67e 100644
              // We peek here instead of eagerly getting the next token since
              // `Parser::block` expects its first token to be `{`.
              //
-@@ -1258,10 +1402,14 @@ impl Parser {
+@@ -1258,10 +1418,14 @@ impl Parser {
              // `statement` is the only exception where there are multiple choices.
              match lexer.peek() {
                  (token, _) if is_start_of_compound_statement(token) => {
@@ -11595,7 +11653,7 @@ index 7da8f4db14..83b55af67e 100644
                      });
                      this.pop_rule_span(lexer);
                      return Ok(());
-@@ -1271,6 +1419,12 @@ impl Parser {
+@@ -1271,6 +1435,12 @@ impl Parser {
  
              let kind = match lexer.next() {
                  (Token::Separator(';'), _) => {
@@ -11608,7 +11666,7 @@ index 7da8f4db14..83b55af67e 100644
                      this.pop_rule_span(lexer);
                      return Ok(());
                  }
-@@ -1322,6 +1476,7 @@ impl Parser {
+@@ -1322,6 +1492,7 @@ impl Parser {
                          reject.stmts.push(ast::Statement {
                              kind: sub_stmt,
                              span,
@@ -11616,7 +11674,7 @@ index 7da8f4db14..83b55af67e 100644
                          })
                      }
  
-@@ -1333,6 +1488,21 @@ impl Parser {
+@@ -1333,6 +1504,21 @@ impl Parser {
                  }
                  (Token::Word("switch"), _) => {
                      let selector = this.expression(lexer, ctx)?;
@@ -11638,7 +11696,7 @@ index 7da8f4db14..83b55af67e 100644
                      let brace_span = lexer.expect_span(Token::Paren('{'))?;
                      let brace_nesting_level =
                          Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
-@@ -1387,12 +1557,16 @@ impl Parser {
+@@ -1387,12 +1573,16 @@ impl Parser {
                                  return Err(Box::new(Error::Unexpected(
                                      span,
                                      ExpectedToken::SwitchItem,
@@ -11657,7 +11715,7 @@ index 7da8f4db14..83b55af67e 100644
                  }
                  (Token::Word("loop"), _) => this.r#loop(lexer, ctx, brace_nesting_level)?,
                  (Token::Word("while"), _) => {
-@@ -1404,6 +1578,7 @@ impl Parser {
+@@ -1404,6 +1594,7 @@ impl Parser {
                      reject.stmts.push(ast::Statement {
                          kind: ast::StatementKind::Break,
                          span,
@@ -11665,7 +11723,7 @@ index 7da8f4db14..83b55af67e 100644
                      });
  
                      body.stmts.push(ast::Statement {
-@@ -1413,12 +1588,14 @@ impl Parser {
+@@ -1413,12 +1604,14 @@ impl Parser {
                              reject,
                          },
                          span,
@@ -11680,7 +11738,7 @@ index 7da8f4db14..83b55af67e 100644
                      });
  
                      ast::StatementKind::Loop {
-@@ -1455,6 +1632,7 @@ impl Parser {
+@@ -1455,6 +1648,7 @@ impl Parser {
                          reject.stmts.push(ast::Statement {
                              kind: ast::StatementKind::Break,
                              span,
@@ -11688,7 +11746,7 @@ index 7da8f4db14..83b55af67e 100644
                          });
                          body.stmts.push(ast::Statement {
                              kind: ast::StatementKind::If {
-@@ -1463,6 +1641,7 @@ impl Parser {
+@@ -1463,6 +1657,7 @@ impl Parser {
                                  reject,
                              },
                              span,
@@ -11696,7 +11754,7 @@ index 7da8f4db14..83b55af67e 100644
                          });
                      };
  
-@@ -1483,6 +1662,7 @@ impl Parser {
+@@ -1483,6 +1678,7 @@ impl Parser {
                      body.stmts.push(ast::Statement {
                          kind: ast::StatementKind::Block(block),
                          span,
@@ -11704,7 +11762,7 @@ index 7da8f4db14..83b55af67e 100644
                      });
  
                      ctx.local_table.pop_scope();
-@@ -1527,6 +1707,12 @@ impl Parser {
+@@ -1527,6 +1723,12 @@ impl Parser {
                      ast::StatementKind::ConstAssert(condition)
                  }
                  token => {
@@ -11717,7 +11775,7 @@ index 7da8f4db14..83b55af67e 100644
                      this.variable_or_value_or_func_call_or_variable_updating_statement(
                          lexer,
                          ctx,
-@@ -1540,8 +1726,26 @@ impl Parser {
+@@ -1540,8 +1742,26 @@ impl Parser {
                  }
              };
  
@@ -11745,7 +11803,7 @@ index 7da8f4db14..83b55af67e 100644
  
              Ok(())
          })
-@@ -1557,6 +1761,21 @@ impl Parser {
+@@ -1557,6 +1777,21 @@ impl Parser {
          let mut continuing = ast::Block::default();
          let mut break_if = None;
  
@@ -11767,7 +11825,7 @@ index 7da8f4db14..83b55af67e 100644
          let brace_span = lexer.expect_span(Token::Paren('{'))?;
          let brace_nesting_level = Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
  
-@@ -1567,6 +1786,22 @@ impl Parser {
+@@ -1567,6 +1802,22 @@ impl Parser {
                  // Branch for the `continuing` block, this must be
                  // the last thing in the loop body
  
@@ -11790,7 +11848,7 @@ index 7da8f4db14..83b55af67e 100644
                  // Expect a opening brace to start the continuing block
                  let brace_span = lexer.expect_span(Token::Paren('{'))?;
                  let brace_nesting_level =
-@@ -1656,15 +1891,6 @@ impl Parser {
+@@ -1656,15 +1907,6 @@ impl Parser {
          }
          self.pop_rule_span(lexer);
  
@@ -11806,7 +11864,7 @@ index 7da8f4db14..83b55af67e 100644
          let brace_span = lexer.expect_span(Token::Paren('{'))?;
          let brace_nesting_level = Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
          let mut block = ast::Block::default();
-@@ -1675,7 +1901,13 @@ impl Parser {
+@@ -1675,7 +1917,13 @@ impl Parser {
          ctx.local_table.pop_scope();
  
          let span = self.pop_rule_span(lexer);
@@ -11821,7 +11879,7 @@ index 7da8f4db14..83b55af67e 100644
      }
  
      fn varying_binding<'a>(
-@@ -1997,7 +2229,7 @@ impl Parser {
+@@ -1997,7 +2245,7 @@ impl Parser {
                                  return Err(Box::new(Error::Unexpected(
                                      other.1,
                                      ExpectedToken::WorkgroupSizeSeparator,
@@ -11830,7 +11888,7 @@ index 7da8f4db14..83b55af67e 100644
                              }
                          }
                      }
-@@ -2038,7 +2270,7 @@ impl Parser {
+@@ -2038,7 +2286,7 @@ impl Parser {
                  });
              }
              (Some(_), None) => {
@@ -11839,7 +11897,7 @@ index 7da8f4db14..83b55af67e 100644
              }
              (None, Some(_)) => return Err(Box::new(Error::MissingAttribute("group", attrib_span))),
              (None, None) => {}
-@@ -2084,6 +2316,17 @@ impl Parser {
+@@ -2084,6 +2332,17 @@ impl Parser {
              }
              (Token::Word("const"), _) => {
                  ensure_no_diag_attrs("`const`s".into(), diagnostic_filters)?;
@@ -11857,7 +11915,7 @@ index 7da8f4db14..83b55af67e 100644
  
                  let (name, ty) = self.optionally_typed_ident(lexer, &mut ctx)?;
  
-@@ -2120,6 +2363,17 @@ impl Parser {
+@@ -2120,6 +2379,17 @@ impl Parser {
              }
              (Token::Word("var"), _) => {
                  ensure_no_diag_attrs("`var`s".into(), diagnostic_filters)?;
@@ -11875,7 +11933,7 @@ index 7da8f4db14..83b55af67e 100644
  
                  let mut var = self.variable_decl(lexer, &mut ctx)?;
                  var.binding = binding.take();
-@@ -2141,6 +2395,15 @@ impl Parser {
+@@ -2141,6 +2411,15 @@ impl Parser {
                      out,
                      &mut dependencies,
                  )?;
@@ -11891,7 +11949,7 @@ index 7da8f4db14..83b55af67e 100644
                  Some(ast::GlobalDeclKind::Fn(ast::Function {
                      entry_point: if let Some(stage) = stage.value {
                          if stage.compute_like() && workgroup_size.value.is_none() {
-@@ -2194,7 +2457,7 @@ impl Parser {
+@@ -2194,7 +2473,7 @@ impl Parser {
                  return Err(Box::new(Error::Unexpected(
                      other.1,
                      ExpectedToken::GlobalItem,
@@ -11900,7 +11958,7 @@ index 7da8f4db14..83b55af67e 100644
              }
          };
  
-@@ -2254,10 +2517,9 @@ impl Parser {
+@@ -2254,10 +2533,9 @@ impl Parser {
                              let extension = match kind {
                                  EnableExtension::Implemented(kind) => kind,
                                  EnableExtension::Unimplemented(kind) => {
@@ -11914,7 +11972,7 @@ index 7da8f4db14..83b55af67e 100644
                                  }
                              };
                              // Check if the required capability is supported
-@@ -2275,11 +2537,10 @@ impl Parser {
+@@ -2275,11 +2553,10 @@ impl Parser {
                      DirectiveKind::Requires => {
                          self.directive_ident_list(&mut lexer, |ident, span| {
                              match LanguageExtension::from_ident(ident) {
@@ -11953,10 +12011,10 @@ index ea3e43e3dd..381c0cf1d8 100644
              Ok(num) => Ok(Number::F32(num)),
              // can only be ParseHexfErrorKind::Inexact but we can't check since it's private
 diff --git a/naga/src/front/wgsl/tests.rs b/naga/src/front/wgsl/tests.rs
-index c94ea1d0ae..333a07afc5 100644
+index c94ea1d0ae..3b7aa83580 100644
 --- a/naga/src/front/wgsl/tests.rs
 +++ b/naga/src/front/wgsl/tests.rs
-@@ -28,6 +28,200 @@ fn parse_types() {
+@@ -28,6 +28,205 @@ fn parse_types() {
      parse_str("var t: texture_storage_3d<r32float,read>;").unwrap();
  }
  
@@ -12055,8 +12113,13 @@ index c94ea1d0ae..333a07afc5 100644
 +
 +#[test]
 +fn refract_constant_evaluation_rejects_non_finite_results() {
-+    assert!(parse_str("const value = refract(vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0), 1.0f);").is_ok());
-+    assert!(parse_str("const value = refract(vec2<f32>(3.4e38, 3.4e38), vec2<f32>(3.4e38, 3.4e38), 1.0f);").is_err());
++    assert!(
++        parse_str("const value = refract(vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0), 1.0f);").is_ok()
++    );
++    assert!(parse_str(
++        "const value = refract(vec2<f32>(3.4e38, 3.4e38), vec2<f32>(3.4e38, 3.4e38), 1.0f);"
++    )
++    .is_err());
 +}
 +
 +#[test]
@@ -12157,7 +12220,15 @@ index c94ea1d0ae..333a07afc5 100644
  #[test]
  fn parse_type_inference() {
      parse_str(
-@@ -640,13 +834,13 @@ fn parse_storage_buffers() {
+@@ -472,6 +671,7 @@ fn parse_local_var_address_space() {
+         fn foo() {
+             var<function> a = true;
+             var<function> b: i32 = 5;
++            var<function,> c_trailing: u32;
+             var c = 10;
+         }",
+     )
+@@ -640,13 +840,13 @@ fn parse_storage_buffers() {
          ",
      )
      .unwrap();
@@ -12173,7 +12244,7 @@ index c94ea1d0ae..333a07afc5 100644
      parse_str(
          "
          @group(0) @binding(0)
-@@ -801,52 +995,1433 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
+@@ -801,52 +1001,1433 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
          );
      }
  
@@ -12522,8 +12593,9 @@ index c94ea1d0ae..333a07afc5 100644
 +            )
 +            .validate(&round_tripped)
 +            .unwrap();
-+        }
-+
+         }
+-    }
+ 
 +        #[cfg(feature = "spv-out")]
 +        #[test]
 +        fn dynamic_f32_buffer_array_view_lowers_bounded_access() {
@@ -12854,9 +12926,8 @@ index c94ea1d0ae..333a07afc5 100644
 +            )
 +            .validate(&round_tripped)
 +            .unwrap();
-         }
--    }
- 
++        }
++
 +        #[cfg(feature = "spv-out")]
 +        #[test]
 +        fn buffer_view_supports_float_and_signed_scalar_struct_members() {
@@ -19974,7 +20045,7 @@ index d772bf04f9..e2a398694a 100644
 +    }
 +}
 diff --git a/naga/src/valid/type.rs b/naga/src/valid/type.rs
-index b78a18c51b..fa2e08a5c3 100644
+index b78a18c51b..98f5d191c9 100644
 --- a/naga/src/valid/type.rs
 +++ b/naga/src/valid/type.rs
 @@ -86,7 +86,9 @@ pub enum Disalignment {
@@ -19988,7 +20059,7 @@ index b78a18c51b..fa2e08a5c3 100644
      MemberOffset {
          index: u32,
          offset: u32,
-@@ -118,6 +120,14 @@ pub enum TypeError {
+@@ -118,6 +120,16 @@ pub enum TypeError {
          base: Handle<crate::Type>,
          space: crate::AddressSpace,
      },
@@ -19996,6 +20067,8 @@ index b78a18c51b..fa2e08a5c3 100644
 +    InvalidImmediatePointerBase(Handle<crate::Type>),
 +    #[error("Override-sized buffer types cannot be pointed to in the `{0:?}` address space")]
 +    OverrideSizedBufferPointer(crate::AddressSpace),
++    #[error("Override-sized types can only be pointed to in the `WorkGroup` address space")]
++    OverrideSizedPointer,
 +    #[error(
 +        "Atomic types may only be pointed to in the `workgroup` or read-write `storage` address space, not `{0:?}`"
 +    )]
@@ -20003,7 +20076,7 @@ index b78a18c51b..fa2e08a5c3 100644
      #[error("Expected data type, found {0:?}")]
      InvalidData(Handle<crate::Type>),
      #[error("Base type {0:?} for the array is invalid")]
-@@ -185,6 +195,8 @@ pub enum WidthError {
+@@ -185,6 +197,8 @@ pub enum WidthError {
  pub enum ImmediateError {
      #[error("The scalar type {0:?} is not supported in immediates")]
      InvalidScalar(crate::Scalar),
@@ -20012,7 +20085,7 @@ index b78a18c51b..fa2e08a5c3 100644
  }
  
  // Only makes sense if `flags.contains(HOST_SHAREABLE)`
-@@ -223,19 +235,12 @@ fn check_member_layout(
+@@ -223,19 +237,12 @@ fn check_member_layout(
  /// user-defined function, return `TypeFlags::ARGUMENT`. Otherwise, return
  /// `TypeFlags::empty()`.
  ///
@@ -20037,7 +20110,7 @@ index b78a18c51b..fa2e08a5c3 100644
  }
  
  #[derive(Clone, Debug)]
-@@ -288,7 +293,10 @@ impl super::Validator {
+@@ -288,7 +295,10 @@ impl super::Validator {
          &self,
          scalar: crate::Scalar,
      ) -> Result<ImmediateCompatibility, WidthError> {
@@ -20049,7 +20122,7 @@ index b78a18c51b..fa2e08a5c3 100644
          let good = match scalar.kind {
              crate::ScalarKind::Bool => scalar.width == crate::BOOL_WIDTH,
              crate::ScalarKind::Float => match scalar.width {
-@@ -309,8 +317,6 @@ impl super::Validator {
+@@ -309,8 +319,6 @@ impl super::Validator {
                          });
                      }
  
@@ -20058,7 +20131,7 @@ index b78a18c51b..fa2e08a5c3 100644
                      true
                  }
                  _ => scalar.width == 4,
-@@ -341,9 +347,7 @@ impl super::Validator {
+@@ -341,9 +349,7 @@ impl super::Validator {
                      scalar.width == 4
                  }
              }
@@ -20069,7 +20142,7 @@ index b78a18c51b..fa2e08a5c3 100644
          };
          if good {
              Ok(immediates_compatibility)
-@@ -367,7 +371,11 @@ impl super::Validator {
+@@ -367,7 +373,11 @@ impl super::Validator {
          Ok(match gctx.types[handle].inner {
              Ti::Scalar(scalar) => {
                  let immediates_compatibility = self.check_width(scalar)?;
@@ -20082,7 +20155,7 @@ index b78a18c51b..fa2e08a5c3 100644
                      TypeFlags::IO_SHAREABLE | TypeFlags::HOST_SHAREABLE
                  } else {
                      TypeFlags::empty()
-@@ -387,7 +395,11 @@ impl super::Validator {
+@@ -387,7 +397,11 @@ impl super::Validator {
              }
              Ti::Vector { size, scalar } => {
                  let immediates_compatibility = self.check_width(scalar)?;
@@ -20095,7 +20168,7 @@ index b78a18c51b..fa2e08a5c3 100644
                      TypeFlags::IO_SHAREABLE | TypeFlags::HOST_SHAREABLE
                  } else {
                      TypeFlags::empty()
-@@ -491,25 +503,60 @@ impl super::Validator {
+@@ -491,25 +505,74 @@ impl super::Validator {
              Ti::Pointer { base, space } => {
                  use crate::AddressSpace as As;
  
@@ -20118,6 +20191,20 @@ index b78a18c51b..fa2e08a5c3 100644
 +                );
 +                if override_sized_buffer && matches!(space, As::Uniform | As::Storage { .. }) {
 +                    return Err(TypeError::OverrideSizedBufferPointer(space));
++                }
++
++                // Override-sized arrays are only permitted as workgroup
++                // memory views. They cannot be passed through pointers in
++                // private or function address spaces.
++                let override_sized_array = matches!(
++                    gctx.types[base].inner,
++                    Ti::Array {
++                        size: crate::ArraySize::Pending(_),
++                        ..
++                    }
++                );
++                if override_sized_array && space != As::WorkGroup {
++                    return Err(TypeError::OverrideSizedPointer);
 +                }
 +
 +                if matches!(gctx.types[base].inner, Ti::Atomic(_)) {
@@ -20164,7 +20251,7 @@ index b78a18c51b..fa2e08a5c3 100644
                          _ => {
                              return Err(TypeError::InvalidPointerToUnsized { base, space });
                          }
-@@ -584,9 +631,16 @@ impl super::Validator {
+@@ -584,9 +647,16 @@ impl super::Validator {
                  let general_alignment = base_layout.alignment;
                  let uniform_layout = match base_info.uniform_layout {
                      Ok(base_alignment) => {
@@ -20184,7 +20271,7 @@ index b78a18c51b..fa2e08a5c3 100644
                          if alignment.is_aligned(stride) {
                              Ok(alignment)
                          } else {
-@@ -639,7 +693,7 @@ impl super::Validator {
+@@ -639,7 +709,7 @@ impl super::Validator {
                      flags: base_info.flags & type_info_mask,
                      uniform_layout,
                      storage_layout,
@@ -20193,7 +20280,7 @@ index b78a18c51b..fa2e08a5c3 100644
                  }
              }
              Ti::Struct { ref members, span } => {
-@@ -660,7 +714,14 @@ impl super::Validator {
+@@ -660,7 +730,14 @@ impl super::Validator {
                          | TypeFlags::CREATION_RESOLVED,
                      Alignment::ONE,
                  );
@@ -20209,7 +20296,7 @@ index b78a18c51b..fa2e08a5c3 100644
  
                  let mut min_offset = 0;
                  let mut prev_struct_data: Option<(u32, u32)> = None;
-@@ -771,20 +832,22 @@ impl super::Validator {
+@@ -771,20 +848,22 @@ impl super::Validator {
                      // Validate rule: If a structure member itself has a structure type S,
                      // then the number of bytes between the start of that member and
                      // the start of any following member must be at least roundUp(16, SizeOf(S)).
@@ -20245,7 +20332,7 @@ index b78a18c51b..fa2e08a5c3 100644
  
                      prev_struct_data = match gctx.types[member.ty].inner {
                          crate::TypeInner::Struct { span, .. } => Some((span, member.offset)),
-@@ -965,6 +1028,26 @@ impl super::Validator {
+@@ -965,6 +1044,26 @@ impl super::Validator {
  
                  TypeInfo::new(base_info.flags & type_info_mask, Alignment::ONE)
              }
