@@ -200,7 +200,7 @@ index 112eba6a5a..07893cd2d2 100644
 -webgpu:shader,validation,types,* // 95%, texture_external not supported (2 tests), atomic validation gaps (8 tests), pointer validation gaps (5 tests), 16-bit normalized storage texture formats (36 tests)
 -webgpu:shader,validation,uniformity,* // 21%, https://github.com/gfx-rs/wgpu/issues/4369
 diff --git a/cts_runner/src/bootstrap.js b/cts_runner/src/bootstrap.js
-index 955f1002c4..acb19ad3a4 100644
+index 955f1002c4..17507ad79f 100644
 --- a/cts_runner/src/bootstrap.js
 +++ b/cts_runner/src/bootstrap.js
 @@ -39,7 +39,7 @@ import "ext:deno_web/06_streams.js";
@@ -221,7 +221,22 @@ index 955f1002c4..acb19ad3a4 100644
    Performance: util.nonEnumerable(performance.Performance),
    PerformanceEntry: util.nonEnumerable(performance.PerformanceEntry),
    PerformanceMark: util.nonEnumerable(performance.PerformanceMark),
-@@ -297,7 +299,7 @@ core.registerErrorBuilder(
+@@ -251,9 +253,12 @@ webgpu.GPUAdapter.prototype.requestDevice = function(desc) {
+     }
+ 
+     return requestDevice.call(this, desc).then((device) => {
+-        device.onuncapturederror = (event) => {
++        // Keep the test runner's diagnostic hook independent from the
++        // onuncapturederror event-handler IDL attribute. The CTS exercises the
++        // ordering and replacement semantics of that attribute itself.
++        device.addEventListener("uncapturederror", (event) => {
+             core.print("cts_runner caught WebGPU error: " + event.error.message + "\n", true);
+-        };
++        });
+         return device;
+     })
+ };
+@@ -297,7 +302,7 @@ core.registerErrorBuilder(
  core.registerErrorBuilder(
      "DOMExceptionAbortError",
      function DOMExceptionAbortError(msg) {
@@ -231,9 +246,18 @@ index 955f1002c4..acb19ad3a4 100644
  );
  core.registerErrorBuilder(
 diff --git a/cts_runner/test.lst b/cts_runner/test.lst
-index 331532250d..44f9f5645b 100644
+index 331532250d..34c86df3ed 100644
 --- a/cts_runner/test.lst
 +++ b/cts_runner/test.lst
+@@ -50,7 +50,7 @@ webgpu:api,operation,rendering,depth:*
+ webgpu:api,operation,rendering,draw:*
+ webgpu:api,operation,shader_module,compilation_info:*
+ webgpu:api,operation,uncapturederror:iff_uncaptured:*
+-//FAIL: webgpu:api,operation,uncapturederror:onuncapturederror_order_wrt_addEventListener
++webgpu:api,operation,uncapturederror:onuncapturederror_order_wrt_addEventListener:*
+ // There are also two unimplemented SKIPs in uncapturederror not enumerated here.
+ fails-if(vulkan) webgpu:api,operation,vertex_state,correctness:array_stride_zero:*
+ webgpu:api,operation,vertex_state,correctness:non_zero_array_stride_and_attribute_offset:*
 @@ -58,6 +58,8 @@ webgpu:api,operation,vertex_state,correctness:setVertexBuffer_offset_and_attribu
  
  webgpu:api,validation,buffer,create:*
@@ -521,18 +545,33 @@ index 331532250d..44f9f5645b 100644
 -webgpu:shader,validation,statement,while:*
  webgpu:util,texture,texture_ok:*
 diff --git a/deno_webgpu/01_webgpu.js b/deno_webgpu/01_webgpu.js
-index 3e5f98a051..f3d865c081 100644
+index 3e5f98a051..14f1a126c7 100644
 --- a/deno_webgpu/01_webgpu.js
 +++ b/deno_webgpu/01_webgpu.js
-@@ -43,6 +43,7 @@ import {
+@@ -43,16 +43,21 @@ import {
  } from "ext:core/ops";
  const {
    ObjectDefineProperty,
 +  ObjectGetOwnPropertyDescriptor,
    ObjectPrototypeIsPrototypeOf,
    ObjectSetPrototypeOf,
++  FunctionPrototypeCall,
    ReflectGet,
-@@ -271,8 +272,7 @@ ObjectDefineProperty(GPUSupportedLimitsPrototype, privateCustomInspect, {
+   Symbol,
+   SymbolFor,
++  WeakMap,
++  WeakMapPrototypeDelete,
++  WeakMapPrototypeGet,
++  WeakMapPrototypeSet,
+ } = primordials;
+ 
+ import * as webidl from "ext:deno_webidl/00_webidl.js";
+ import {
+-  defineEventHandler,
+   Event,
+   EventTargetPrototype,
+   setEventTargetData,
+@@ -271,8 +276,7 @@ ObjectDefineProperty(GPUSupportedLimitsPrototype, privateCustomInspect, {
            "maxTextureDimension3D",
            "maxTextureArrayLayers",
            "maxBindGroups",
@@ -542,7 +581,59 @@ index 3e5f98a051..f3d865c081 100644
            "maxBindingsPerBindGroup",
            "maxDynamicUniformBuffersPerPipelineLayout",
            "maxDynamicStorageBuffersPerPipelineLayout",
-@@ -369,6 +369,23 @@ ObjectDefineProperty(GPUQueuePrototype, privateCustomInspect, {
+@@ -328,7 +332,50 @@ ObjectDefineProperty(GPUDeviceLostInfoPrototype, privateCustomInspect, {
+ 
+ const GPUDevicePrototype = GPUDevice.prototype;
+ ObjectSetPrototypeOf(GPUDevicePrototype, EventTargetPrototype);
+-defineEventHandler(GPUDevicePrototype, "uncapturederror");
++// Event handler IDL attributes are registered as EventTarget listeners. When
++// set to null, HTML deactivates the handler and removes that listener; setting
++// a callback again then registers it at the new point in listener order.
++const uncapturedErrorEventHandlers = new WeakMap();
++ObjectDefineProperty(GPUDevicePrototype, "onuncapturederror", {
++  __proto__: null,
++  get() {
++    const state = WeakMapPrototypeGet(uncapturedErrorEventHandlers, this);
++    return state?.callback ?? null;
++  },
++  set(value) {
++    if (typeof value !== "object" && typeof value !== "function") {
++      value = null;
++    }
++
++    let state = WeakMapPrototypeGet(uncapturedErrorEventHandlers, this);
++    if (value === null) {
++      if (state) {
++        this.removeEventListener("uncapturederror", state.listener);
++        WeakMapPrototypeDelete(uncapturedErrorEventHandlers, this);
++      }
++      return;
++    }
++
++    if (state) {
++      state.callback = value;
++      return;
++    }
++
++    state = { callback: value, listener: null };
++    state.listener = function (event) {
++      const callback = state.callback;
++      if (typeof callback === "function") {
++        FunctionPrototypeCall(callback, this, event);
++      } else if (typeof callback?.handleEvent === "function") {
++        FunctionPrototypeCall(callback.handleEvent, callback, event);
++      }
++    };
++    WeakMapPrototypeSet(uncapturedErrorEventHandlers, this, state);
++    this.addEventListener("uncapturederror", state.listener);
++  },
++  configurable: true,
++  enumerable: true,
++});
+ ObjectDefineProperty(GPUDevicePrototype, privateCustomInspect, {
+   __proto__: null,
+   value(inspect, inspectOptions) {
+@@ -369,6 +416,23 @@ ObjectDefineProperty(GPUQueuePrototype, privateCustomInspect, {
  });
  
  const GPUBufferPrototype = GPUBuffer.prototype;
@@ -566,7 +657,7 @@ index 3e5f98a051..f3d865c081 100644
  ObjectDefineProperty(GPUBufferPrototype, privateCustomInspect, {
    __proto__: null,
    value(inspect, inspectOptions) {
-@@ -425,6 +442,25 @@ class GPUBufferUsage {
+@@ -425,6 +489,25 @@ class GPUBufferUsage {
    }
  }
  
@@ -592,7 +683,7 @@ index 3e5f98a051..f3d865c081 100644
  class GPUMapMode {
    constructor() {
      webidl.illegalConstructor();
-@@ -483,6 +519,23 @@ class GPUTextureUsage {
+@@ -483,6 +566,23 @@ class GPUTextureUsage {
    static get RENDER_ATTACHMENT() {
      return 0x10;
    }
