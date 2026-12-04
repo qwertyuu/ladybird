@@ -16448,7 +16448,7 @@ index 30ab11aef9..1bda5a7c49 100644
      );
      assert_eq!(info[non_uniform_global], GlobalUse::READ | GlobalUse::WRITE);
 diff --git a/naga/src/valid/expression.rs b/naga/src/valid/expression.rs
-index 3972ca1fb0..323d3e4d60 100644
+index 3972ca1fb0..d0d4af2692 100644
 --- a/naga/src/valid/expression.rs
 +++ b/naga/src/valid/expression.rs
 @@ -9,7 +9,11 @@ use crate::{
@@ -16511,8 +16511,8 @@ index 3972ca1fb0..323d3e4d60 100644
      InvalidGatherLevel,
      #[error("Gather component {0:?} doesn't exist in the image")]
      InvalidGatherComponent(crate::SwizzleComponent),
-+    #[error("Gather offset component {0} is outside the range [-8, 7]")]
-+    InvalidGatherOffset(i32),
++    #[error("Sample offset component {0} is outside the range [-8, 7]")]
++    InvalidSampleOffsetRange(i32),
      #[error("Gather can't be done for image dimension {0:?}")]
      InvalidGatherDimension(crate::ImageDimension),
      #[error("Sample level (exact) type {0:?} has an invalid type")]
@@ -16990,33 +16990,31 @@ index 3972ca1fb0..323d3e4d60 100644
              }
              E::ImageSample {
                  image,
-@@ -600,6 +981,25 @@ impl super::Validator {
+@@ -600,6 +981,23 @@ impl super::Validator {
                              return Err(ExpressionError::InvalidSampleOffset(dim, const_expr));
                          }
                      }
-+                    if gather.is_some() {
-+                        let check_component = |component| {
-+                            module
-+                                .to_ctx()
-+                                .get_const_val_from::<i32, _>(component, &function.expressions)
-+                                .ok()
-+                                .filter(|value| !(-8..=7).contains(value))
-+                        };
-+                        let invalid = match function.expressions[const_expr] {
-+                            E::Compose { ref components, .. } => {
-+                                components.iter().find_map(|&c| check_component(c))
-+                            }
-+                            E::Splat { value, .. } => check_component(value),
-+                            _ => check_component(const_expr),
-+                        };
-+                        if let Some(value) = invalid {
-+                            return Err(ExpressionError::InvalidGatherOffset(value));
++                    let check_component = |component| {
++                        module
++                            .to_ctx()
++                            .get_const_val_from::<i32, _>(component, &function.expressions)
++                            .ok()
++                            .filter(|value| !(-8..=7).contains(value))
++                    };
++                    let invalid = match function.expressions[const_expr] {
++                        E::Compose { ref components, .. } => {
++                            components.iter().find_map(|&c| check_component(c))
 +                        }
++                        E::Splat { value, .. } => check_component(value),
++                        _ => check_component(const_expr),
++                    };
++                    if let Some(value) = invalid {
++                        return Err(ExpressionError::InvalidSampleOffsetRange(value));
 +                    }
                  }
  
                  // check depth reference type
-@@ -620,7 +1020,7 @@ impl super::Validator {
+@@ -620,7 +1018,7 @@ impl super::Validator {
                      match dim {
                          crate::ImageDimension::D2 | crate::ImageDimension::Cube => {}
                          crate::ImageDimension::D1 | crate::ImageDimension::D3 => {
@@ -17025,7 +17023,7 @@ index 3972ca1fb0..323d3e4d60 100644
                          }
                      };
                      let max_component = match class {
-@@ -699,7 +1099,7 @@ impl super::Validator {
+@@ -699,7 +1097,7 @@ impl super::Validator {
                                      ..
                                  }) => {}
                                  _ => {
@@ -17034,7 +17032,7 @@ index 3972ca1fb0..323d3e4d60 100644
                                  }
                              },
                              _ => match resolver[expr] {
-@@ -707,7 +1107,7 @@ impl super::Validator {
+@@ -707,7 +1105,7 @@ impl super::Validator {
                                      kind: Sk::Float, ..
                                  }) => {}
                                  _ => {
@@ -17043,7 +17041,7 @@ index 3972ca1fb0..323d3e4d60 100644
                                  }
                              },
                          }
-@@ -748,7 +1148,9 @@ impl super::Validator {
+@@ -748,7 +1146,9 @@ impl super::Validator {
                                      },
                              } if size as u32 == num_components => {}
                              _ => {
@@ -17054,7 +17052,7 @@ index 3972ca1fb0..323d3e4d60 100644
                              }
                          }
                          match resolver[y] {
-@@ -763,7 +1165,9 @@ impl super::Validator {
+@@ -763,7 +1163,9 @@ impl super::Validator {
                                      },
                              } if size as u32 == num_components => {}
                              _ => {
@@ -17065,7 +17063,7 @@ index 3972ca1fb0..323d3e4d60 100644
                              }
                          }
                          ShaderStages::all()
-@@ -846,7 +1250,7 @@ impl super::Validator {
+@@ -846,7 +1248,7 @@ impl super::Validator {
                                      _ => {
                                          return Err(ExpressionError::InvalidImageOtherIndexType(
                                              level,
@@ -17074,7 +17072,7 @@ index 3972ca1fb0..323d3e4d60 100644
                                      }
                                  }
                                  class.is_mipmapped()
-@@ -992,11 +1396,7 @@ impl super::Validator {
+@@ -992,11 +1394,7 @@ impl super::Validator {
                          }
                      }
                      Bo::LogicalAnd | Bo::LogicalOr => match *left_inner {
@@ -17087,7 +17085,7 @@ index 3972ca1fb0..323d3e4d60 100644
                          ref other => {
                              log::debug!("Op {op:?} left type {other:?}");
                              false
-@@ -1071,6 +1471,11 @@ impl super::Validator {
+@@ -1071,6 +1469,11 @@ impl super::Validator {
                  if matches!(op, Bo::ShiftLeft | Bo::ShiftRight) {
                      Self::validate_constant_shift_amounts(left_inner, right, module, function)?;
                  }
@@ -17099,7 +17097,7 @@ index 3972ca1fb0..323d3e4d60 100644
                  ShaderStages::all()
              }
              E::Select {
-@@ -1124,12 +1529,14 @@ impl super::Validator {
+@@ -1124,12 +1527,14 @@ impl super::Validator {
              E::Derivative { expr, .. } => {
                  match resolver[expr] {
                      Ti::Scalar(Sc {
@@ -17116,7 +17114,7 @@ index 3972ca1fb0..323d3e4d60 100644
                              },
                          ..
                      } => {}
-@@ -1236,6 +1643,37 @@ impl super::Validator {
+@@ -1236,6 +1641,37 @@ impl super::Validator {
                      return Err(ExpressionError::WrongArgumentCount(fun));
                  }
  
@@ -17154,7 +17152,7 @@ index 3972ca1fb0..323d3e4d60 100644
                  ShaderStages::all()
              }
              E::As {
-@@ -1259,6 +1697,37 @@ impl super::Validator {
+@@ -1259,6 +1695,37 @@ impl super::Validator {
                  }
                  ShaderStages::all()
              }
@@ -17192,7 +17190,7 @@ index 3972ca1fb0..323d3e4d60 100644
              E::CallResult(function) => mod_info.functions[function.index()].available_stages,
              E::AtomicResult { .. } => {
                  // These expressions are validated when we check the `Atomic` statement
-@@ -1297,6 +1766,153 @@ impl super::Validator {
+@@ -1297,6 +1764,153 @@ impl super::Validator {
                      return Err(ExpressionError::InvalidArrayType(expr));
                  }
              },
@@ -17346,7 +17344,7 @@ index 3972ca1fb0..323d3e4d60 100644
              E::RayQueryProceedResult => ShaderStages::all(),
              E::RayQueryGetIntersection {
                  query,
-@@ -1409,6 +2025,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
+@@ -1409,6 +2023,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
      let is_nan = match literal {
          crate::Literal::F64(v) => v.is_nan(),
          crate::Literal::F32(v) => v.is_nan(),
@@ -17354,7 +17352,7 @@ index 3972ca1fb0..323d3e4d60 100644
          _ => false,
      };
      if is_nan {
-@@ -1418,6 +2035,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
+@@ -1418,6 +2033,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
      let is_infinite = match literal {
          crate::Literal::F64(v) => v.is_infinite(),
          crate::Literal::F32(v) => v.is_infinite(),
@@ -17362,7 +17360,7 @@ index 3972ca1fb0..323d3e4d60 100644
          _ => false,
      };
      if is_infinite {
-@@ -1427,6 +2045,44 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
+@@ -1427,6 +2043,44 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
      Ok(())
  }
  
