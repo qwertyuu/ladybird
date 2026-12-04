@@ -25,7 +25,7 @@ index 2426827ef4..890ea39b14 100644
  env_logger = { version = "0.11", git = "https://github.com/rust-cli/env_logger.git", rev = "d550741" }
  libtest-mimic = { version = "0.8", git = "https://github.com/cwfitzgerald/libtest-mimic.git", rev = "9979b3c" }
 diff --git a/cts_runner/fail.lst b/cts_runner/fail.lst
-index 112eba6a5a..689606c63e 100644
+index 112eba6a5a..c27c3e9437 100644
 --- a/cts_runner/fail.lst
 +++ b/cts_runner/fail.lst
 @@ -16,18 +16,11 @@ webgpu:api,operation,rendering,3d_texture_slices:* // https://github.com/gfx-rs/
@@ -48,7 +48,7 @@ index 112eba6a5a..689606c63e 100644
  webgpu:api,validation,createView:texture_state:* // 0%, https://github.com/gfx-rs/wgpu/issues/7881
  webgpu:api,validation,encoding,cmds,copyTextureToTexture:copy_ranges:* // ***, https://github.com/gfx-rs/wgpu/issues/8118
  webgpu:api,validation,encoding,cmds,debug:* // 92%, https://github.com/gfx-rs/wgpu/issues/8039
-@@ -45,10 +38,8 @@ webgpu:api,validation,encoding,render_bundle:* // 81%, readonly flag normalizati
+@@ -45,12 +38,9 @@ webgpu:api,validation,encoding,render_bundle:* // 81%, readonly flag normalizati
  webgpu:api,validation,image_copy,buffer_texture_copies:* // https://github.com/gfx-rs/wgpu/issues/7946
  webgpu:api,validation,layout_shader_compat:pipeline_layout_shader_exact_match:* // dx12, https://bugzilla.mozilla.org/show_bug.cgi?id=2017725
  webgpu:api,validation,non_filterable_texture:non_filterable_texture_with_filtering_sampler:* // 80%, depth textures with filtering samplers
@@ -57,9 +57,11 @@ index 112eba6a5a..689606c63e 100644
  webgpu:api,validation,queue,destroyed,* // 71%, writeBuffer/writeTexture return value, destroyed query set
 -webgpu:api,validation,queue,writeBuffer:ranges:* // 0%, missing OperationError for invalid ranges
  webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle_and_pipeline,depth_stencil_read_only_write_state:* // fails on dx12
- webgpu:api,validation,render_pass,render_pass_descriptor:depth_stencil_attachment,loadOp_storeOp_match_depthReadOnly_stencilReadOnly:* // 33%, missing validation: depth/stencil load/store ops provided for missing texture format aspects
+-webgpu:api,validation,render_pass,render_pass_descriptor:depth_stencil_attachment,loadOp_storeOp_match_depthReadOnly_stencilReadOnly:* // 33%, missing validation: depth/stencil load/store ops provided for missing texture format aspects
  webgpu:api,validation,render_pipeline,fragment_state:dual_source_blending,color_target_count:*
-@@ -70,113 +61,3 @@ webgpu:api,validation,texture,destroy:submit_a_destroyed_texture_as_attachment:*
+ webgpu:api,validation,render_pipeline,fragment_state:pipeline_output_targets,blend:* // 95%, blend factors reading source alpha require vec4
+ webgpu:api,validation,render_pipeline,fragment_state:pipeline_output_targets:* // 3%, color target without shader output requires writeMask=0
+@@ -70,113 +60,3 @@ webgpu:api,validation,texture,destroy:submit_a_destroyed_texture_as_attachment:*
  
  webgpu:shader,execution,expression,call,builtin,atan2:f16:* // dx12, fails with dxc, passes with fxc, https://github.com/gfx-rs/wgpu/issues/9179
  
@@ -174,7 +176,7 @@ index 112eba6a5a..689606c63e 100644
 -webgpu:shader,validation,types,* // 95%, texture_external not supported (2 tests), atomic validation gaps (8 tests), pointer validation gaps (5 tests), 16-bit normalized storage texture formats (36 tests)
 -webgpu:shader,validation,uniformity,* // 21%, https://github.com/gfx-rs/wgpu/issues/4369
 diff --git a/cts_runner/test.lst b/cts_runner/test.lst
-index 331532250d..d58aa1ff39 100644
+index 331532250d..a9e8baefab 100644
 --- a/cts_runner/test.lst
 +++ b/cts_runner/test.lst
 @@ -58,6 +58,7 @@ webgpu:api,operation,vertex_state,correctness:setVertexBuffer_offset_and_attribu
@@ -227,7 +229,15 @@ index 331532250d..d58aa1ff39 100644
  webgpu:api,validation,queue,writeBuffer:usages:*
  webgpu:api,validation,queue,writeTexture:*
  webgpu:api,validation,render_pass,attachment_compatibility:render_pass_and_bundle,*
-@@ -347,118 +356,8 @@ webgpu:shader,execution,shader_io,fragment_builtins:subgroup_invocation_id:*
+@@ -240,6 +249,7 @@ webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle
+ webgpu:api,validation,render_pass,render_pass_descriptor:attachments,*
+ webgpu:api,validation,render_pass,render_pass_descriptor:color_attachments,*
+ webgpu:api,validation,render_pass,render_pass_descriptor:depth_stencil_attachment,depth_clear_value:*
++webgpu:api,validation,render_pass,render_pass_descriptor:depth_stencil_attachment,loadOp_storeOp_match_depthReadOnly_stencilReadOnly:*
+ webgpu:api,validation,render_pass,render_pass_descriptor:depth_stencil_attachment,sample_counts_mismatch:*
+ webgpu:api,validation,render_pass,render_pass_descriptor:occlusionQuerySet,query_set_type:*
+ webgpu:api,validation,render_pass,render_pass_descriptor:resolveTarget,*
+@@ -347,118 +357,8 @@ webgpu:shader,execution,shader_io,fragment_builtins:subgroup_invocation_id:*
  webgpu:shader,execution,shader_io,fragment_builtins:subgroup_size:*
  webgpu:shader,execution,statement,compound:*
  
@@ -58818,7 +58828,7 @@ index b9a69e9b7a..e666630611 100644
      Ok(())
  }
 diff --git a/wgpu-core/src/command/render.rs b/wgpu-core/src/command/render.rs
-index 0af7634028..ddc47897d7 100644
+index 0af7634028..4fe3169ec7 100644
 --- a/wgpu-core/src/command/render.rs
 +++ b/wgpu-core/src/command/render.rs
 @@ -19,8 +19,9 @@ use crate::{
@@ -58909,16 +58919,22 @@ index 0af7634028..ddc47897d7 100644
  }
  
  impl WebGpuError for ColorAttachmentError {
-@@ -672,6 +705,8 @@ pub enum AttachmentError {
+@@ -672,6 +705,14 @@ pub enum AttachmentError {
      ReadOnlyWithLoad,
      #[error("StoreOp must be None for read-only attachments")]
      ReadOnlyWithStore,
 +    #[error("Transient attachments cannot use LoadOp::Load")]
 +    TransientAttachmentWithLoad,
++    #[error("Depth operations were provided for a format without a depth aspect")]
++    DepthOperationsWithoutAspect,
++    #[error("Stencil operations were provided for a format without a stencil aspect")]
++    StencilOperationsWithoutAspect,
++    #[error("Transient depth-stencil attachments require LoadOp::Clear and StoreOp::Discard for each present aspect")]
++    InvalidTransientAttachmentOps,
      #[error("Attachment without load")]
      NoLoad,
      #[error("Attachment without store")]
-@@ -952,9 +987,23 @@ impl RenderPassInfo {
+@@ -952,9 +993,23 @@ impl RenderPassInfo {
          store_op: StoreOp,
          texture_memory_actions: &mut CommandBufferTextureMemoryActions,
          view: &TextureView,
@@ -58943,7 +58959,7 @@ index 0af7634028..ddc47897d7 100644
              pending_discard_init_fixups.extend(texture_memory_actions.register_init_action(
                  &TextureInitTrackerAction {
                      texture: view.parent.clone(),
-@@ -997,6 +1046,7 @@ impl RenderPassInfo {
+@@ -997,6 +1052,7 @@ impl RenderPassInfo {
          pending_query_resets: &mut QueryResetMap,
          pending_discard_init_fixups: &mut SurfacesInDiscardState,
          snatch_guard: &SnatchGuard<'_>,
@@ -58951,7 +58967,7 @@ index 0af7634028..ddc47897d7 100644
          multiview_mask: Option<NonZeroU32>,
      ) -> Result<Self, RenderPassErrorInner> {
          profiling::scope!("RenderPassInfo::start");
-@@ -1102,6 +1152,7 @@ impl RenderPassInfo {
+@@ -1102,6 +1158,7 @@ impl RenderPassInfo {
                      at.depth.store_op(),
                      texture_memory_actions,
                      view,
@@ -58959,7 +58975,7 @@ index 0af7634028..ddc47897d7 100644
                      pending_discard_init_fixups,
                  );
              } else if !ds_aspects.contains(hal::FormatAspects::DEPTH) {
-@@ -1110,6 +1161,7 @@ impl RenderPassInfo {
+@@ -1110,6 +1167,7 @@ impl RenderPassInfo {
                      at.stencil.store_op(),
                      texture_memory_actions,
                      view,
@@ -58967,7 +58983,7 @@ index 0af7634028..ddc47897d7 100644
                      pending_discard_init_fixups,
                  );
              } else {
-@@ -1179,8 +1231,12 @@ impl RenderPassInfo {
+@@ -1179,8 +1237,12 @@ impl RenderPassInfo {
                  }
              }
  
@@ -58982,7 +58998,7 @@ index 0af7634028..ddc47897d7 100644
  
              let usage = if device
                  .downlevel
-@@ -1337,6 +1393,7 @@ impl RenderPassInfo {
+@@ -1337,6 +1399,7 @@ impl RenderPassInfo {
                  at.store_op,
                  texture_memory_actions,
                  color_view,
@@ -58990,7 +59006,7 @@ index 0af7634028..ddc47897d7 100644
                  pending_discard_init_fixups,
              );
              render_attachments
-@@ -1354,6 +1411,12 @@ impl RenderPassInfo {
+@@ -1354,6 +1417,12 @@ impl RenderPassInfo {
                      resolve: true,
                  };
  
@@ -59003,7 +59019,7 @@ index 0af7634028..ddc47897d7 100644
                  let render_extent = resolve_view.render_extent.map_err(|reason| {
                      RenderPassErrorInner::TextureViewIsNotRenderable {
                          location: resolve_location,
-@@ -1471,6 +1534,8 @@ impl RenderPassInfo {
+@@ -1471,6 +1540,8 @@ impl RenderPassInfo {
                  pending_query_resets.use_query_set(query_set, index);
              }
  
@@ -59012,7 +59028,7 @@ index 0af7634028..ddc47897d7 100644
              Some(hal::PassTimestampWrites {
                  query_set: query_set.raw(),
                  beginning_of_pass_write_index: tw.beginning_of_pass_write_index,
-@@ -1674,6 +1739,13 @@ impl Global {
+@@ -1674,6 +1745,13 @@ impl Global {
                              ),
                          ));
                      }
@@ -59026,17 +59042,47 @@ index 0af7634028..ddc47897d7 100644
  
                      let resolve_target = if let Some(resolve_target_id) = resolve_target {
                          let rt_arc = texture_views.get(*resolve_target_id).get()?;
-@@ -1711,8 +1783,19 @@ impl Global {
+@@ -1711,8 +1789,49 @@ impl Global {
                          )));
                      }
  
-+                    if view.desc.usage.contains(TextureUsages::TRANSIENT)
-+                        && (depth_stencil_attachment.depth.load_op == Some(LoadOp::Load)
-+                            || depth_stencil_attachment.stencil.load_op == Some(LoadOp::Load))
++                    if !format.has_depth_aspect()
++                        && (depth_stencil_attachment.depth.load_op.is_some()
++                            || depth_stencil_attachment.depth.store_op.is_some())
 +                    {
 +                        return Err(RenderPassErrorInner::InvalidAttachment(
-+                            AttachmentError::TransientAttachmentWithLoad,
++                            AttachmentError::DepthOperationsWithoutAspect,
 +                        ));
++                    }
++                    if !format.has_stencil_aspect()
++                        && (depth_stencil_attachment.stencil.load_op.is_some()
++                            || depth_stencil_attachment.stencil.store_op.is_some())
++                    {
++                        return Err(RenderPassErrorInner::InvalidAttachment(
++                            AttachmentError::StencilOperationsWithoutAspect,
++                        ));
++                    }
++
++                    if view.desc.usage.contains(TextureUsages::TRANSIENT) {
++                        let depth_ops_valid = !format.has_depth_aspect()
++                            || (matches!(
++                                depth_stencil_attachment.depth.load_op,
++                                Some(LoadOp::Clear(_))
++                            )
++                                && depth_stencil_attachment.depth.store_op
++                                    == Some(StoreOp::Discard));
++                        let stencil_ops_valid = !format.has_stencil_aspect()
++                            || (matches!(
++                                depth_stencil_attachment.stencil.load_op,
++                                Some(LoadOp::Clear(_))
++                            )
++                                && depth_stencil_attachment.stencil.store_op
++                                    == Some(StoreOp::Discard));
++                        if !depth_ops_valid || !stencil_ops_valid {
++                            return Err(RenderPassErrorInner::InvalidAttachment(
++                                AttachmentError::InvalidTransientAttachmentOps,
++                            ));
++                        }
 +                    }
 +
                      Some(ResolvedRenderPassDepthStencilAttachment {
@@ -59046,7 +59092,7 @@ index 0af7634028..ddc47897d7 100644
                          depth: if format.has_depth_aspect() {
                              depth_stencil_attachment.depth.resolve(|clear| if let Some(clear) = clear {
                                  // If this.depthLoadOp is "clear", this.depthClearValue must be provided and must be between 0.0 and 1.0, inclusive.
-@@ -1925,6 +2008,7 @@ pub(super) fn encode_render_pass(
+@@ -1925,6 +2044,7 @@ pub(super) fn encode_render_pass(
              &mut pending_query_resets,
              &mut pending_discard_init_fixups,
              parent_state.snatch_guard,
@@ -59054,7 +59100,7 @@ index 0af7634028..ddc47897d7 100644
              multiview_mask,
          )
          .map_pass_err(pass_scope)?;
-@@ -1964,6 +2048,8 @@ pub(super) fn encode_render_pass(
+@@ -1964,6 +2084,8 @@ pub(super) fn encode_render_pass(
                          .indirect_draw_validation_resources,
                      snatch_guard: parent_state.snatch_guard,
                      debug_scope_depth: &mut debug_scope_depth,
@@ -59063,7 +59109,7 @@ index 0af7634028..ddc47897d7 100644
                  },
                  pending_discard_init_fixups,
                  scope: device.new_usage_scope(),
-@@ -2022,6 +2108,10 @@ pub(super) fn encode_render_pass(
+@@ -2022,6 +2144,10 @@ pub(super) fn encode_render_pass(
                      set_vertex_buffer(&mut state, device, slot, buffer, offset, size)
                          .map_pass_err(scope)?;
                  }
@@ -59074,7 +59120,7 @@ index 0af7634028..ddc47897d7 100644
                  ArcRenderCommand::SetBlendConstant(ref color) => {
                      set_blend_constant(&mut state, color);
                  }
-@@ -2211,6 +2301,7 @@ pub(super) fn encode_render_pass(
+@@ -2211,6 +2337,7 @@ pub(super) fn encode_render_pass(
                      end_occlusion_query(
                          state.pass.base.raw_encoder,
                          &mut state.active_occlusion_query,
@@ -59082,7 +59128,7 @@ index 0af7634028..ddc47897d7 100644
                      )
                      .map_pass_err(scope)?;
                  }
-@@ -2242,6 +2333,7 @@ pub(super) fn encode_render_pass(
+@@ -2242,6 +2369,7 @@ pub(super) fn encode_render_pass(
                      end_pipeline_statistics_query(
                          state.pass.base.raw_encoder,
                          &mut state.active_pipeline_statistics_query,
@@ -59090,7 +59136,7 @@ index 0af7634028..ddc47897d7 100644
                      )
                      .map_pass_err(scope)?;
                  }
-@@ -2339,7 +2431,9 @@ pub(super) fn encode_render_pass(
+@@ -2339,7 +2467,9 @@ pub(super) fn encode_render_pass(
          }
      }
  
@@ -59101,7 +59147,7 @@ index 0af7634028..ddc47897d7 100644
  
      Ok(())
  }
-@@ -2523,6 +2617,22 @@ fn set_vertex_buffer(
+@@ -2523,6 +2653,22 @@ fn set_vertex_buffer(
      Ok(())
  }
  
@@ -59124,7 +59170,7 @@ index 0af7634028..ddc47897d7 100644
  fn set_blend_constant(state: &mut State, color: &Color) {
      api_log!("RenderPass::set_blend_constant");
  
-@@ -2541,6 +2651,10 @@ fn set_blend_constant(state: &mut State, color: &Color) {
+@@ -2541,6 +2687,10 @@ fn set_blend_constant(state: &mut State, color: &Color) {
  fn set_stencil_reference(state: &mut State, value: u32) {
      api_log!("RenderPass::set_stencil_reference {value}");
  
@@ -59135,7 +59181,7 @@ index 0af7634028..ddc47897d7 100644
      state.stencil_reference = value;
      if state
          .pipeline_flags
-@@ -3144,6 +3258,11 @@ fn execute_bundle(
+@@ -3144,6 +3294,11 @@ fn execute_bundle(
      }
  
      unsafe {
@@ -59147,7 +59193,7 @@ index 0af7634028..ddc47897d7 100644
          bundle.execute(
              state.pass.base.raw_encoder,
              state.pass.base.indirect_draw_validation_resources,
-@@ -3273,19 +3392,24 @@ impl Global {
+@@ -3273,19 +3428,24 @@ impl Global {
          &self,
          pass: &mut RenderPass,
          slot: u32,
