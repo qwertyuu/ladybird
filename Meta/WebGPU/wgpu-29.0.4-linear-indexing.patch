@@ -11148,7 +11148,7 @@ index 4165f051db..32d1ea1b78 100644
                  }
              }
 diff --git a/naga/src/front/wgsl/error.rs b/naga/src/front/wgsl/error.rs
-index ec7de54092..e7a6b9827c 100644
+index ec7de54092..bd65f38402 100644
 --- a/naga/src/front/wgsl/error.rs
 +++ b/naga/src/front/wgsl/error.rs
 @@ -186,6 +186,7 @@ pub(crate) enum Error<'a> {
@@ -11167,7 +11167,7 @@ index ec7de54092..e7a6b9827c 100644
      InvalidGatherComponent(Span),
      InvalidConstructorComponentType(Span, i32),
      InvalidIdentifierUnderscore(Span),
-@@ -220,6 +222,7 @@ pub(crate) enum Error<'a> {
+@@ -220,10 +222,12 @@ pub(crate) enum Error<'a> {
      UnknownLanguageExtension(Span, &'a str),
      UnknownDiagnosticRuleName(Span),
      SizeAttributeTooLow(Span, u32),
@@ -11175,7 +11175,12 @@ index ec7de54092..e7a6b9827c 100644
      AlignAttributeTooLow(Span, Alignment),
      NonPowerOfTwoAlignAttribute(Span),
      InconsistentBinding(Span),
-@@ -366,6 +369,10 @@ pub(crate) enum Error<'a> {
+     TypeNotConstructible(Span),
++    InvalidPointerTypeAlias(Span),
+     TypeNotInferable(Span),
+     InitializationTypeMismatch {
+         name: Span,
+@@ -366,6 +370,10 @@ pub(crate) enum Error<'a> {
      ExpectedConstExprConcreteIntegerScalar(Span),
      ExpectedNonNegative(Span),
      ExpectedPositiveArrayLength(Span),
@@ -11186,7 +11191,7 @@ index ec7de54092..e7a6b9827c 100644
      MissingWorkgroupSize(Span),
      ConstantEvaluatorError(Box<ConstantEvaluatorError>, Span),
      AutoConversion(Box<AutoConversionError>),
-@@ -586,6 +593,11 @@ impl<'a> Error<'a> {
+@@ -586,6 +594,11 @@ impl<'a> Error<'a> {
                  labels: vec![(accessor_span, "invalid accessor".into())],
                  notes: vec![],
              },
@@ -11198,7 +11203,7 @@ index ec7de54092..e7a6b9827c 100644
              Error::UnknownIdent(ident_span, ident) => ParseError {
                  message: format!("no definition in scope for identifier: `{ident}`"),
                  labels: vec![(ident_span, "unknown identifier".into())],
-@@ -648,6 +660,11 @@ impl<'a> Error<'a> {
+@@ -648,6 +661,11 @@ impl<'a> Error<'a> {
                  labels: vec![(bad_span, "not in a continuing block".into())],
                  notes: vec![],
              },
@@ -11210,7 +11215,7 @@ index ec7de54092..e7a6b9827c 100644
              Error::InvalidGatherComponent(bad_span) => ParseError {
                  message: format!(
                      "textureGather component `{}` doesn't exist, must be 0, 1, 2, or 3",
-@@ -753,6 +770,11 @@ impl<'a> Error<'a> {
+@@ -753,6 +771,11 @@ impl<'a> Error<'a> {
                  labels: vec![(bad_span, format!("must be at least {min_size}").into())],
                  notes: vec![],
              },
@@ -11222,7 +11227,20 @@ index ec7de54092..e7a6b9827c 100644
              Error::AlignAttributeTooLow(bad_span, min_align) => ParseError {
                  message: format!("struct member alignment must be at least {min_align}"),
                  labels: vec![(bad_span, format!("must be at least {min_align}").into())],
-@@ -1093,6 +1115,14 @@ impl<'a> Error<'a> {
+@@ -773,6 +796,12 @@ impl<'a> Error<'a> {
+                 labels: vec![(span, "type is not constructible".into())],
+                 notes: vec![],
+             },
++            Error::InvalidPointerTypeAlias(span) => ParseError {
++                message: "pointer type alias cannot target an unsized type in this address space"
++                    .to_string(),
++                labels: vec![(span, "pointer type cannot be instantiated here".into())],
++                notes: vec![],
++            },
+             Error::TypeNotInferable(span) => ParseError {
+                 message: "type can't be inferred".to_string(),
+                 labels: vec![(span, "type can't be inferred".into())],
+@@ -1093,6 +1122,14 @@ impl<'a> Error<'a> {
                  labels: vec![(span, "must be positive".into())],
                  notes: vec![],
              },
@@ -11269,7 +11287,7 @@ index f8408695e7..184b793c04 100644
          }
      }
 diff --git a/naga/src/front/wgsl/lower/mod.rs b/naga/src/front/wgsl/lower/mod.rs
-index e7fb73e875..32f879ff4d 100644
+index e7fb73e875..84057af6b2 100644
 --- a/naga/src/front/wgsl/lower/mod.rs
 +++ b/naga/src/front/wgsl/lower/mod.rs
 @@ -3,15 +3,18 @@ use alloc::{
@@ -11414,7 +11432,38 @@ index e7fb73e875..32f879ff4d 100644
          let mut module = ir::Module {
              diagnostic_filters: tu.diagnostic_filters,
              diagnostic_filter_leaf: tu.diagnostic_filter_leaf,
-@@ -1488,6 +1568,8 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1465,6 +1545,30 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+                         alias.name.name.to_string(),
+                         &mut ctx.as_const(),
+                     )?;
++                    if let ir::TypeInner::Pointer { base, space, .. } = ctx.module.types[ty].inner
++                    {
++                        fn is_runtime_sized(
++                            ty: Handle<ir::Type>,
++                            types: &crate::UniqueArena<ir::Type>,
++                        ) -> bool {
++                            match types[ty].inner {
++                                ir::TypeInner::Array {
++                                    size: ir::ArraySize::Dynamic,
++                                    ..
++                                } => true,
++                                ir::TypeInner::Struct { ref members, .. } => members
++                                    .last()
++                                    .is_some_and(|member| is_runtime_sized(member.ty, types)),
++                                _ => false,
++                            }
++                        }
++
++                        if is_runtime_sized(base, &ctx.module.types)
++                            && !matches!(space, ir::AddressSpace::Storage { .. })
++                        {
++                            return Err(Box::new(Error::InvalidPointerTypeAlias(alias.name.span)));
++                        }
++                    }
+                     ctx.globals
+                         .insert(alias.name.name, LoweredGlobalDecl::Type(ty));
+                 }
+@@ -1488,6 +1592,8 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
          }
  
@@ -11423,7 +11472,7 @@ index e7fb73e875..32f879ff4d 100644
          // Constant evaluation may leave abstract-typed literals and
          // compositions in expression arenas, so we need to compact the module
          // to remove unused expressions and types.
-@@ -1559,6 +1641,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1559,6 +1665,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          span: Span,
          ctx: &mut GlobalContext<'source, '_, '_>,
      ) -> Result<'source, LoweredGlobalDecl> {
@@ -11431,7 +11480,7 @@ index e7fb73e875..32f879ff4d 100644
          let mut local_table = FastHashMap::default();
          let mut expressions = Arena::new();
          let mut named_expressions = FastIndexMap::default();
-@@ -1570,6 +1653,16 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1570,6 +1677,16 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              .enumerate()
              .map(|(i, arg)| -> Result<'_, _> {
                  let ty = self.resolve_ast_type(&arg.ty, &mut ctx.as_const())?;
@@ -11448,7 +11497,7 @@ index e7fb73e875..32f879ff4d 100644
                  let expr =
                      expressions.append(ir::Expression::FunctionArgument(i as u32), arg.name.span);
                  local_table.insert(arg.handle, Declared::Runtime(Typed::Plain(expr)));
-@@ -1617,6 +1710,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1617,6 +1734,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              typifier: &mut typifier,
              layouter: ctx.layouter,
              function: &mut function,
@@ -11456,7 +11505,7 @@ index e7fb73e875..32f879ff4d 100644
              named_expressions: &mut named_expressions,
              module: ctx.module,
              local_expression_kind_tracker: &mut local_expression_kind_tracker,
-@@ -1632,21 +1726,42 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1632,21 +1750,42 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              .collect();
  
          if let Some(ref entry) = f.entry_point {
@@ -11501,7 +11550,7 @@ index e7fb73e875..32f879ff4d 100644
                                                  workgroup_size_overrides_out[i] =
                                                      Some(self.workgroup_size_override(
                                                          size_expr,
-@@ -1738,6 +1853,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1738,6 +1877,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                  name: f.name.name.to_string(),
                  stage: entry.stage,
                  early_depth_test: entry.early_depth_test,
@@ -11509,7 +11558,7 @@ index e7fb73e875..32f879ff4d 100644
                  workgroup_size,
                  workgroup_size_overrides,
                  function,
-@@ -1772,6 +1888,40 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1772,6 +1912,40 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          }
      }
  
@@ -11550,7 +11599,7 @@ index e7fb73e875..32f879ff4d 100644
      fn block(
          &mut self,
          b: &ast::Block<'source>,
-@@ -1779,11 +1929,36 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1779,11 +1953,36 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          ctx: &mut StatementContext<'source, '_, '_>,
      ) -> Result<'source, ir::Block> {
          let mut block = ir::Block::default();
@@ -11587,7 +11636,7 @@ index e7fb73e875..32f879ff4d 100644
          Ok(block)
      }
  
-@@ -1793,6 +1968,39 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1793,6 +1992,39 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          block: &mut ir::Block,
          is_inside_loop: bool,
          ctx: &mut StatementContext<'source, '_, '_>,
@@ -11627,7 +11676,7 @@ index e7fb73e875..32f879ff4d 100644
      ) -> Result<'source, ()> {
          let out = match stmt.kind {
              ast::StatementKind::Block(ref block) => {
-@@ -1827,9 +2035,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1827,9 +2059,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      // distinguish whether override-sized is allowed. The error ought to use
                      // the type's span, but `module.types.get_span(ty)` is `Span::UNDEFINED`
                      // (see <https://github.com/gfx-rs/wgpu/issues/7951>).
@@ -11639,7 +11688,7 @@ index e7fb73e875..32f879ff4d 100644
                      {
                          return Err(Box::new(Error::TypeNotConstructible(l.name.span)));
                      }
-@@ -1839,19 +2047,62 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1839,19 +2071,62 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      let initializer =
                          initializer.expect("type_and_init did not return an initializer");
  
@@ -11715,7 +11764,7 @@ index e7fb73e875..32f879ff4d 100644
  
                      return Ok(());
                  }
-@@ -1971,6 +2222,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1971,6 +2246,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              ast::StatementKind::Switch {
                  selector,
                  ref cases,
@@ -11723,7 +11772,7 @@ index e7fb73e875..32f879ff4d 100644
              } => {
                  let mut emitter = proc::Emitter::default();
                  emitter.start(&ctx.function.expressions);
-@@ -2021,9 +2273,34 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2021,9 +2297,34 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      .next()
                      .expect("First element should be selector expression");
  
@@ -11758,7 +11807,7 @@ index e7fb73e875..32f879ff4d 100644
                          Ok(ir::SwitchCase {
                              value: match case.value {
                                  ast::SwitchValue::Expr(expr) => {
-@@ -2047,12 +2324,14 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2047,12 +2348,14 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                                  }
                                  ast::SwitchValue::Default => ir::SwitchValue::Default,
                              },
@@ -11774,7 +11823,7 @@ index e7fb73e875..32f879ff4d 100644
                  ir::Statement::Switch { selector, cases }
              }
              ast::StatementKind::Loop {
-@@ -2125,6 +2404,379 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2125,6 +2428,379 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                  op,
                  value,
              } => {
@@ -12154,7 +12203,7 @@ index e7fb73e875..32f879ff4d 100644
                  let mut emitter = proc::Emitter::default();
                  emitter.start(&ctx.function.expressions);
                  let target_span = ctx.ast_expressions.get_span(ast_target);
-@@ -2334,9 +2986,15 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2334,9 +3010,15 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          ctx: &mut ExpressionContext<'source, '_, '_>,
      ) -> Result<'source, Typed<Handle<ir::Expression>>> {
          let span = ctx.ast_expressions.get_span(expr);
@@ -12170,7 +12219,7 @@ index e7fb73e875..32f879ff4d 100644
              ast::Expression::Literal(literal) => {
                  let literal = match literal {
                      ast::Literal::Number(Number::F16(f)) => ir::Literal::F16(f),
-@@ -2558,6 +3216,13 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2558,6 +3240,13 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              op == crate::BinaryOperator::LogicalAnd || op == crate::BinaryOperator::LogicalOr
          );
  
@@ -12184,7 +12233,7 @@ index e7fb73e875..32f879ff4d 100644
          if ctx.is_runtime() {
              // To simulate short-circuiting behavior, we want to generate IR
              // like the following for `&&`. For `||`, the condition is `!_lhs`
-@@ -2606,11 +3271,32 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2606,11 +3295,32 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              let pointer =
                  ctx.append_expression(crate::Expression::LocalVariable(result_var), span)?;
  
@@ -12219,7 +12268,7 @@ index e7fb73e875..32f879ff4d 100644
  
              accept.push(
                  crate::Statement::Store {
-@@ -2643,19 +3329,27 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2643,19 +3353,27 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                  result_var,
              )))
          } else {
@@ -12256,7 +12305,7 @@ index e7fb73e875..32f879ff4d 100644
  
                  Ok(Typed::Plain(ctx.get(left).clone()))
              } else {
-@@ -2672,6 +3366,43 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2672,6 +3390,43 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          }
      }
  
@@ -12300,7 +12349,7 @@ index e7fb73e875..32f879ff4d 100644
      fn type_expression(
          &mut self,
          expr: Handle<ast::Expression<'source>>,
-@@ -2710,6 +3441,13 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2710,6 +3465,13 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
          };
  
@@ -12314,7 +12363,7 @@ index e7fb73e875..32f879ff4d 100644
          let mut tl = TemplateListIter::new(ident_span, template_list);
  
          if let Some(global) = ctx.globals.get(ident) {
-@@ -2823,6 +3561,21 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2823,6 +3585,21 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
  
                          ir::TypeInner::Array { base, size, stride }
                      }
@@ -12336,7 +12385,7 @@ index e7fb73e875..32f879ff4d 100644
                      conv::TypeGenerator::Atomic => {
                          let (scalar, _) = tl.scalar_ty(self, ctx)?;
                          ir::TypeInner::Atomic(scalar)
-@@ -3007,9 +3760,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3007,9 +3784,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
          } else if let Some((axis, ctrl)) = conv::map_derivative(function_name) {
              let mut args = ctx.prepare_args(arguments, 1, function_span);
@@ -12366,7 +12415,7 @@ index e7fb73e875..32f879ff4d 100644
              (
                  ir::Expression::Derivative { axis, ctrl, expr },
                  MustUse::Yes,
-@@ -3040,34 +3812,89 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3040,34 +3836,89 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                  .map(|result| (result, MustUse::No)));
          } else {
              match function_name {
@@ -12473,7 +12522,7 @@ index e7fb73e875..32f879ff4d 100644
                  }
                  "coopLoad" | "coopLoadT" => {
                      let row_major = function_name.ends_with("T");
-@@ -3193,6 +4020,47 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3193,6 +4044,47 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
  
                      (ir::Expression::ArrayLength(expr), MustUse::Yes)
                  }
@@ -12521,7 +12570,7 @@ index e7fb73e875..32f879ff4d 100644
                  "atomicLoad" => {
                      let mut args = ctx.prepare_args(arguments, 1, function_span);
                      let (pointer, _scalar) = self.atomic_pointer(args.next()?, ctx)?;
-@@ -4023,6 +4891,29 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4023,6 +4915,29 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              lowered_arguments.push(lowered);
          }
  
@@ -12551,7 +12600,7 @@ index e7fb73e875..32f879ff4d 100644
          let fun_overloads = fun.overloads();
          let rule = self.resolve_overloads(span, fun, fun_overloads, &lowered_arguments, ctx)?;
          self.apply_automatic_conversions_for_call(&rule, &mut lowered_arguments, ctx)?;
-@@ -4344,6 +5235,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4344,6 +5259,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          let image;
          let image_span;
          let gather;
@@ -12559,7 +12608,7 @@ index e7fb73e875..32f879ff4d 100644
          match fun {
              Texture::Gather => {
                  let image_or_component = args.next()?;
-@@ -4359,6 +5251,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4359,6 +5275,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                          image = lowered_image_or_component;
                          image_span = image_or_component_span;
                          gather = Some(ir::SwizzleComponent::X);
@@ -12567,7 +12616,7 @@ index e7fb73e875..32f879ff4d 100644
                      }
                      _ => {
                          (image, image_span) = get_image_and_span(self, &mut args, ctx)?;
-@@ -4367,17 +5260,20 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4367,17 +5284,20 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                              image_or_component_span,
                              span,
                          )?);
@@ -12588,7 +12637,7 @@ index e7fb73e875..32f879ff4d 100644
              }
          };
  
-@@ -4387,6 +5283,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4387,6 +5307,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          let clamp_to_edge = matches!(fun, Texture::SampleBaseClampToEdge);
  
          let (class, arrayed) = ctx.image_data(image, image_span)?;
@@ -12598,7 +12647,7 @@ index e7fb73e875..32f879ff4d 100644
          let array_index = arrayed
              .then(|| self.expression(args.next()?, ctx))
              .transpose()?;
-@@ -4411,6 +5310,22 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4411,6 +5334,22 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
              Texture::SampleBias => {
                  let bias = self.expression_with_leaf_scalar(args.next()?, ir::Scalar::F32, ctx)?;
@@ -12621,7 +12670,7 @@ index e7fb73e875..32f879ff4d 100644
                  level = ir::SampleLevel::Bias(bias);
                  depth_ref = None;
              }
-@@ -4525,7 +5440,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4525,7 +5464,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          let mode = if let Sg::BroadcastFirst = mode {
              ir::GatherMode::BroadcastFirst
          } else {
@@ -12630,7 +12679,7 @@ index e7fb73e875..32f879ff4d 100644
              match mode {
                  Sg::BroadcastFirst => unreachable!(),
                  Sg::Broadcast => ir::GatherMode::Broadcast(index),
-@@ -4569,6 +5484,16 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4569,6 +5508,16 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          for member in s.members.iter() {
              let ty = self.resolve_ast_type(&member.ty, &mut ctx.as_const())?;
  
@@ -12647,7 +12696,7 @@ index e7fb73e875..32f879ff4d 100644
              ctx.layouter.update(ctx.module.to_ctx()).map_err(|err| {
                  let LayoutErrorInner::TooLarge = err.inner else {
                      unreachable!("unexpected layout error: {err:?}");
-@@ -4670,6 +5595,27 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4670,6 +5619,27 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          Ok(handle)
      }
  
@@ -12675,7 +12724,7 @@ index e7fb73e875..32f879ff4d 100644
      fn const_u32(
          &mut self,
          expr: Handle<ast::Expression<'source>>,
-@@ -4690,6 +5636,37 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4690,6 +5660,37 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          Ok((value, span))
      }
  
@@ -12713,7 +12762,7 @@ index e7fb73e875..32f879ff4d 100644
      fn array_size(
          &mut self,
          expr: Handle<ast::Expression<'source>>,
-@@ -4796,6 +5773,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4796,6 +5797,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
      ) -> Result<'source, Option<ir::Binding>> {
          Ok(match *binding {
              Some(ast::Binding::BuiltIn(b)) => Some(ir::Binding::BuiltIn(b)),
@@ -12723,7 +12772,7 @@ index e7fb73e875..32f879ff4d 100644
              Some(ast::Binding::Location {
                  location,
                  interpolation,
-@@ -4816,7 +5796,12 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4816,7 +5820,12 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      blend_src,
                      per_primitive,
                  };
@@ -63963,19 +64012,16 @@ index 025f2d3248..32fe884d60 100644
      store_op_none: bool,
  
 diff --git a/wgpu-naga-bridge/src/lib.rs b/wgpu-naga-bridge/src/lib.rs
-index 91a200bdff..acbe1c5329 100644
+index 91a200bdff..e0ad171569 100644
 --- a/wgpu-naga-bridge/src/lib.rs
 +++ b/wgpu-naga-bridge/src/lib.rs
-@@ -11,6 +11,16 @@ pub fn features_to_naga_capabilities(
+@@ -11,6 +11,13 @@ pub fn features_to_naga_capabilities(
      downlevel: wgt::DownlevelFlags,
  ) -> Caps {
      let mut caps = Caps::empty();
 +    // WGSL uniform_buffer_standard_layout is implemented by Naga and has no
 +    // corresponding wgpu::Features bit; it is a WGSL language feature.
 +    caps.insert(Caps::UNIFORM_BUFFER_STANDARD_LAYOUT);
-+    // WGSL unrestricted_aliasing is supported by Naga and has no WebGPU
-+    // device feature bit; expose its language behavior unconditionally.
-+    caps.insert(Caps::UNRESTRICTED_ALIASING);
 +    // `texture_external` is part of core WebGPU/WGSL. `EXTERNAL_TEXTURE` is
 +    // currently an internal wgpu gate for API plumbing, not a shader-language
 +    // feature that WebGPU applications can opt out of.
@@ -63983,7 +64029,7 @@ index 91a200bdff..acbe1c5329 100644
      caps.set(
          Caps::IMMEDIATES,
          features.contains(wgt::Features::IMMEDIATES),
-@@ -139,10 +149,6 @@ pub fn features_to_naga_capabilities(
+@@ -139,10 +146,6 @@ pub fn features_to_naga_capabilities(
          Caps::RAY_HIT_VERTEX_POSITION,
          features.intersects(wgt::Features::EXPERIMENTAL_RAY_HIT_VERTEX_RETURN),
      );
@@ -63994,7 +64040,7 @@ index 91a200bdff..acbe1c5329 100644
      caps.set(
          Caps::SHADER_BARYCENTRICS,
          features.intersects(wgt::Features::SHADER_BARYCENTRICS),
-@@ -184,7 +190,8 @@ pub fn create_validator(
+@@ -184,7 +187,8 @@ pub fn create_validator(
      downlevel: wgt::DownlevelFlags,
      flags: naga::valid::ValidationFlags,
  ) -> naga::valid::Validator {
