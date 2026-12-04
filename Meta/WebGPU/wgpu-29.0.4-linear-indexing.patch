@@ -25,10 +25,10 @@ index 2426827ef4..890ea39b14 100644
  env_logger = { version = "0.11", git = "https://github.com/rust-cli/env_logger.git", rev = "d550741" }
  libtest-mimic = { version = "0.8", git = "https://github.com/cwfitzgerald/libtest-mimic.git", rev = "9979b3c" }
 diff --git a/cts_runner/fail.lst b/cts_runner/fail.lst
-index 112eba6a5a..474f6498f9 100644
+index 112eba6a5a..c7f67a3b59 100644
 --- a/cts_runner/fail.lst
 +++ b/cts_runner/fail.lst
-@@ -12,171 +12,9 @@
+@@ -12,171 +12,10 @@
  // The `cts_runner` integration test `lst_files_are_sorted` verifies that test selectors
  // appear in this file in order -- including ones in comments.
  
@@ -82,6 +82,7 @@ index 112eba6a5a..474f6498f9 100644
 -webgpu:api,validation,render_pipeline,vertex_state:max_vertex_attribute_limit:* // 0%, empty vertex buffers not counted, GPUInternalError no message
 -webgpu:api,validation,render_pipeline,vertex_state:max_vertex_buffer_limit:* // 0%, empty vertex buffers not counted toward limit
 +webgpu:api,validation,capability_checks,limits,* // Remaining failures include maxColorAttachmentBytesPerSample cases using 4x rgba32uint.
++webgpu:api,validation,encoding,programmable,pipeline_immediate:required_slots_set:scenario="dynamic_indexing";* // CTS uses array<u32> in var<immediate>; WGSL immediate data excludes arrays.
 +webgpu:api,validation,render_pipeline,misc:external_texture:* // SPIR-V backend lacks external texture lowering; CTS expects pipeline creation to succeed.
  webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_contained_in_stride:* // fails on metal in CI https://github.com/gfx-rs/wgpu/issues/8312
  webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_offset_alignment:* // fails on metal in CI
@@ -64945,10 +64946,10 @@ index 0000000000..b5d44f94da
 +}
 diff --git a/naga/src/valid/immediates.rs b/naga/src/valid/immediates.rs
 new file mode 100644
-index 0000000000..58eb15edd0
+index 0000000000..9c3353cfe2
 --- /dev/null
 +++ b/naga/src/valid/immediates.rs
-@@ -0,0 +1,335 @@
+@@ -0,0 +1,366 @@
 +use core::{
 +    fmt::{self, Debug},
 +    ops,
@@ -65002,7 +65003,10 @@ index 0000000000..58eb15edd0
 +    ) -> Self {
 +        let size = ty.size(gctx);
 +        ImmediateSlots::from_type(ty, types, gctx)
-+            .map(|slots| Self::Valid { slots, size })
++            .map(|slots| Self::Valid {
++                size: slots.size_bytes(),
++                slots,
++            })
 +            .unwrap_or(Self::Invalid { size })
 +    }
 +
@@ -65097,6 +65101,14 @@ index 0000000000..58eb15edd0
 +    /// Returns true if `self` contains all bits in `other`.
 +    pub const fn contains(self, other: Self) -> bool {
 +        other.0 & !self.0 == 0
++    }
++
++    /// Returns the first byte after the last accessible slot.
++    ///
++    /// Trailing type padding is not part of the accessible immediate data
++    /// range, so this can be smaller than the type's full size.
++    pub const fn size_bytes(self) -> u32 {
++        (u64::BITS - self.0.leading_zeros()) * 4
 +    }
 +
 +    /// Returns the bits in `self` that are not set in `other`.
@@ -65229,6 +65241,26 @@ index 0000000000..58eb15edd0
 +        let slots =
 +            ImmediateSlots::from_type(&struct_ty.inner, &module.types, module.to_ctx()).unwrap();
 +        assert_eq!(slots, ImmediateSlots::from_raw(0b1111_0001));
++    }
++
++    #[test]
++    fn from_type_size_excludes_trailing_struct_padding() {
++        let module = crate::front::wgsl::parse_str(
++            "struct A { v: vec3<u32> } \
++             struct B { v: vec2<u32> } \
++             struct Data { a: A, @align(32) b: B, }",
++        )
++        .unwrap();
++        let data_ty = module
++            .types
++            .iter()
++            .map(|(_, ty)| ty)
++            .find(|ty| ty.name.as_deref() == Some("Data"))
++            .unwrap();
++        assert_eq!(data_ty.inner.size(module.to_ctx()), 64);
++        let slots = ImmediateSlots::from_type(&data_ty.inner, &module.types, module.to_ctx())
++            .unwrap();
++        assert_eq!(slots.size_bytes(), 40);
 +    }
 +
 +    #[test]
