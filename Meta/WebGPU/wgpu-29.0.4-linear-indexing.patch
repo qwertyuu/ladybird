@@ -1,8 +1,42 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 747ea14c22..394396aa32 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -4202,8 +4202,6 @@ dependencies = [
+ [[package]]
+ name = "v8"
+ version = "137.3.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "33995a1fee055ff743281cde33a41f0d618ee0bdbe8bdf6859e11864499c2595"
+ dependencies = [
+  "bindgen",
+  "bitflags 2.11.0",
+diff --git a/Cargo.toml b/Cargo.toml
+index 2426827ef4..890ea39b14 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -320,6 +320,8 @@ ndk-sys = "0.6"
+ # These overrides allow our examples to explicitly depend on release crates
+ [patch.crates-io]
+ wgpu = { path = "./wgpu" }
++v8 = { path = "D:/v8-137.3.0" }
++
+ 
+ env_logger = { version = "0.11", git = "https://github.com/rust-cli/env_logger.git", rev = "d550741" }
+ libtest-mimic = { version = "0.8", git = "https://github.com/cwfitzgerald/libtest-mimic.git", rev = "9979b3c" }
 diff --git a/deno_webgpu/01_webgpu.js b/deno_webgpu/01_webgpu.js
-index 3e5f98a051..2aa056ae33 100644
+index 3e5f98a051..6e3c155c39 100644
 --- a/deno_webgpu/01_webgpu.js
 +++ b/deno_webgpu/01_webgpu.js
-@@ -271,8 +271,7 @@ ObjectDefineProperty(GPUSupportedLimitsPrototype, privateCustomInspect, {
+@@ -43,6 +43,7 @@ import {
+ } from "ext:core/ops";
+ const {
+   ObjectDefineProperty,
++  ObjectGetOwnPropertyDescriptor,
+   ObjectPrototypeIsPrototypeOf,
+   ObjectSetPrototypeOf,
+   ReflectGet,
+@@ -271,8 +272,7 @@ ObjectDefineProperty(GPUSupportedLimitsPrototype, privateCustomInspect, {
            "maxTextureDimension3D",
            "maxTextureArrayLayers",
            "maxBindGroups",
@@ -12,8 +46,58 @@ index 3e5f98a051..2aa056ae33 100644
            "maxBindingsPerBindGroup",
            "maxDynamicUniformBuffersPerPipelineLayout",
            "maxDynamicStorageBuffersPerPipelineLayout",
+@@ -425,6 +425,25 @@ class GPUBufferUsage {
+   }
+ }
+ 
++// Web IDL namespace constants are enumerable own properties. Static class
++// getters default to non-enumerable, which makes Object.values(GPUBufferUsage)
++// incorrectly return an empty array.
++for (const name of [
++  "MAP_READ",
++  "MAP_WRITE",
++  "COPY_SRC",
++  "COPY_DST",
++  "INDEX",
++  "VERTEX",
++  "UNIFORM",
++  "STORAGE",
++  "INDIRECT",
++  "QUERY_RESOLVE",
++]) {
++  const descriptor = ObjectGetOwnPropertyDescriptor(GPUBufferUsage, name);
++  ObjectDefineProperty(GPUBufferUsage, name, { ...descriptor, enumerable: true });
++}
++
+ class GPUMapMode {
+   constructor() {
+     webidl.illegalConstructor();
+@@ -483,6 +502,23 @@ class GPUTextureUsage {
+   static get RENDER_ATTACHMENT() {
+     return 0x10;
+   }
++  static get TRANSIENT_ATTACHMENT() {
++    return 0x20;
++  }
++}
++
++// Web IDL namespace constants are enumerable own properties, matching the
++// behavior of GPUBufferUsage above and allowing CTS usage enumeration.
++for (const name of [
++  "COPY_SRC",
++  "COPY_DST",
++  "TEXTURE_BINDING",
++  "STORAGE_BINDING",
++  "RENDER_ATTACHMENT",
++  "TRANSIENT_ATTACHMENT",
++]) {
++  const descriptor = ObjectGetOwnPropertyDescriptor(GPUTextureUsage, name);
++  ObjectDefineProperty(GPUTextureUsage, name, { ...descriptor, enumerable: true });
+ }
+ 
+ const GPUTextureViewPrototype = GPUTextureView.prototype;
 diff --git a/deno_webgpu/adapter.rs b/deno_webgpu/adapter.rs
-index 4de33c6986..5d3c26b5aa 100644
+index 4de33c6986..6eb5d230c4 100644
 --- a/deno_webgpu/adapter.rs
 +++ b/deno_webgpu/adapter.rs
 @@ -1,5 +1,6 @@
@@ -112,7 +196,7 @@ index 4de33c6986..5d3c26b5aa 100644
 +      }
 +    }
 +
-+    // The WebGPU-defined maximum for this limit is 1000, even when the
++    // WebGPU's maximum allowed value for this limit is 1000, even when the
 +    // underlying graphics API advertises a larger descriptor count.
 +    if required_limits
 +      .get("maxBindingsPerBindGroup")
@@ -197,6 +281,55 @@ index 4de33c6986..5d3c26b5aa 100644
    }
  
    #[getter]
+@@ -400,6 +506,11 @@ impl GPUSupportedLimits {
+     self.0.max_buffer_size
+   }
+ 
++  #[getter]
++  fn maxImmediateSize(&self) -> u32 {
++    self.0.max_immediate_size
++  }
++
+   #[getter]
+   fn maxVertexAttributes(&self) -> u32 {
+     self.0.max_vertex_attributes
+diff --git a/deno_webgpu/bind_group_layout.rs b/deno_webgpu/bind_group_layout.rs
+index 58d1d5a97d..253630bdb6 100644
+--- a/deno_webgpu/bind_group_layout.rs
++++ b/deno_webgpu/bind_group_layout.rs
+@@ -1,5 +1,7 @@
+ // Copyright 2018-2025 the Deno authors. MIT license.
+ 
++use std::cell::RefCell;
++
+ use deno_core::op2;
+ use deno_core::GarbageCollected;
+ use deno_core::WebIDL;
+@@ -12,7 +14,7 @@ use crate::Instance;
+ pub struct GPUBindGroupLayout {
+   pub instance: Instance,
+   pub id: wgpu_core::id::BindGroupLayoutId,
+-  pub label: String,
++  pub label: RefCell<String>,
+ }
+ 
+ impl Drop for GPUBindGroupLayout {
+@@ -42,12 +44,12 @@ impl GPUBindGroupLayout {
+   #[getter]
+   #[string]
+   fn label(&self) -> String {
+-    self.label.clone()
++    self.label.borrow().clone()
+   }
+   #[setter]
+   #[string]
+-  fn label(&self, #[webidl] _label: String) {
+-    // TODO(@crowlKats): no-op, needs wpgu to implement changing the label
++  fn label(&self, #[webidl] label: String) {
++    *self.label.borrow_mut() = label;
+   }
+ }
+ 
 diff --git a/deno_webgpu/buffer.rs b/deno_webgpu/buffer.rs
 index 25b448a0aa..5b872c5fb3 100644
 --- a/deno_webgpu/buffer.rs
@@ -393,8 +526,120 @@ index 25b448a0aa..5b872c5fb3 100644
 +    *self.map_mode.borrow_mut() = None;
    }
  }
+diff --git a/deno_webgpu/command_encoder.rs b/deno_webgpu/command_encoder.rs
+index 30f80f004c..5996a9cce8 100644
+--- a/deno_webgpu/command_encoder.rs
++++ b/deno_webgpu/command_encoder.rs
+@@ -30,7 +30,7 @@ pub struct GPUCommandEncoder {
+   pub error_handler: super::error::ErrorHandler,
+ 
+   pub id: wgpu_core::id::CommandEncoderId,
+-  pub label: String,
++  pub label: RefCell<String>,
+ 
+   // Weak reference to the JS object so we can attach a finalizer.
+   // See `GPUDevice::create_command_encoder`.
+@@ -61,12 +61,12 @@ impl GPUCommandEncoder {
+   #[getter]
+   #[string]
+   fn label(&self) -> String {
+-    self.label.clone()
++    self.label.borrow().clone()
+   }
+   #[setter]
+   #[string]
+-  fn label(&self, #[webidl] _label: String) {
+-    // TODO(@crowlKats): no-op, needs wpgu to implement changing the label
++  fn label(&self, #[webidl] label: String) {
++    *self.label.borrow_mut() = label;
+   }
+ 
+   #[required(1)]
+@@ -149,7 +149,7 @@ impl GPUCommandEncoder {
+       instance: self.instance.clone(),
+       error_handler: self.error_handler.clone(),
+       render_pass: RefCell::new(render_pass),
+-      label: descriptor.label,
++      label: RefCell::new(descriptor.label),
+     })
+   }
+ 
+@@ -183,7 +183,7 @@ impl GPUCommandEncoder {
+       instance: self.instance.clone(),
+       error_handler: self.error_handler.clone(),
+       compute_pass: RefCell::new(compute_pass),
+-      label: descriptor.label,
++      label: RefCell::new(descriptor.label),
+     }
+   }
+ 
+diff --git a/deno_webgpu/compute_pass.rs b/deno_webgpu/compute_pass.rs
+index 50dffae29b..a543c5aabe 100644
+--- a/deno_webgpu/compute_pass.rs
++++ b/deno_webgpu/compute_pass.rs
+@@ -21,7 +21,7 @@ pub struct GPUComputePassEncoder {
+   pub error_handler: super::error::ErrorHandler,
+ 
+   pub compute_pass: RefCell<wgpu_core::command::ComputePass>,
+-  pub label: String,
++  pub label: RefCell<String>,
+ }
+ 
+ impl GarbageCollected for GPUComputePassEncoder {
+@@ -41,12 +41,35 @@ impl GPUComputePassEncoder {
+   #[getter]
+   #[string]
+   fn label(&self) -> String {
+-    self.label.clone()
++    self.label.borrow().clone()
+   }
+   #[setter]
+   #[string]
+-  fn label(&self, #[webidl] _label: String) {
+-    // TODO(@crowlKats): no-op, needs wpgu to implement changing the label
++  fn label(&self, #[webidl] label: String) {
++    *self.label.borrow_mut() = label;
++  }
++
++  #[required(2)]
++  #[undefined]
++  fn set_immediates(
++    &self,
++    #[webidl(options(enforce_range = true))] range_offset: u32,
++    data: v8::Local<v8::Value>,
++    #[webidl(default = 0, options(enforce_range = true))] data_offset: u64,
++    #[webidl(options(enforce_range = true))] data_size: Option<u64>,
++  ) -> Result<(), deno_error::JsErrorBox> {
++    let data =
++      crate::queue::immediate_data_from_source(data, data_offset, data_size)?;
++    let err = self
++      .instance
++      .compute_pass_set_immediates(
++        &mut self.compute_pass.borrow_mut(),
++        range_offset,
++        &data,
++      )
++      .err();
++    self.error_handler.push_error(err);
++    Ok(())
+   }
+ 
+   #[undefined]
+diff --git a/deno_webgpu/compute_pipeline.rs b/deno_webgpu/compute_pipeline.rs
+index bd7a969598..290b0d06a7 100644
+--- a/deno_webgpu/compute_pipeline.rs
++++ b/deno_webgpu/compute_pipeline.rs
+@@ -68,7 +68,7 @@ impl GPUComputePipeline {
+     GPUBindGroupLayout {
+       instance: self.instance.clone(),
+       id,
+-      label: "".to_string(),
++      label: std::cell::RefCell::new(String::new()),
+     }
+   }
+ }
 diff --git a/deno_webgpu/device.rs b/deno_webgpu/device.rs
-index 2e25c97f76..584090480d 100644
+index 2e25c97f76..bca72e107d 100644
 --- a/deno_webgpu/device.rs
 +++ b/deno_webgpu/device.rs
 @@ -58,6 +58,9 @@ pub struct GPUDevice {
@@ -482,6 +727,24 @@ index 2e25c97f76..584090480d 100644
      })
    }
  
+@@ -364,7 +392,7 @@ impl GPUDevice {
+     Ok(GPUBindGroupLayout {
+       instance: self.instance.clone(),
+       id,
+-      label: descriptor.label,
++      label: RefCell::new(descriptor.label),
+     })
+   }
+ 
+@@ -387,7 +415,7 @@ impl GPUDevice {
+     let wgpu_descriptor = wgpu_core::binding_model::PipelineLayoutDescriptor {
+       label: crate::transform_label(descriptor.label.clone()),
+       bind_group_layouts: Cow::Owned(bind_group_layouts),
+-      immediate_size: 0,
++      immediate_size: descriptor.immediate_size,
+     };
+ 
+     let (id, err) = self.instance.device_create_pipeline_layout(
 @@ -479,7 +507,7 @@ impl GPUDevice {
        runtime_checks: wgpu_types::ShaderRuntimeChecks::default(),
      };
@@ -506,6 +769,15 @@ index 2e25c97f76..584090480d 100644
      let compilation_info = make_cppgc_object(scope, compilation_info);
      let compilation_info = v8::Global::new(scope, compilation_info);
      self.error_handler.push_error(err);
+@@ -614,7 +646,7 @@ impl GPUDevice {
+       instance: self.instance.clone(),
+       error_handler: self.error_handler.clone(),
+       id,
+-      label,
++      label: RefCell::new(label),
+       #[cfg(target_vendor = "apple")]
+       weak: std::sync::OnceLock::new(),
+     };
 diff --git a/deno_webgpu/lib.rs b/deno_webgpu/lib.rs
 index f09d633842..ffaa215449 100644
 --- a/deno_webgpu/lib.rs
@@ -518,8 +790,20 @@ index f09d633842..ffaa215449 100644
      })
    }
  
+diff --git a/deno_webgpu/pipeline_layout.rs b/deno_webgpu/pipeline_layout.rs
+index 11890c6e08..c45a310af9 100644
+--- a/deno_webgpu/pipeline_layout.rs
++++ b/deno_webgpu/pipeline_layout.rs
+@@ -60,4 +60,7 @@ pub(crate) struct GPUPipelineLayoutDescriptor {
+ 
+   pub bind_group_layouts:
+     Vec<Nullable<Ptr<super::bind_group_layout::GPUBindGroupLayout>>>,
++
++  #[webidl(default = 0)]
++  pub immediate_size: u32,
+ }
 diff --git a/deno_webgpu/queue.rs b/deno_webgpu/queue.rs
-index dee47927f4..3f12a94d87 100644
+index dee47927f4..eae52dd643 100644
 --- a/deno_webgpu/queue.rs
 +++ b/deno_webgpu/queue.rs
 @@ -7,6 +7,7 @@ use std::time::Duration;
@@ -530,13 +814,101 @@ index dee47927f4..3f12a94d87 100644
  use deno_core::GarbageCollected;
  use deno_core::WebIDL;
  use deno_error::JsErrorBox;
-@@ -20,6 +21,16 @@ use crate::webidl::GPUExtent3D;
+@@ -20,6 +21,104 @@ use crate::webidl::GPUExtent3D;
  use crate::webidl::GPUOrigin3D;
  use crate::Instance;
  
 +fn throw_js_error(scope: &mut v8::HandleScope, error: JsErrorBox) {
 +  let value = deno_core::error::to_v8_error(scope, &error);
 +  scope.throw_exception(value);
++}
++
++pub(crate) fn immediate_data_from_source(
++  buf: v8::Local<v8::Value>,
++  data_offset: u64,
++  data_size: Option<u64>,
++) -> Result<Vec<u8>, JsErrorBox> {
++  let (source, element_size) = if let Ok(view) =
++    v8::Local::<v8::ArrayBufferView>::try_from(buf)
++  {
++    if !view.has_buffer() {
++      return Err(JsErrorBox::new(
++        "DOMExceptionOperationError",
++        "setImmediates data is detached",
++      ));
++    }
++    let element_size = if buf.is_typed_array() {
++      if buf.is_big_int64_array()
++        || buf.is_big_uint64_array()
++        || buf.is_float64_array()
++      {
++        8
++      } else if buf.is_int32_array()
++        || buf.is_uint32_array()
++        || buf.is_float32_array()
++      {
++        4
++      } else if buf.is_int16_array() || buf.is_uint16_array() {
++        2
++      } else {
++        1
++      }
++    } else {
++      1
++    };
++    let mut bytes = vec![0; view.byte_length()];
++    view.copy_contents(&mut bytes);
++    (bytes, element_size)
++  } else if let Ok(array_buffer) = v8::Local::<v8::ArrayBuffer>::try_from(buf) {
++    if array_buffer.was_detached() {
++      return Err(JsErrorBox::new(
++        "DOMExceptionOperationError",
++        "setImmediates data is detached",
++      ));
++    }
++    let mut bytes = vec![0; array_buffer.byte_length()];
++    if let Some(data) = array_buffer.data() {
++      unsafe {
++        std::ptr::copy_nonoverlapping(
++          data.as_ptr().cast::<u8>(),
++          bytes.as_mut_ptr(),
++          bytes.len(),
++        );
++      }
++    }
++    (bytes, 1)
++  } else {
++    return Err(JsErrorBox::type_error(
++      "setImmediates data must be an ArrayBuffer or ArrayBufferView",
++    ));
++  };
++
++  let data_offset = usize::try_from(data_offset)
++    .ok()
++    .and_then(|offset| offset.checked_mul(element_size))
++    .filter(|offset| *offset <= source.len())
++    .ok_or_else(|| {
++      JsErrorBox::new(
++        "DOMExceptionOperationError",
++        "setImmediates dataOffset is out of range",
++      )
++    })?;
++  let end = match data_size {
++    Some(size) => usize::try_from(size)
++      .ok()
++      .and_then(|size| size.checked_mul(element_size))
++      .and_then(|size| data_offset.checked_add(size)),
++    None => Some(source.len()),
++  }
++  .filter(|end| *end <= source.len())
++  .ok_or_else(|| {
++    JsErrorBox::new(
++      "DOMExceptionOperationError",
++      "setImmediates dataSize is out of range",
++    )
++  })?;
++
++  Ok(source[data_offset..end].to_vec())
 +}
 +
 +fn undefined_value(scope: &mut v8::HandleScope) -> v8::Global<v8::Value> {
@@ -547,7 +919,7 @@ index dee47927f4..3f12a94d87 100644
  pub struct GPUQueue {
    pub instance: Instance,
    pub error_handler: super::error::ErrorHandler,
-@@ -87,9 +98,14 @@ impl GPUQueue {
+@@ -87,9 +186,14 @@ impl GPUQueue {
    #[async_method]
    async fn on_submitted_work_done(&self) -> Result<(), JsErrorBox> {
      let (sender, receiver) = oneshot::channel::<()>();
@@ -563,7 +935,7 @@ index dee47927f4..3f12a94d87 100644
      });
  
      self
-@@ -98,13 +114,21 @@ impl GPUQueue {
+@@ -98,13 +202,21 @@ impl GPUQueue {
  
      let done = Rc::new(RefCell::new(false));
      let done_ = done.clone();
@@ -589,7 +961,7 @@ index dee47927f4..3f12a94d87 100644
          }
          tokio::time::sleep(Duration::from_millis(10)).await;
        }
-@@ -120,34 +144,149 @@ impl GPUQueue {
+@@ -120,34 +232,149 @@ impl GPUQueue {
        Ok::<(), JsErrorBox>(())
      };
  
@@ -748,10 +1120,52 @@ index dee47927f4..3f12a94d87 100644
  
    #[required(4)]
 diff --git a/deno_webgpu/render_bundle.rs b/deno_webgpu/render_bundle.rs
-index 964d72413f..64d31aee34 100644
+index 964d72413f..0c9ad899c2 100644
 --- a/deno_webgpu/render_bundle.rs
 +++ b/deno_webgpu/render_bundle.rs
-@@ -275,7 +275,7 @@ impl GPURenderBundleEncoder {
+@@ -63,6 +63,41 @@ impl GPURenderBundleEncoder {
+     // TODO(@crowlKats): no-op, needs wpgu to implement changing the label
+   }
+ 
++  #[required(2)]
++  #[undefined]
++  fn set_immediates(
++    &self,
++    #[webidl(options(enforce_range = true))] range_offset: u32,
++    data: v8::Local<v8::Value>,
++    #[webidl(default = 0, options(enforce_range = true))] data_offset: u64,
++    #[webidl(options(enforce_range = true))] data_size: Option<u64>,
++  ) -> Result<(), JsErrorBox> {
++    let data =
++      crate::queue::immediate_data_from_source(data, data_offset, data_size)?;
++    let size_bytes = u32::try_from(data.len())
++      .map_err(|_| JsErrorBox::generic("setImmediates data is too large"))?;
++    let mut encoder = self.encoder.borrow_mut();
++    let encoder = encoder.as_mut().ok_or_else(|| {
++      JsErrorBox::generic("Encoder has already been finished")
++    })?;
++    if range_offset & (wgpu_types::IMMEDIATE_DATA_ALIGNMENT - 1) != 0
++      || size_bytes & (wgpu_types::IMMEDIATE_DATA_ALIGNMENT - 1) != 0
++    {
++      return Err(JsErrorBox::generic(
++        "setImmediates offset and data size must be aligned to 4 bytes",
++      ));
++    }
++    unsafe {
++      wgpu_core::command::bundle_ffi::wgpu_render_bundle_set_immediates(
++        encoder,
++        range_offset,
++        size_bytes,
++        data.as_ptr(),
++      );
++    }
++    Ok(())
++  }
++
+   #[cppgc]
+   fn finish(
+     &self,
+@@ -275,7 +310,7 @@ impl GPURenderBundleEncoder {
    fn set_vertex_buffer(
      &self,
      #[webidl(options(enforce_range = true))] slot: u32,
@@ -760,7 +1174,7 @@ index 964d72413f..64d31aee34 100644
      #[webidl(default = 0, options(enforce_range = true))] offset: u64,
      #[webidl(options(enforce_range = true))] size: Option<u64>,
    ) -> Result<(), JsErrorBox> {
-@@ -287,7 +287,7 @@ impl GPURenderBundleEncoder {
+@@ -287,7 +322,7 @@ impl GPURenderBundleEncoder {
      wgpu_core::command::bundle_ffi::wgpu_render_bundle_set_vertex_buffer(
        encoder,
        slot,
@@ -770,10 +1184,66 @@ index 964d72413f..64d31aee34 100644
        size.and_then(NonZeroU64::new),
      );
 diff --git a/deno_webgpu/render_pass.rs b/deno_webgpu/render_pass.rs
-index 31e75e5898..3728992dcd 100644
+index 31e75e5898..17657527e3 100644
 --- a/deno_webgpu/render_pass.rs
 +++ b/deno_webgpu/render_pass.rs
-@@ -347,7 +347,7 @@ impl GPURenderPassEncoder {
+@@ -17,6 +17,7 @@ use deno_core::webidl::WebIdlConverter;
+ use deno_core::webidl::WebIdlError;
+ use deno_core::GarbageCollected;
+ use deno_core::WebIDL;
++use deno_error::JsErrorBox;
+ 
+ use crate::buffer::GPUBuffer;
+ use crate::error::GPUGenericError;
+@@ -31,7 +32,7 @@ pub struct GPURenderPassEncoder {
+   pub error_handler: super::error::ErrorHandler,
+ 
+   pub render_pass: RefCell<wgpu_core::command::RenderPass>,
+-  pub label: String,
++  pub label: RefCell<String>,
+ }
+ 
+ impl GarbageCollected for GPURenderPassEncoder {
+@@ -51,12 +52,35 @@ impl GPURenderPassEncoder {
+   #[getter]
+   #[string]
+   fn label(&self) -> String {
+-    self.label.clone()
++    self.label.borrow().clone()
+   }
+   #[setter]
+   #[string]
+-  fn label(&self, #[webidl] _label: String) {
+-    // TODO(@crowlKats): no-op, needs wpgu to implement changing the label
++  fn label(&self, #[webidl] label: String) {
++    *self.label.borrow_mut() = label;
++  }
++
++  #[required(2)]
++  #[undefined]
++  fn set_immediates(
++    &self,
++    #[webidl(options(enforce_range = true))] range_offset: u32,
++    data: v8::Local<v8::Value>,
++    #[webidl(default = 0, options(enforce_range = true))] data_offset: u64,
++    #[webidl(options(enforce_range = true))] data_size: Option<u64>,
++  ) -> Result<(), JsErrorBox> {
++    let data =
++      crate::queue::immediate_data_from_source(data, data_offset, data_size)?;
++    let err = self
++      .instance
++      .render_pass_set_immediates(
++        &mut self.render_pass.borrow_mut(),
++        range_offset,
++        &data,
++      )
++      .err();
++    self.error_handler.push_error(err);
++    Ok(())
+   }
+ 
+   #[required(6)]
+@@ -347,7 +371,7 @@ impl GPURenderPassEncoder {
    fn set_vertex_buffer(
      &self,
      #[webidl(options(enforce_range = true))] slot: u32,
@@ -782,7 +1252,7 @@ index 31e75e5898..3728992dcd 100644
      #[webidl(default = 0, options(enforce_range = true))] offset: u64,
      #[webidl(options(enforce_range = true))] size: Option<u64>,
    ) {
-@@ -356,7 +356,7 @@ impl GPURenderPassEncoder {
+@@ -356,7 +380,7 @@ impl GPURenderPassEncoder {
        .render_pass_set_vertex_buffer(
          &mut self.render_pass.borrow_mut(),
          slot,
@@ -792,9 +1262,18 @@ index 31e75e5898..3728992dcd 100644
          size.and_then(NonZeroU64::new),
        )
 diff --git a/deno_webgpu/render_pipeline.rs b/deno_webgpu/render_pipeline.rs
-index 613f795b03..658cb13611 100644
+index 613f795b03..366c9632ff 100644
 --- a/deno_webgpu/render_pipeline.rs
 +++ b/deno_webgpu/render_pipeline.rs
+@@ -72,7 +72,7 @@ impl GPURenderPipeline {
+     GPUBindGroupLayout {
+       instance: self.instance.clone(),
+       id,
+-      label: "".to_string(),
++      label: std::cell::RefCell::new(String::new()),
+     }
+   }
+ }
 @@ -510,6 +510,8 @@ pub(crate) enum GPUVertexFormat {
    Unorm1010102,
    #[webidl(rename = "unorm8x4-bgra")]
@@ -813,10 +1292,10 @@ index 613f795b03..658cb13611 100644
    }
  }
 diff --git a/deno_webgpu/shader.rs b/deno_webgpu/shader.rs
-index 49a81a83c9..2206beeb11 100644
+index 49a81a83c9..9e78feab95 100644
 --- a/deno_webgpu/shader.rs
 +++ b/deno_webgpu/shader.rs
-@@ -170,6 +170,29 @@ impl GPUCompilationMessage {
+@@ -170,6 +170,30 @@ impl GPUCompilationMessage {
        },
      }
    }
@@ -828,7 +1307,8 @@ index 49a81a83c9..2206beeb11 100644
 +    let loc = diagnostic.span.location(source);
 +    let len_utf16 = |s: &str| s.chars().map(|c| c.len_utf16() as u64).sum();
 +    let start = loc.offset as usize;
-+    let line_start = source[0..start].rfind('\n').map(|pos| pos + 1).unwrap_or(0);
++    let line_start =
++      source[0..start].rfind('\n').map(|pos| pos + 1).unwrap_or(0);
 +    Self {
 +      message: diagnostic.message.clone(),
 +      r#type: match diagnostic.severity {
@@ -846,7 +1326,7 @@ index 49a81a83c9..2206beeb11 100644
  }
  
  pub struct GPUCompilationInfo {
-@@ -197,13 +220,27 @@ impl GPUCompilationInfo {
+@@ -197,13 +221,27 @@ impl GPUCompilationInfo {
      messages: impl ExactSizeIterator<
        Item = &'args pipeline::CreateShaderModuleError,
      >,
@@ -875,6 +1355,34 @@ index 49a81a83c9..2206beeb11 100644
      }
  
      let object: v8::Local<v8::Object> = array.into();
+diff --git a/deno_webgpu/webidl.rs b/deno_webgpu/webidl.rs
+index 9c17e03517..e3e6aa3ad8 100644
+--- a/deno_webgpu/webidl.rs
++++ b/deno_webgpu/webidl.rs
+@@ -425,14 +425,15 @@ impl<'a> WebIdlConverter<'a> for GPUTextureUsageFlags {
+       },
+     )?;
+ 
+-    let flags =
+-      wgpu_types::TextureUsages::from_bits(flags_value).ok_or_else(|| {
+-        WebIdlError::other(
+-          prefix,
+-          context,
+-          JsErrorBox::type_error("usage is not valid"),
+-        )
+-      })?;
++    // WebGPU's TRANSIENT_ATTACHMENT bit is translated to wgpu's native-only
++    // TRANSIENT bit. Preserve other unknown bits so validation can report
++    // them through the device error scope instead of throwing a TypeError.
++    const TRANSIENT_ATTACHMENT: u32 = 1 << 5;
++    let mut native_flags = flags_value & !TRANSIENT_ATTACHMENT;
++    if flags_value & TRANSIENT_ATTACHMENT != 0 {
++      native_flags |= wgpu_types::TextureUsages::TRANSIENT.bits();
++    }
++    let flags = wgpu_types::TextureUsages::from_bits_retain(native_flags);
+ 
+     Ok(GPUTextureUsageFlags(flags))
+   }
 diff --git a/naga/src/back/dot/mod.rs b/naga/src/back/dot/mod.rs
 index 9c617a3b1e..37ee609999 100644
 --- a/naga/src/back/dot/mod.rs
@@ -956,7 +1464,7 @@ index b9cd1245ec..cee8d9e73b 100644
          for arg in self.entry_point.function.arguments.iter() {
              self.varying_required_features(arg.binding.as_ref(), arg.ty);
 diff --git a/naga/src/back/glsl/writer.rs b/naga/src/back/glsl/writer.rs
-index 7232605ffb..df767a2fee 100644
+index 7232605ffb..345761435d 100644
 --- a/naga/src/back/glsl/writer.rs
 +++ b/naga/src/back/glsl/writer.rs
 @@ -182,15 +182,7 @@ impl<'a, W: Write> Writer<'a, W> {
@@ -976,15 +1484,17 @@ index 7232605ffb..df767a2fee 100644
                  }
              } else {
                  log::warn!(
-@@ -199,6 +191,20 @@ impl<'a, W: Write> Writer<'a, W> {
+@@ -199,6 +191,22 @@ impl<'a, W: Write> Writer<'a, W> {
                  );
              }
          }
 +        if let Some(conservative) = self.entry_point.frag_depth_mode.or_else(|| {
-+            self.entry_point.early_depth_test.and_then(|early| match early {
-+                crate::EarlyDepthTest::Allow { conservative } => Some(conservative),
-+                crate::EarlyDepthTest::Force => None,
-+            })
++            self.entry_point
++                .early_depth_test
++                .and_then(|early| match early {
++                    crate::EarlyDepthTest::Allow { conservative } => Some(conservative),
++                    crate::EarlyDepthTest::Force => None,
++                })
 +        }) {
 +            use crate::ConservativeDepth as Cd;
 +            let depth = match conservative {
@@ -997,7 +1507,7 @@ index 7232605ffb..df767a2fee 100644
  
          if self.entry_point.stage == ShaderStage::Vertex && self.options.version.is_webgl() {
              if let Some(multiview) = self.multiview.as_ref() {
-@@ -525,6 +531,11 @@ impl<'a, W: Write> Writer<'a, W> {
+@@ -525,6 +533,11 @@ impl<'a, W: Write> Writer<'a, W> {
              // Here we only write the size of the array i.e. `[size]`
              // Base `type` and `name` should be written outside
              TypeInner::Array { base, size, .. } => self.write_array_size(base, size)?,
@@ -1009,7 +1519,7 @@ index 7232605ffb..df767a2fee 100644
              // Write all variants instead of `_` so that if new variants are added a
              // no exhaustiveness error is thrown
              TypeInner::Pointer { .. }
-@@ -1646,7 +1657,10 @@ impl<'a, W: Write> Writer<'a, W> {
+@@ -1646,7 +1659,10 @@ impl<'a, W: Write> Writer<'a, W> {
              // Blocks are simple we just need to write the block statements between braces
              // We could also just print the statements but this is more readable and maps more
              // closely to the IR
@@ -1021,7 +1531,7 @@ index 7232605ffb..df767a2fee 100644
                  write!(self.out, "{level}")?;
                  writeln!(self.out, "{{")?;
                  for sta in block.iter() {
-@@ -3774,6 +3788,17 @@ impl<'a, W: Write> Writer<'a, W> {
+@@ -3774,6 +3790,17 @@ impl<'a, W: Write> Writer<'a, W> {
                      }
                  }
              }
@@ -1039,7 +1549,7 @@ index 7232605ffb..df767a2fee 100644
              // These expressions never show up in `Emit`.
              Expression::CallResult(_)
              | Expression::AtomicResult { .. }
-@@ -3787,6 +3812,13 @@ impl<'a, W: Write> Writer<'a, W> {
+@@ -3787,6 +3814,13 @@ impl<'a, W: Write> Writer<'a, W> {
                  self.write_expr(expr, ctx)?;
                  write!(self.out, ".length())")?
              }
@@ -1053,7 +1563,7 @@ index 7232605ffb..df767a2fee 100644
              // not supported yet
              Expression::RayQueryGetIntersection { .. }
              | Expression::RayQueryVertexPositions { .. }
-@@ -4593,3 +4625,49 @@ impl<'a, W: Write> Writer<'a, W> {
+@@ -4593,3 +4627,49 @@ impl<'a, W: Write> Writer<'a, W> {
          }
      }
  }
@@ -1828,7 +2338,7 @@ index 3eaa14e69f..14a4e9b1ae 100644
      const fn to_msl(self) -> &'static str {
          match self {
 diff --git a/naga/src/back/pipeline_constants.rs b/naga/src/back/pipeline_constants.rs
-index 6e86ee360e..4870592da3 100644
+index 6e86ee360e..eb55011025 100644
 --- a/naga/src/back/pipeline_constants.rs
 +++ b/naga/src/back/pipeline_constants.rs
 @@ -5,7 +5,7 @@ use alloc::{
@@ -2029,7 +2539,7 @@ index 6e86ee360e..4870592da3 100644
  fn revalidate(
      module: Module,
  ) -> Result<(Cow<'static, Module>, Cow<'static, ModuleInfo>), PipelineConstantError> {
-@@ -418,6 +586,48 @@ fn process_function(
+@@ -418,6 +586,52 @@ fn process_function(
      layouter: &mut crate::proc::Layouter,
      function: &mut Function,
  ) -> Result<(), ConstantEvaluatorError> {
@@ -2072,13 +2582,17 @@ index 6e86ee360e..4870592da3 100644
 +    let runtime_expressions: HashSet<_> = function
 +        .expressions
 +        .iter()
-+        .filter_map(|(handle, _)| original_expression_kinds.is_runtime(handle).then_some(handle))
++        .filter_map(|(handle, _)| {
++            original_expression_kinds
++                .is_runtime(handle)
++                .then_some(handle)
++        })
 +        .collect();
 +
      // A map from original local expression handles to
      // handles in the new, local expression arena.
      let mut adjusted_local_expressions = HandleVec::with_capacity(function.expressions.len());
-@@ -447,11 +657,26 @@ fn process_function(
+@@ -447,11 +661,26 @@ fn process_function(
      );
  
      for (old_h, mut expr, span) in expressions.drain() {
@@ -2106,7 +2620,7 @@ index 6e86ee360e..4870592da3 100644
          adjusted_local_expressions.insert(old_h, h);
      }
  
-@@ -470,14 +695,203 @@ fn process_function(
+@@ -470,14 +699,203 @@ fn process_function(
      // rebuild it from scratch.
      let named_expressions = mem::take(&mut function.named_expressions);
      for (expr_h, name) in named_expressions {
@@ -2313,7 +2827,7 @@ index 6e86ee360e..4870592da3 100644
  /// Replace every expression handle in `expr` with its counterpart
  /// given by `new_pos`.
  fn adjust_expr(new_pos: &HandleVec<Expression, Handle<Expression>>, expr: &mut Expression) {
-@@ -656,9 +1070,31 @@ fn adjust_expr(new_pos: &HandleVec<Expression, Handle<Expression>>, expr: &mut E
+@@ -656,9 +1074,31 @@ fn adjust_expr(new_pos: &HandleVec<Expression, Handle<Expression>>, expr: &mut E
          } => {
              adjust(expr);
          }
@@ -2345,7 +2859,7 @@ index 6e86ee360e..4870592da3 100644
          Expression::RayQueryGetIntersection {
              ref mut query,
              committed: _,
-@@ -728,6 +1164,10 @@ fn adjust_stmt(new_pos: &HandleVec<Expression, Handle<Expression>>, stmt: &mut S
+@@ -728,6 +1168,10 @@ fn adjust_stmt(new_pos: &HandleVec<Expression, Handle<Expression>>, stmt: &mut S
          Statement::Block(ref mut block) => {
              adjust_block(new_pos, block);
          }
@@ -2356,7 +2870,7 @@ index 6e86ee360e..4870592da3 100644
          Statement::If {
              ref mut condition,
              ref mut accept,
-@@ -946,13 +1386,22 @@ fn adjust_stmt(new_pos: &HandleVec<Expression, Handle<Expression>>, stmt: &mut S
+@@ -946,13 +1390,22 @@ fn adjust_stmt(new_pos: &HandleVec<Expression, Handle<Expression>>, stmt: &mut S
  /// [`needs_pre_emit`]: Expression::needs_pre_emit
  /// [`Override`]: Expression::Override
  fn filter_emits_in_block(block: &mut Block, expressions: &Arena<Expression>) {
@@ -2380,7 +2894,7 @@ index 6e86ee360e..4870592da3 100644
                          if let Some((first, last)) = current {
                              block.push(Statement::Emit(Range::new_from_bounds(first, last)), span);
                          }
-@@ -972,6 +1421,19 @@ fn filter_emits_in_block(block: &mut Block, expressions: &Arena<Expression>) {
+@@ -972,6 +1425,19 @@ fn filter_emits_in_block(block: &mut Block, expressions: &Arena<Expression>) {
                  filter_emits_in_block(&mut child, expressions);
                  block.push(Statement::Block(child), span);
              }
@@ -7695,7 +8209,7 @@ index df115a83fd..6f598e98ad 100644
      /// Operations which have been wrapped in a helper function. The value is
      /// the ID of the function, which should be called instead of emitting code
 diff --git a/naga/src/back/spv/writer.rs b/naga/src/back/spv/writer.rs
-index 5fc74350ca..29899f5717 100644
+index 5fc74350ca..e8ca6ba71e 100644
 --- a/naga/src/back/spv/writer.rs
 +++ b/naga/src/back/spv/writer.rs
 @@ -99,6 +99,7 @@ impl Writer {
@@ -8175,7 +8689,7 @@ index 5fc74350ca..29899f5717 100644
              debug_info,
          )?;
  
-@@ -1774,7 +2110,24 @@ impl Writer {
+@@ -1774,7 +2110,25 @@ impl Writer {
                              )?,
                          }
                      }
@@ -8183,10 +8697,11 @@ index 5fc74350ca..29899f5717 100644
 +                    None => {
 +                        if let Some(conservative) = entry_point.frag_depth_mode {
 +                            match conservative {
-+                                crate::ConservativeDepth::GreaterEqual => self.write_execution_mode(
-+                                    function_id,
-+                                    spirv::ExecutionMode::DepthGreater,
-+                                )?,
++                                crate::ConservativeDepth::GreaterEqual => self
++                                    .write_execution_mode(
++                                        function_id,
++                                        spirv::ExecutionMode::DepthGreater,
++                                    )?,
 +                                crate::ConservativeDepth::LessEqual => self.write_execution_mode(
 +                                    function_id,
 +                                    spirv::ExecutionMode::DepthLess,
@@ -8201,7 +8716,7 @@ index 5fc74350ca..29899f5717 100644
                  }
                  if let Some(ref result) = entry_point.function.result {
                      if contains_builtin(
-@@ -2130,6 +2483,22 @@ impl Writer {
+@@ -2130,6 +2484,22 @@ impl Writer {
                          }
                      }
                  }
@@ -8224,7 +8739,7 @@ index 5fc74350ca..29899f5717 100644
                  crate::TypeInner::Struct {
                      ref members,
                      span: _,
-@@ -3139,6 +3508,9 @@ impl Writer {
+@@ -3139,6 +3509,9 @@ impl Writer {
                      Bi::WorkGroupId => BuiltIn::WorkgroupId,
                      Bi::WorkGroupSize => BuiltIn::WorkgroupSize,
                      Bi::NumWorkGroups => BuiltIn::NumWorkgroups,
@@ -8234,7 +8749,7 @@ index 5fc74350ca..29899f5717 100644
                      // Subgroup
                      Bi::NumSubgroups => {
                          self.require_any(
-@@ -3355,9 +3727,26 @@ impl Writer {
+@@ -3355,9 +3728,26 @@ impl Writer {
          let init_word = global_variable
              .init
              .map(|constant| self.constant_ids[constant]);
@@ -8264,7 +8779,7 @@ index 5fc74350ca..29899f5717 100644
  
          // generate the wrapping structure if needed
          let pointer_type_id = if global_needs_wrapper(ir_module, global_variable) {
-@@ -3626,7 +4015,14 @@ impl Writer {
+@@ -3626,7 +4016,14 @@ impl Writer {
          }
  
          // write all types
@@ -8280,7 +8795,7 @@ index 5fc74350ca..29899f5717 100644
              self.write_type_declaration_arena(ir_module, handle)?;
          }
  
-@@ -3698,7 +4094,19 @@ impl Writer {
+@@ -3698,7 +4095,19 @@ impl Writer {
                      continue;
                  }
              }
@@ -8301,7 +8816,7 @@ index 5fc74350ca..29899f5717 100644
              self.lookup_function.insert(handle, id);
          }
  
-@@ -3767,6 +4175,117 @@ impl Writer {
+@@ -3767,6 +4176,117 @@ impl Writer {
      ) -> Result<(), Error> {
          self.reset();
  
@@ -8419,7 +8934,7 @@ index 5fc74350ca..29899f5717 100644
          // Try to find the entry point and corresponding index
          let ep_index = match pipeline_options {
              Some(po) => {
-@@ -3846,3 +4365,58 @@ fn test_write_physical_layout() {
+@@ -3846,3 +4366,58 @@ fn test_write_physical_layout() {
      writer.write_physical_layout();
      assert_eq!(writer.physical_layout.bound, 3);
  }
@@ -8699,7 +9214,7 @@ index 021401d00e..4bd74cb8c6 100644
                  ref mut query,
                  committed: _,
 diff --git a/naga/src/compact/functions.rs b/naga/src/compact/functions.rs
-index 21d6a95ae0..a961c6061a 100644
+index 21d6a95ae0..4ae9f2d4ff 100644
 --- a/naga/src/compact/functions.rs
 +++ b/naga/src/compact/functions.rs
 @@ -3,6 +3,8 @@ use super::{FunctionMap, ModuleMap};
@@ -8711,11 +9226,14 @@ index 21d6a95ae0..a961c6061a 100644
      pub constants: &'a crate::Arena<crate::Constant>,
      pub overrides: &'a crate::Arena<crate::Override>,
  
-@@ -19,6 +21,50 @@ pub struct FunctionTracer<'a> {
+@@ -19,6 +21,54 @@ pub struct FunctionTracer<'a> {
  }
  
  impl FunctionTracer<'_> {
-+    pub fn expression_points_to_atomic(&self, expression: crate::Handle<crate::Expression>) -> bool {
++    pub fn expression_points_to_atomic(
++        &self,
++        expression: crate::Handle<crate::Expression>,
++    ) -> bool {
 +        self.expression_pointee_type(expression)
 +            .is_some_and(|ty| matches!(self.types[ty].inner, crate::TypeInner::Atomic(_)))
 +    }
@@ -8728,14 +9246,15 @@ index 21d6a95ae0..a961c6061a 100644
 +
 +        match self.function.expressions[expression] {
 +            Ex::GlobalVariable(global) => Some(self.global_variables[global].ty),
-+            Ex::FunctionArgument(index) => self
-+                .function
-+                .arguments
-+                .get(index as usize)
-+                .and_then(|argument| match self.types[argument.ty].inner {
-+                    crate::TypeInner::Pointer { base, .. } => Some(base),
-+                    _ => None,
-+                }),
++            Ex::FunctionArgument(index) => {
++                self.function
++                    .arguments
++                    .get(index as usize)
++                    .and_then(|argument| match self.types[argument.ty].inner {
++                        crate::TypeInner::Pointer { base, .. } => Some(base),
++                        _ => None,
++                    })
++            }
 +            Ex::Access { base, .. } => {
 +                let base_ty = self.expression_pointee_type(base)?;
 +                match self.types[base_ty].inner {
@@ -9088,409 +9607,6 @@ index ec7de54092..e7a6b9827c 100644
              Error::ConstantEvaluatorError(ref e, span) => ParseError {
                  message: e.to_string(),
                  labels: vec![(span, "see msg".into())],
-diff --git a/naga/src/front/wgsl/lower/behavior.rs b/naga/src/front/wgsl/lower/behavior.rs
-new file mode 100644
-index 0000000000..7d5ab07eee
---- /dev/null
-+++ b/naga/src/front/wgsl/lower/behavior.rs
-@@ -0,0 +1,397 @@
-+//! WGSL statement behavior analysis (WGSL §9.7).
-+
-+use alloc::vec;
-+use alloc::vec::Vec;
-+
-+use crate::{ir, Span};
-+use crate::front::wgsl::parse::ast;
-+use crate::Arena;
-+
-+use crate::front::wgsl::error::Error;
-+
-+const NEXT: u8 = 1 << 0;
-+const BREAK: u8 = 1 << 1;
-+const CONTINUE: u8 = 1 << 2;
-+const RETURN: u8 = 1 << 3;
-+
-+fn sequence(first: u8, second: impl FnOnce() -> u8) -> u8 {
-+    if first & NEXT == 0 {
-+        first
-+    } else {
-+        (first & !NEXT) | second()
-+    }
-+}
-+
-+fn block_behavior(block: &ir::Block, functions: &[u8]) -> u8 {
-+    let mut behavior = NEXT;
-+    for statement in block {
-+        behavior = sequence(behavior, || statement_behavior(statement, functions));
-+    }
-+    behavior
-+}
-+
-+fn statement_behavior(statement: &ir::Statement, functions: &[u8]) -> u8 {
-+    use ir::Statement as S;
-+    match statement {
-+        S::Block(block) | S::DiagnosticFilterBlock { block, .. } => {
-+            block_behavior(block, functions)
-+        }
-+        S::If { accept, reject, .. } => {
-+            block_behavior(accept, functions) | block_behavior(reject, functions)
-+        }
-+        S::Switch { cases, .. } => {
-+            let mut behavior = 0;
-+            for case in cases {
-+                behavior |= block_behavior(&case.body, functions);
-+            }
-+            if behavior & BREAK != 0 {
-+                behavior = (behavior & !BREAK) | NEXT;
-+            }
-+            behavior
-+        }
-+        S::Loop { body, continuing, break_if } => {
-+            let body_behavior = block_behavior(body, functions);
-+            if body_behavior == RETURN {
-+                return RETURN;
-+            }
-+            let mut behavior = body_behavior | block_behavior(continuing, functions);
-+            if break_if.is_some() || behavior & BREAK != 0 {
-+                behavior = (behavior & !(BREAK | CONTINUE)) | NEXT;
-+            } else {
-+                behavior &= !(NEXT | CONTINUE | BREAK);
-+            }
-+            behavior
-+        }
-+        S::Break => BREAK,
-+        S::Continue => CONTINUE,
-+        S::Return { .. } => RETURN,
-+        // WGSL discard has {Next} behavior.
-+        S::Kill => NEXT,
-+        S::Call { function, .. } => functions.get(function.index()).copied().unwrap_or(NEXT),
-+        _ => NEXT,
-+    }
-+}
-+
-+fn validate_loop_continuing(block: &ir::Block, functions: &[u8], error: &mut Option<Span>) {
-+    use ir::Statement as S;
-+    for (statement, span) in block.span_iter() {
-+        match statement {
-+            S::Loop { body, continuing, .. } => {
-+                validate_loop_continuing(body, functions, error);
-+                validate_loop_continuing(continuing, functions, error);
-+                let behavior = block_behavior(continuing, functions);
-+                if behavior & (CONTINUE | RETURN) != 0 {
-+                    *error = Some(*span);
-+                }
-+            }
-+            S::Block(nested) | S::DiagnosticFilterBlock { block: nested, .. } => {
-+                validate_loop_continuing(nested, functions, error)
-+            }
-+            S::If { accept, reject, .. } => {
-+                validate_loop_continuing(accept, functions, error);
-+                validate_loop_continuing(reject, functions, error);
-+            }
-+            S::Switch { cases, .. } => {
-+                for case in cases {
-+                    validate_loop_continuing(&case.body, functions, error);
-+                }
-+            }
-+            _ => {}
-+        }
-+    }
-+}
-+
-+fn find_empty_statement_behavior(block: &ir::Block, functions: &[u8]) -> Option<Span> {
-+    use ir::Statement as S;
-+
-+    for (statement, span) in block.span_iter() {
-+        if statement_behavior(statement, functions) == 0 {
-+            return Some(*span);
-+        }
-+
-+        let nested = match statement {
-+            S::Block(block) | S::DiagnosticFilterBlock { block, .. } => {
-+                find_empty_statement_behavior(block, functions)
-+            }
-+            S::If { accept, reject, .. } => find_empty_statement_behavior(accept, functions)
-+                .or_else(|| find_empty_statement_behavior(reject, functions)),
-+            S::Switch { cases, .. } => cases
-+                .iter()
-+                .find_map(|case| find_empty_statement_behavior(&case.body, functions)),
-+            S::Loop { body, continuing, .. } => {
-+                find_empty_statement_behavior(body, functions)
-+                    .or_else(|| find_empty_statement_behavior(continuing, functions))
-+            }
-+            _ => None,
-+        };
-+        if nested.is_some() {
-+            return nested;
-+        }
-+    }
-+    None
-+}
-+
-+fn collect_expression_locals(
-+    handle: crate::Handle<ast::Expression<'_>>,
-+    expressions: &Arena<ast::Expression<'_>>,
-+    locals: &mut Vec<crate::Handle<ast::Local>>,
-+) {
-+    use ast::{Expression as E, IdentExpr};
-+    match &expressions[handle] {
-+        E::Ident(ident) => {
-+            if let IdentExpr::Local(local) = ident.ident {
-+                locals.push(local);
-+            }
-+            for arg in &ident.template_list {
-+                collect_expression_locals(*arg, expressions, locals);
-+            }
-+        }
-+        E::Unary { expr, .. } | E::AddrOf(expr) | E::Deref(expr) | E::Parenthesized(expr) => {
-+            collect_expression_locals(*expr, expressions, locals)
-+        }
-+        E::Binary { left, right, .. } | E::Index { base: left, index: right } => {
-+            collect_expression_locals(*left, expressions, locals);
-+            collect_expression_locals(*right, expressions, locals);
-+        }
-+        E::Call(call) => {
-+            for arg in &call.function.template_list {
-+                collect_expression_locals(*arg, expressions, locals);
-+            }
-+            for arg in &call.arguments {
-+                collect_expression_locals(*arg, expressions, locals);
-+            }
-+        }
-+        E::Member { base, .. } => collect_expression_locals(*base, expressions, locals),
-+        E::Literal(_) => {}
-+    }
-+}
-+
-+fn collect_statement_expression_locals(
-+    statement: &ast::Statement<'_>,
-+    expressions: &Arena<ast::Expression<'_>>,
-+    locals: &mut Vec<crate::Handle<ast::Local>>,
-+) {
-+    use ast::StatementKind as S;
-+    match &statement.kind {
-+        S::LocalDecl(decl) => {
-+            let init = match decl {
-+                ast::LocalDecl::Var(v) => v.init,
-+                ast::LocalDecl::Let(v) => Some(v.init),
-+                ast::LocalDecl::Const(v) => Some(v.init),
-+            };
-+            if let Some(init) = init {
-+                collect_expression_locals(init, expressions, locals);
-+            }
-+        }
-+        S::Block(block) => collect_block_expression_locals(block, expressions, locals),
-+        S::If { condition, accept, reject } => {
-+            collect_expression_locals(*condition, expressions, locals);
-+            collect_block_expression_locals(accept, expressions, locals);
-+            collect_block_expression_locals(reject, expressions, locals);
-+        }
-+        S::Switch { selector, cases, .. } => {
-+            collect_expression_locals(*selector, expressions, locals);
-+            for case in cases {
-+                if let ast::SwitchValue::Expr(expr) = case.value {
-+                    collect_expression_locals(expr, expressions, locals);
-+                }
-+                collect_block_expression_locals(&case.body, expressions, locals);
-+            }
-+        }
-+        S::Loop { body, continuing, break_if } => {
-+            collect_block_expression_locals(body, expressions, locals);
-+            collect_block_expression_locals(continuing, expressions, locals);
-+            if let Some(expr) = break_if {
-+                collect_expression_locals(*expr, expressions, locals);
-+            }
-+        }
-+        S::Return { value: Some(expr) } | S::Phony(expr) | S::ConstAssert(expr) => {
-+            collect_expression_locals(*expr, expressions, locals)
-+        }
-+        S::Call(call) => {
-+            for expr in &call.arguments {
-+                collect_expression_locals(*expr, expressions, locals);
-+            }
-+        }
-+        S::Assign { target, value, .. } => {
-+            collect_expression_locals(*target, expressions, locals);
-+            collect_expression_locals(*value, expressions, locals);
-+        }
-+        S::Increment(expr) | S::Decrement(expr) => {
-+            collect_expression_locals(*expr, expressions, locals)
-+        }
-+        _ => {}
-+    }
-+}
-+
-+fn collect_block_expression_locals(
-+    block: &ast::Block<'_>,
-+    expressions: &Arena<ast::Expression<'_>>,
-+    locals: &mut Vec<crate::Handle<ast::Local>>,
-+) {
-+    for statement in &block.stmts {
-+        collect_statement_expression_locals(statement, expressions, locals);
-+    }
-+}
-+
-+fn collect_declarations_and_continues(
-+    block: &ast::Block<'_>,
-+    declarations: &mut Vec<(usize, crate::Handle<ast::Local>)>,
-+    continues: &mut Vec<(usize, Span)>,
-+) {
-+    use ast::StatementKind as S;
-+    for statement in &block.stmts {
-+        let offset = statement.span.to_range().map_or(0, |range| range.start);
-+        match &statement.kind {
-+            S::LocalDecl(decl) => {
-+                let local = match decl {
-+                    ast::LocalDecl::Var(v) => v.handle,
-+                    ast::LocalDecl::Let(v) => v.handle,
-+                    ast::LocalDecl::Const(v) => v.handle,
-+                };
-+                declarations.push((offset, local));
-+            }
-+            S::Continue => continues.push((offset, statement.span)),
-+            S::Block(nested) => {
-+                collect_declarations_and_continues(nested, declarations, continues)
-+            }
-+            S::If { accept, reject, .. } => {
-+                collect_declarations_and_continues(accept, declarations, continues);
-+                collect_declarations_and_continues(reject, declarations, continues);
-+            }
-+            S::Switch { cases, .. } => {
-+                for case in cases {
-+                    collect_declarations_and_continues(&case.body, declarations, continues);
-+                }
-+            }
-+            // Nested loops are checked independently; their continues target them.
-+            S::Loop { .. } => {}
-+            _ => {}
-+        }
-+    }
-+}
-+
-+fn validate_continue_bypass_in_block(
-+    block: &ast::Block<'_>,
-+    expressions: &Arena<ast::Expression<'_>>,
-+) -> Option<Span> {
-+    use ast::StatementKind as S;
-+    for statement in &block.stmts {
-+        match &statement.kind {
-+            S::Loop { body, continuing, break_if } => {
-+                let mut declarations = Vec::new();
-+                let mut continues = Vec::new();
-+                collect_declarations_and_continues(body, &mut declarations, &mut continues);
-+                let mut uses = Vec::new();
-+                collect_block_expression_locals(continuing, expressions, &mut uses);
-+                if let Some(expr) = break_if {
-+                    collect_expression_locals(*expr, expressions, &mut uses);
-+                }
-+                for (continue_offset, span) in continues {
-+                    if declarations.iter().any(|(decl_offset, local)| {
-+                        *decl_offset > continue_offset && uses.contains(local)
-+                    }) {
-+                        return Some(span);
-+                    }
-+                }
-+                if let Some(span) = validate_continue_bypass_in_block(body, expressions)
-+                    .or_else(|| validate_continue_bypass_in_block(continuing, expressions))
-+                {
-+                    return Some(span);
-+                }
-+            }
-+            S::Block(nested) => {
-+                if let Some(span) = validate_continue_bypass_in_block(nested, expressions) {
-+                    return Some(span);
-+                }
-+            }
-+            S::If { accept, reject, .. } => {
-+                if let Some(span) = validate_continue_bypass_in_block(accept, expressions)
-+                    .or_else(|| validate_continue_bypass_in_block(reject, expressions))
-+                {
-+                    return Some(span);
-+                }
-+            }
-+            S::Switch { cases, .. } => {
-+                for case in cases {
-+                    if let Some(span) = validate_continue_bypass_in_block(&case.body, expressions) {
-+                        return Some(span);
-+                    }
-+                }
-+            }
-+            _ => {}
-+        }
-+    }
-+    None
-+}
-+
-+pub(super) fn validate_continue_bypass(
-+    function: &ast::Function<'_>,
-+    expressions: &Arena<ast::Expression<'_>>,
-+) -> Result<(), Error<'static>> {
-+    if let Some(span) = validate_continue_bypass_in_block(&function.body, expressions) {
-+        Err(Error::InvalidControlFlowBehavior(span))
-+    } else {
-+        Ok(())
-+    }
-+}
-+
-+pub(super) fn validate(module: &ir::Module) -> Result<(), Error<'static>> {
-+    let function_count = module.functions.len();
-+    let mut behaviors = vec![NEXT; function_count];
-+
-+    // WGSL prohibits recursion, so the call-graph behavior converges in at most
-+    // one pass per function. Iteration also keeps this independent of arena order.
-+    for _ in 0..=function_count {
-+        let mut changed = false;
-+        for (handle, function) in module.functions.iter() {
-+            let body = block_behavior(&function.body, &behaviors);
-+            let behavior = if body & RETURN != 0 {
-+                (body & !RETURN) | NEXT
-+            } else {
-+                body
-+            };
-+            if behaviors[handle.index()] != behavior {
-+                behaviors[handle.index()] = behavior;
-+                changed = true;
-+            }
-+        }
-+        if !changed {
-+            break;
-+        }
-+    }
-+
-+    fn validate_function(function: &ir::Function, functions: &[u8]) -> Result<(), Span> {
-+        let body = block_behavior(&function.body, functions);
-+        let valid = body != 0
-+            && if function.result.is_some() {
-+                body == RETURN
-+            } else {
-+                body & !(NEXT | RETURN) == 0
-+            };
-+        let mut error = None;
-+        validate_loop_continuing(&function.body, functions, &mut error);
-+        let empty_behavior = find_empty_statement_behavior(&function.body, functions);
-+        if !valid || error.is_some() || empty_behavior.is_some() {
-+            Err(error.or(empty_behavior).unwrap_or_else(|| {
-+                function
-+                    .body
-+                    .span_iter()
-+                    .next()
-+                    .map_or(Span::default(), |(_, span)| *span)
-+            }))
-+        } else {
-+            Ok(())
-+        }
-+    }
-+
-+    for function in module.functions.iter().map(|(_, function)| function) {
-+        validate_function(function, &behaviors)
-+            .map_err(Error::InvalidControlFlowBehavior)?;
-+    }
-+    for entry_point in &module.entry_points {
-+        validate_function(&entry_point.function, &behaviors)
-+            .map_err(Error::InvalidControlFlowBehavior)?;
-+    }
-+    Ok(())
-+}
 diff --git a/naga/src/front/wgsl/lower/conversion.rs b/naga/src/front/wgsl/lower/conversion.rs
 index f8408695e7..184b793c04 100644
 --- a/naga/src/front/wgsl/lower/conversion.rs
@@ -9523,7 +9639,7 @@ index f8408695e7..184b793c04 100644
          }
      }
 diff --git a/naga/src/front/wgsl/lower/mod.rs b/naga/src/front/wgsl/lower/mod.rs
-index e7fb73e875..21ab8f0942 100644
+index e7fb73e875..32f879ff4d 100644
 --- a/naga/src/front/wgsl/lower/mod.rs
 +++ b/naga/src/front/wgsl/lower/mod.rs
 @@ -3,15 +3,18 @@ use alloc::{
@@ -9547,14 +9663,14 @@ index e7fb73e875..21ab8f0942 100644
  use crate::front::wgsl::Result;
  use crate::front::Typifier;
  use crate::{
-@@ -27,6 +30,7 @@ use template_list::TemplateListIter;
+@@ -25,6 +28,7 @@ use crate::{Arena, FastHashMap, FastIndexMap, Handle, Span};
+ use construction::Constructor;
+ use template_list::TemplateListIter;
  
++mod behavior;
  mod construction;
  mod conversion;
-+mod behavior;
  mod template_list;
- 
- /// Resolves the inner type of a given expression.
 @@ -183,6 +187,7 @@ pub struct StatementContext<'source, 'temp, 'out> {
      typifier: &'temp mut Typifier,
      layouter: &'temp mut proc::Layouter,
@@ -9763,7 +9879,7 @@ index e7fb73e875..21ab8f0942 100644
                  workgroup_size,
                  workgroup_size_overrides,
                  function,
-@@ -1772,6 +1888,36 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1772,6 +1888,40 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          }
      }
  
@@ -9775,10 +9891,12 @@ index e7fb73e875..21ab8f0942 100644
 +        let span = ctx.ast_expressions.get_span(size_expr);
 +        let expr = self.expression(size_expr, ctx)?;
 +        match resolve_inner!(ctx, expr).scalar_kind().ok_or(0) {
-+            Ok(kind @ (ir::ScalarKind::AbstractInt | ir::ScalarKind::Sint | ir::ScalarKind::Uint)) => {
-+                Ok(kind)
-+            }
-+            _ => Err(Box::new(Error::ExpectedConstExprConcreteIntegerScalar(span))),
++            Ok(
++                kind @ (ir::ScalarKind::AbstractInt | ir::ScalarKind::Sint | ir::ScalarKind::Uint),
++            ) => Ok(kind),
++            _ => Err(Box::new(Error::ExpectedConstExprConcreteIntegerScalar(
++                span,
++            ))),
 +        }
 +    }
 +
@@ -9791,7 +9909,9 @@ index e7fb73e875..21ab8f0942 100644
 +            return Ok(());
 +        }
 +        if current.is_some_and(|previous| previous != kind) {
-+            return Err(Box::new(Error::ExpectedConstExprConcreteIntegerScalar(span)));
++            return Err(Box::new(Error::ExpectedConstExprConcreteIntegerScalar(
++                span,
++            )));
 +        }
 +        *current = Some(kind);
 +        Ok(())
@@ -9800,7 +9920,7 @@ index e7fb73e875..21ab8f0942 100644
      fn block(
          &mut self,
          b: &ast::Block<'source>,
-@@ -1779,11 +1925,36 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1779,11 +1929,36 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          ctx: &mut StatementContext<'source, '_, '_>,
      ) -> Result<'source, ir::Block> {
          let mut block = ir::Block::default();
@@ -9837,7 +9957,7 @@ index e7fb73e875..21ab8f0942 100644
          Ok(block)
      }
  
-@@ -1793,6 +1964,39 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1793,6 +1968,39 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          block: &mut ir::Block,
          is_inside_loop: bool,
          ctx: &mut StatementContext<'source, '_, '_>,
@@ -9877,7 +9997,7 @@ index e7fb73e875..21ab8f0942 100644
      ) -> Result<'source, ()> {
          let out = match stmt.kind {
              ast::StatementKind::Block(ref block) => {
-@@ -1827,9 +2031,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1827,9 +2035,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      // distinguish whether override-sized is allowed. The error ought to use
                      // the type's span, but `module.types.get_span(ty)` is `Span::UNDEFINED`
                      // (see <https://github.com/gfx-rs/wgpu/issues/7951>).
@@ -9889,7 +10009,7 @@ index e7fb73e875..21ab8f0942 100644
                      {
                          return Err(Box::new(Error::TypeNotConstructible(l.name.span)));
                      }
-@@ -1839,19 +2043,62 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1839,19 +2047,62 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      let initializer =
                          initializer.expect("type_and_init did not return an initializer");
  
@@ -9965,7 +10085,7 @@ index e7fb73e875..21ab8f0942 100644
  
                      return Ok(());
                  }
-@@ -1971,6 +2218,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1971,6 +2222,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              ast::StatementKind::Switch {
                  selector,
                  ref cases,
@@ -9973,7 +10093,7 @@ index e7fb73e875..21ab8f0942 100644
              } => {
                  let mut emitter = proc::Emitter::default();
                  emitter.start(&ctx.function.expressions);
-@@ -2021,9 +2269,34 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2021,9 +2273,34 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      .next()
                      .expect("First element should be selector expression");
  
@@ -10008,7 +10128,7 @@ index e7fb73e875..21ab8f0942 100644
                          Ok(ir::SwitchCase {
                              value: match case.value {
                                  ast::SwitchValue::Expr(expr) => {
-@@ -2047,12 +2320,14 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2047,12 +2324,14 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                                  }
                                  ast::SwitchValue::Default => ir::SwitchValue::Default,
                              },
@@ -10024,7 +10144,7 @@ index e7fb73e875..21ab8f0942 100644
                  ir::Statement::Switch { selector, cases }
              }
              ast::StatementKind::Loop {
-@@ -2125,6 +2400,379 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2125,6 +2404,379 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                  op,
                  value,
              } => {
@@ -10404,7 +10524,7 @@ index e7fb73e875..21ab8f0942 100644
                  let mut emitter = proc::Emitter::default();
                  emitter.start(&ctx.function.expressions);
                  let target_span = ctx.ast_expressions.get_span(ast_target);
-@@ -2334,9 +2982,15 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2334,9 +2986,15 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          ctx: &mut ExpressionContext<'source, '_, '_>,
      ) -> Result<'source, Typed<Handle<ir::Expression>>> {
          let span = ctx.ast_expressions.get_span(expr);
@@ -10420,7 +10540,7 @@ index e7fb73e875..21ab8f0942 100644
              ast::Expression::Literal(literal) => {
                  let literal = match literal {
                      ast::Literal::Number(Number::F16(f)) => ir::Literal::F16(f),
-@@ -2558,6 +3212,13 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2558,6 +3216,13 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              op == crate::BinaryOperator::LogicalAnd || op == crate::BinaryOperator::LogicalOr
          );
  
@@ -10434,7 +10554,7 @@ index e7fb73e875..21ab8f0942 100644
          if ctx.is_runtime() {
              // To simulate short-circuiting behavior, we want to generate IR
              // like the following for `&&`. For `||`, the condition is `!_lhs`
-@@ -2606,11 +3267,36 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2606,11 +3271,32 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              let pointer =
                  ctx.append_expression(crate::Expression::LocalVariable(result_var), span)?;
  
@@ -10459,11 +10579,7 @@ index e7fb73e875..21ab8f0942 100644
 +                            resolve_inner!(ctx, right),
 +                            &crate::TypeInner::Scalar(crate::Scalar::BOOL)
 +                        ) {
-+                            return Ok(Typed::Plain(crate::Expression::Binary {
-+                                op,
-+                                left,
-+                                right,
-+                            }));
++                            return Ok(Typed::Plain(crate::Expression::Binary { op, left, right }));
 +                        }
 +                    }
 +                    return Ok(Typed::Plain(ctx.get(left).clone()));
@@ -10884,22 +11000,24 @@ index e7fb73e875..21ab8f0942 100644
              match mode {
                  Sg::BroadcastFirst => unreachable!(),
                  Sg::Broadcast => ir::GatherMode::Broadcast(index),
-@@ -4569,6 +5484,14 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4569,6 +5484,16 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          for member in s.members.iter() {
              let ty = self.resolve_ast_type(&member.ty, &mut ctx.as_const())?;
  
 +            if let Some(size_expr) = member.size {
 +                if !Self::has_creation_fixed_footprint(ty, &ctx.module.types) {
-+                    return Err(Box::new(Error::SizeAttributeRequiresCreationFixedFootprint(
-+                        ctx.ast_expressions.get_span(size_expr),
-+                    )));
++                    return Err(Box::new(
++                        Error::SizeAttributeRequiresCreationFixedFootprint(
++                            ctx.ast_expressions.get_span(size_expr),
++                        ),
++                    ));
 +                }
 +            }
 +
              ctx.layouter.update(ctx.module.to_ctx()).map_err(|err| {
                  let LayoutErrorInner::TooLarge = err.inner else {
                      unreachable!("unexpected layout error: {err:?}");
-@@ -4670,6 +5593,22 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4670,6 +5595,27 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          Ok(handle)
      }
  
@@ -10908,10 +11026,15 @@ index e7fb73e875..21ab8f0942 100644
 +        types: &crate::UniqueArena<ir::Type>,
 +    ) -> bool {
 +        match types[ty].inner {
-+            ir::TypeInner::Scalar(_) | ir::TypeInner::Vector { .. } | ir::TypeInner::Matrix { .. } | ir::TypeInner::Atomic(_) => true,
-+            ir::TypeInner::Array { base, size: ir::ArraySize::Constant(_), .. } => {
-+                Self::has_creation_fixed_footprint(base, types)
-+            }
++            ir::TypeInner::Scalar(_)
++            | ir::TypeInner::Vector { .. }
++            | ir::TypeInner::Matrix { .. }
++            | ir::TypeInner::Atomic(_) => true,
++            ir::TypeInner::Array {
++                base,
++                size: ir::ArraySize::Constant(_),
++                ..
++            } => Self::has_creation_fixed_footprint(base, types),
 +            ir::TypeInner::Struct { ref members, .. } => members
 +                .iter()
 +                .all(|member| Self::has_creation_fixed_footprint(member.ty, types)),
@@ -10922,7 +11045,7 @@ index e7fb73e875..21ab8f0942 100644
      fn const_u32(
          &mut self,
          expr: Handle<ast::Expression<'source>>,
-@@ -4690,6 +5629,27 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4690,6 +5636,37 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          Ok((value, span))
      }
  
@@ -10934,23 +11057,33 @@ index e7fb73e875..21ab8f0942 100644
 +        let span = ctx.ast_expressions.get_span(expr);
 +        let expr = self.expression_for_abstract(expr, ctx)?;
 +        let kind = match resolve_inner!(ctx, expr).scalar_kind().ok_or(0) {
-+            Ok(kind @ (ir::ScalarKind::AbstractInt | ir::ScalarKind::Sint | ir::ScalarKind::Uint)) => kind,
-+            _ => return Err(Box::new(Error::ExpectedConstExprConcreteIntegerScalar(span))),
++            Ok(
++                kind @ (ir::ScalarKind::AbstractInt | ir::ScalarKind::Sint | ir::ScalarKind::Uint),
++            ) => kind,
++            _ => {
++                return Err(Box::new(Error::ExpectedConstExprConcreteIntegerScalar(
++                    span,
++                )))
++            }
 +        };
 +        let expr = ctx.concretize(expr)?;
-+        let value = ctx.module.to_ctx().get_const_val(expr).map_err(|err| match err {
-+            proc::ConstValueError::NonConst | proc::ConstValueError::InvalidType => {
-+                Error::ExpectedConstExprConcreteIntegerScalar(span)
-+            }
-+            proc::ConstValueError::Negative => Error::ExpectedNonNegative(span),
-+        })?;
++        let value = ctx
++            .module
++            .to_ctx()
++            .get_const_val(expr)
++            .map_err(|err| match err {
++                proc::ConstValueError::NonConst | proc::ConstValueError::InvalidType => {
++                    Error::ExpectedConstExprConcreteIntegerScalar(span)
++                }
++                proc::ConstValueError::Negative => Error::ExpectedNonNegative(span),
++            })?;
 +        Ok(((value, span), kind))
 +    }
 +
      fn array_size(
          &mut self,
          expr: Handle<ast::Expression<'source>>,
-@@ -4796,6 +5756,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4796,6 +5773,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
      ) -> Result<'source, Option<ir::Binding>> {
          Ok(match *binding {
              Some(ast::Binding::BuiltIn(b)) => Some(ir::Binding::BuiltIn(b)),
@@ -10960,7 +11093,7 @@ index e7fb73e875..21ab8f0942 100644
              Some(ast::Binding::Location {
                  location,
                  interpolation,
-@@ -4816,7 +5779,12 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4816,7 +5796,12 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      blend_src,
                      per_primitive,
                  };
@@ -11418,7 +11551,7 @@ index e11d1815c5..35542f548b 100644
  
  #[test]
 diff --git a/naga/src/front/wgsl/parse/mod.rs b/naga/src/front/wgsl/parse/mod.rs
-index 7da8f4db14..fb879acb07 100644
+index 7da8f4db14..6c5dd5ea73 100644
 --- a/naga/src/front/wgsl/parse/mod.rs
 +++ b/naga/src/front/wgsl/parse/mod.rs
 @@ -1,4 +1,4 @@
@@ -12182,18 +12315,17 @@ index 7da8f4db14..fb879acb07 100644
          lexer.expect(Token::Paren('('))?;
  
          let (severity_control_name, severity_control_name_span) = lexer.next_ident_with_span()?;
-@@ -2359,6 +2643,14 @@ impl Parser {
+@@ -2359,6 +2643,13 @@ impl Parser {
              {
                  FilterableTriggeringRule::Standard(triggering_rule)
              } else {
-+                    let parse_error =
-+                        Error::UnknownDiagnosticRuleName(diagnostic_rule_name_span)
-+                            .as_parse_error(lexer.source);
-+                    self.diagnostics.push(super::Diagnostic {
-+                        message: parse_error.to_string(),
-+                        span: diagnostic_rule_name_span,
-+                        severity: diagnostic_filter::Severity::Warning,
-+                    });
++                let parse_error = Error::UnknownDiagnosticRuleName(diagnostic_rule_name_span)
++                    .as_parse_error(lexer.source);
++                self.diagnostics.push(super::Diagnostic {
++                    message: parse_error.to_string(),
++                    span: diagnostic_rule_name_span,
++                    severity: diagnostic_filter::Severity::Warning,
++                });
                  diagnostic_filter::Severity::Warning.report_wgsl_parse_diag(
                      Box::new(Error::UnknownDiagnosticRuleName(diagnostic_rule_name_span)),
                      lexer.source,
@@ -14019,7 +14151,7 @@ index f63ebf3ae7..3f658e417f 100644
      pub workgroup_size: [u32; 3],
      /// Override expressions for workgroup size in the global_expressions arena
 diff --git a/naga/src/proc/constant_evaluator.rs b/naga/src/proc/constant_evaluator.rs
-index f14d7026f4..4ae881a3a4 100644
+index f14d7026f4..f3c494e745 100644
 --- a/naga/src/proc/constant_evaluator.rs
 +++ b/naga/src/proc/constant_evaluator.rs
 @@ -734,6 +734,10 @@ impl ExpressionKindTracker {
@@ -14182,11 +14314,18 @@ index f14d7026f4..4ae881a3a4 100644
              Expression::Load { .. } => Err(ConstantEvaluatorError::Load),
              Expression::LocalVariable(_) => Err(ConstantEvaluatorError::LocalVariable),
              Expression::Derivative { .. } => Err(ConstantEvaluatorError::Derivative),
-@@ -1572,15 +1666,45 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1572,17 +1666,43 @@ impl<'a> ConstantEvaluator<'a> {
                  Float::F16([e]) => Ok(Float::F16([e.asinh()])),
              }),
              crate::MathFunction::Acosh => {
 -                component_wise_float!(self, span, [arg], |e| { Ok([e.acosh()]) })
+-            }
+-            crate::MathFunction::Atanh => {
+-                component_wise_float!(self, span, [arg], |e| {
+-                    if e.abs() < One::one() {
+-                        Ok([e.atanh()])
+-                    } else {
+-                        Err(ConstantEvaluatorError::InvalidMathArgValue("atanh".into()))
 +                component_wise_float(self, span, [arg], |e| match e {
 +                    Float::Abstract([e]) => {
 +                        let result = e.acosh();
@@ -14213,28 +14352,21 @@ index f14d7026f4..4ae881a3a4 100644
 +                        } else {
 +                            Ok(Float::F16([result]))
 +                        }
-+                    }
-+                })
-             }
-             crate::MathFunction::Atanh => {
--                component_wise_float!(self, span, [arg], |e| {
--                    if e.abs() < One::one() {
--                        Ok([e.atanh()])
--                    } else {
--                        Err(ConstantEvaluatorError::InvalidMathArgValue("atanh".into()))
-+                component_wise_float(self, span, [arg], |e| match e {
-+                    Float::Abstract([e]) if e.abs() < 1.0 => Ok(Float::Abstract([e.atanh()])),
-+                    Float::F32([e]) if e.abs() < 1.0 => {
-+                        Ok(Float::F32([(e as f64).atanh() as f32]))
                      }
-+                    Float::F16([e]) if e.abs() < f16::ONE => {
-+                        Ok(Float::F16([f16::from_f64(f64::from(e).atanh())]))
-+                    }
-+                    _ => Err(ConstantEvaluatorError::InvalidMathArgValue("atanh".into())),
                  })
              }
++            crate::MathFunction::Atanh => component_wise_float(self, span, [arg], |e| match e {
++                Float::Abstract([e]) if e.abs() < 1.0 => Ok(Float::Abstract([e.atanh()])),
++                Float::F32([e]) if e.abs() < 1.0 => Ok(Float::F32([(e as f64).atanh() as f32])),
++                Float::F16([e]) if e.abs() < f16::ONE => {
++                    Ok(Float::F16([f16::from_f64(f64::from(e).atanh())]))
++                }
++                _ => Err(ConstantEvaluatorError::InvalidMathArgValue("atanh".into())),
++            }),
              crate::MathFunction::Radians => {
-@@ -1687,7 +1811,18 @@ impl<'a> ConstantEvaluator<'a> {
+                 component_wise_float!(self, span, [arg], |e1| { Ok([e1.to_radians()]) })
+             }
+@@ -1687,7 +1807,18 @@ impl<'a> ConstantEvaluator<'a> {
              }
              crate::MathFunction::Pow => {
                  component_wise_float!(self, span, [arg, arg1.unwrap()], |e1, e2| {
@@ -14254,7 +14386,7 @@ index f14d7026f4..4ae881a3a4 100644
                  })
              }
  
-@@ -1702,12 +1837,23 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1702,12 +1833,23 @@ impl<'a> ConstantEvaluator<'a> {
                  })
              }
              crate::MathFunction::Fma => {
@@ -14284,7 +14416,7 @@ index f14d7026f4..4ae881a3a4 100644
              }
              crate::MathFunction::Step => {
                  component_wise_float(self, span, [arg, arg1.unwrap()], |x| match x {
-@@ -1733,9 +1879,36 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1733,9 +1875,36 @@ impl<'a> ConstantEvaluator<'a> {
              }
              crate::MathFunction::InverseSqrt => {
                  component_wise_float(self, span, [arg], |e| match e {
@@ -14324,20 +14456,16 @@ index f14d7026f4..4ae881a3a4 100644
                  })
              }
  
-@@ -1776,6 +1949,38 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1776,6 +1945,34 @@ impl<'a> ConstantEvaluator<'a> {
              crate::MathFunction::FirstLeadingBit => {
                  component_wise_concrete_int(self, span, [arg], |ci| Ok(first_leading_bit(ci)))
              }
 +            crate::MathFunction::ExtractBits => {
 +                self.eval_bitfield_extract(arg, arg1.unwrap(), arg2.unwrap(), span)
 +            }
-+            crate::MathFunction::InsertBits => self.eval_bitfield_insert(
-+                arg,
-+                arg1.unwrap(),
-+                arg2.unwrap(),
-+                arg3.unwrap(),
-+                span,
-+            ),
++            crate::MathFunction::InsertBits => {
++                self.eval_bitfield_insert(arg, arg1.unwrap(), arg2.unwrap(), arg3.unwrap(), span)
++            }
 +            crate::MathFunction::Pack4x8snorm
 +            | crate::MathFunction::Pack4x8unorm
 +            | crate::MathFunction::Pack2x16snorm
@@ -14363,7 +14491,7 @@ index f14d7026f4..4ae881a3a4 100644
  
              // vector
              crate::MathFunction::Dot4I8Packed => {
-@@ -1785,6 +1990,62 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1785,6 +1982,58 @@ impl<'a> ConstantEvaluator<'a> {
                  self.packed_dot_product(arg, arg1.unwrap(), span, false)
              }
              crate::MathFunction::Cross => self.cross_product(arg, arg1.unwrap(), span),
@@ -14380,11 +14508,7 @@ index f14d7026f4..4ae881a3a4 100644
 +                where
 +                    P: num_traits::Float + iter::Sum + core::ops::Mul<Output = P>,
 +                {
-+                    let result = a
-+                        .iter()
-+                        .zip(b.iter())
-+                        .map(|(&aa, &bb)| aa * bb)
-+                        .sum::<P>();
++                    let result = a.iter().zip(b.iter()).map(|(&aa, &bb)| aa * bb).sum::<P>();
 +                    if result.is_finite() {
 +                        Ok(result)
 +                    } else {
@@ -14426,7 +14550,7 @@ index f14d7026f4..4ae881a3a4 100644
              crate::MathFunction::Dot => {
                  // https://www.w3.org/TR/WGSL/#dot-builtin
                  let e1 = self.extract_vec(arg, false)?;
-@@ -1849,6 +2110,7 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1849,6 +2098,7 @@ impl<'a> ConstantEvaluator<'a> {
              crate::MathFunction::Length => {
                  // https://www.w3.org/TR/WGSL/#length-builtin
                  let e1 = self.extract_vec(arg, true)?;
@@ -14434,7 +14558,7 @@ index f14d7026f4..4ae881a3a4 100644
  
                  fn float_length<F>(e: &[F]) -> F
                  where
-@@ -1863,99 +2125,1013 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1863,99 +2113,1053 @@ impl<'a> ConstantEvaluator<'a> {
                      }
                  }
  
@@ -14484,7 +14608,9 @@ index f14d7026f4..4ae881a3a4 100644
 +                if abstract_float
 +                    && matches!(result, crate::Literal::AbstractFloat(value) if !value.is_finite())
 +                {
-+                    return Err(ConstantEvaluatorError::InvalidMathArgValue("distance".into()));
++                    return Err(ConstantEvaluatorError::InvalidMathArgValue(
++                        "distance".into(),
++                    ));
 +                }
 +                self.register_evaluated_expr(Expression::Literal(result), span)
 +            }
@@ -14631,7 +14757,8 @@ index f14d7026f4..4ae881a3a4 100644
 +                let result = match_literal_vector!(match (e1, e2, factor) => LiteralVector {
 +                    Float => |e1, e2, factor| { float_mix(e1, e2, factor) },
 +                })?;
-+                if matches!(&result, LiteralVector::AbstractFloat(values) if values.iter().any(|value| !value.is_finite())) {
++                if matches!(&result, LiteralVector::AbstractFloat(values) if values.iter().any(|value| !value.is_finite()))
++                {
 +                    return Err(ConstantEvaluatorError::InvalidMathArgValue("mix".into()));
 +                }
 +                result.register_as_evaluated_expr(self, span)
@@ -14741,11 +14868,9 @@ index f14d7026f4..4ae881a3a4 100644
 +            }
 +
 +            // unimplemented
-+            crate::MathFunction::Outer
-+            | crate::MathFunction::Inverse
-+            => Err(ConstantEvaluatorError::NotImplemented(
-+                format!("{fun:?} built-in function"),
-+            )),
++            crate::MathFunction::Outer | crate::MathFunction::Inverse => Err(
++                ConstantEvaluatorError::NotImplemented(format!("{fun:?} built-in function")),
++            ),
 +            crate::MathFunction::Frexp => self.eval_frexp(arg, span),
 +            crate::MathFunction::Ldexp => self.eval_ldexp(arg, arg1.unwrap(), span),
 +            crate::MathFunction::Modf => self.eval_modf(arg, span),
@@ -14966,7 +15091,11 @@ index f14d7026f4..4ae881a3a4 100644
 +        if offset > 32 || count > 32 || offset + count > 32 {
 +            return Err(ConstantEvaluatorError::InvalidMathArg);
 +        }
-+        let mask = if count == 32 { u32::MAX } else { (1u32 << count) - 1 };
++        let mask = if count == 32 {
++            u32::MAX
++        } else {
++            (1u32 << count) - 1
++        };
 +        let mut result = ArrayVec::new();
 +        for value in values {
 +            let signed = matches!(value, Literal::I32(_));
@@ -14975,7 +15104,11 @@ index f14d7026f4..4ae881a3a4 100644
 +                Literal::I32(value) => value as u32,
 +                _ => return Err(ConstantEvaluatorError::InvalidMathArg),
 +            };
-+            let mut extracted = if count == 0 { 0 } else { (bits >> offset) & mask };
++            let mut extracted = if count == 0 {
++                0
++            } else {
++                (bits >> offset) & mask
++            };
 +            if signed && count > 0 && count < 32 && extracted & (1 << (count - 1)) != 0 {
 +                extracted |= !mask;
 +            }
@@ -15012,10 +15145,22 @@ index f14d7026f4..4ae881a3a4 100644
 +                return Err(ConstantEvaluatorError::InvalidMathArg);
 +            };
 +            let (bits, width) = match mode {
-+                0 => (((value.clamp(-1.0, 1.0) * 127.0 + 0.5).floor() as i32 as u32) & 0xff, 8),
-+                1 => (((value.clamp(0.0, 1.0) * 255.0 + 0.5).floor() as u32) & 0xff, 8),
-+                2 => (((value.clamp(-1.0, 1.0) * 32767.0 + 0.5).floor() as i32 as u32) & 0xffff, 16),
-+                3 => (((value.clamp(0.0, 1.0) * 65535.0 + 0.5).floor() as u32) & 0xffff, 16),
++                0 => (
++                    ((value.clamp(-1.0, 1.0) * 127.0 + 0.5).floor() as i32 as u32) & 0xff,
++                    8,
++                ),
++                1 => (
++                    ((value.clamp(0.0, 1.0) * 255.0 + 0.5).floor() as u32) & 0xff,
++                    8,
++                ),
++                2 => (
++                    ((value.clamp(-1.0, 1.0) * 32767.0 + 0.5).floor() as i32 as u32) & 0xffff,
++                    16,
++                ),
++                3 => (
++                    ((value.clamp(0.0, 1.0) * 65535.0 + 0.5).floor() as u32) & 0xffff,
++                    16,
++                ),
 +                4 => {
 +                    if value.abs() > 65504.0 {
 +                        return Err(ConstantEvaluatorError::InvalidMathArgValue(
@@ -15070,8 +15215,11 @@ index f14d7026f4..4ae881a3a4 100644
 +        let result = match_literal_vector!(match (incident, normal) => LiteralVector {
 +            Float => |incident, normal| { calculate(incident, normal) },
 +        })?;
-+        if matches!(&result, LiteralVector::AbstractFloat(values) if values.iter().any(|value| !value.is_finite())) {
-+            return Err(ConstantEvaluatorError::InvalidMathArgValue("reflect".into()));
++        if matches!(&result, LiteralVector::AbstractFloat(values) if values.iter().any(|value| !value.is_finite()))
++        {
++            return Err(ConstantEvaluatorError::InvalidMathArgValue(
++                "reflect".into(),
++            ));
 +        }
 +        result.register_as_evaluated_expr(self, span)
 +    }
@@ -15119,7 +15267,9 @@ index f14d7026f4..4ae881a3a4 100644
 +            let dot_squared = dot * dot;
 +            let k = one - eta_squared * (one - dot_squared);
 +            if !dot.is_finite() || !eta_squared.is_finite() || !k.is_finite() {
-+                return Err(ConstantEvaluatorError::InvalidMathArgValue("refract".into()));
++                return Err(ConstantEvaluatorError::InvalidMathArgValue(
++                    "refract".into(),
++                ));
 +            }
 +            if k < P::zero() {
 +                let mut result = ArrayVec::new();
@@ -15131,22 +15281,26 @@ index f14d7026f4..4ae881a3a4 100644
 -                })?;
 -                self.register_evaluated_expr(Expression::Literal(result), span)
 +                return Ok(result);
-             }
--            crate::MathFunction::Normalize => {
--                // https://www.w3.org/TR/WGSL/#normalize-builtin
--                let e1 = self.extract_vec(arg, true)?;
++            }
 +            let factor = eta * dot + k.sqrt();
 +            if !factor.is_finite() {
-+                return Err(ConstantEvaluatorError::InvalidMathArgValue("refract".into()));
++                return Err(ConstantEvaluatorError::InvalidMathArgValue(
++                    "refract".into(),
++                ));
 +            }
 +            let mut result = ArrayVec::new();
 +            for (&i, &n) in incident.iter().zip(normal) {
 +                let component = eta * i - factor * n;
 +                if !component.is_finite() {
-+                    return Err(ConstantEvaluatorError::InvalidMathArgValue("refract".into()));
++                    return Err(ConstantEvaluatorError::InvalidMathArgValue(
++                        "refract".into(),
++                    ));
 +                }
 +                result.push(component);
-+            }
+             }
+-            crate::MathFunction::Normalize => {
+-                // https://www.w3.org/TR/WGSL/#normalize-builtin
+-                let e1 = self.extract_vec(arg, true)?;
 +            Ok(result)
 +        }
 +        let result = match (incident, normal, eta[0]) {
@@ -15156,21 +15310,23 @@ index f14d7026f4..4ae881a3a4 100644
 +            (LiteralVector::F16(i), LiteralVector::F16(n), Literal::F16(eta)) => {
 +                LiteralVector::F16(calculate(&i, &n, eta)?)
 +            }
-+            (LiteralVector::AbstractFloat(i), LiteralVector::AbstractFloat(n), Literal::AbstractFloat(eta)) => {
-+                LiteralVector::AbstractFloat(calculate(&i, &n, eta)?)
-+            }
++            (
++                LiteralVector::AbstractFloat(i),
++                LiteralVector::AbstractFloat(n),
++                Literal::AbstractFloat(eta),
++            ) => LiteralVector::AbstractFloat(calculate(&i, &n, eta)?),
 +            _ => return Err(ConstantEvaluatorError::InvalidMathArg),
 +        };
 +        let has_non_finite_result = match &result {
 +            LiteralVector::F32(values) => values.iter().any(|value| !value.is_finite()),
 +            LiteralVector::F16(values) => values.iter().any(|value| !value.is_finite()),
-+            LiteralVector::AbstractFloat(values) => {
-+                values.iter().any(|value| !value.is_finite())
-+            }
++            LiteralVector::AbstractFloat(values) => values.iter().any(|value| !value.is_finite()),
 +            _ => false,
 +        };
 +        if has_non_finite_result {
-+            return Err(ConstantEvaluatorError::InvalidMathArgValue("refract".into()));
++            return Err(ConstantEvaluatorError::InvalidMathArgValue(
++                "refract".into(),
++            ));
 +        }
 +        result.register_as_evaluated_expr(self, span)
 +    }
@@ -15331,7 +15487,11 @@ index f14d7026f4..4ae881a3a4 100644
 +        if offset > 32 || count > 32 || offset + count > 32 {
 +            return Err(ConstantEvaluatorError::InvalidMathArg);
 +        }
-+        let mask = if count == 32 { u32::MAX } else { (1u32 << count) - 1 };
++        let mask = if count == 32 {
++            u32::MAX
++        } else {
++            (1u32 << count) - 1
++        };
 +        let mut result = ArrayVec::new();
 +        for (base, insert) in bases.into_iter().zip(inserts) {
 +            let signed = matches!(base, Literal::I32(_));
@@ -15346,7 +15506,11 @@ index f14d7026f4..4ae881a3a4 100644
 +                _ => return Err(ConstantEvaluatorError::InvalidMathArg),
 +            };
 +            let shifted_mask = if count == 0 { 0 } else { mask << offset };
-+            let shifted_insert = if count == 0 { 0 } else { (insert_bits & mask) << offset };
++            let shifted_insert = if count == 0 {
++                0
++            } else {
++                (insert_bits & mask) << offset
++            };
 +            let bits = (base_bits & !shifted_mask) | shifted_insert;
 +            result.push(if signed {
 +                Literal::I32(bits as i32)
@@ -15532,7 +15696,7 @@ index f14d7026f4..4ae881a3a4 100644
      }
  
      /// Dot product of two packed vectors (`dot4I8Packed` and `dot4U8Packed`)
-@@ -2028,6 +3204,9 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2028,6 +3232,9 @@ impl<'a> ConstantEvaluator<'a> {
                  [Li::AbstractFloat(b0), Li::AbstractFloat(b1), Li::AbstractFloat(b2)],
              ) => {
                  let p = cross_product([a0, a1, a2], [b0, b1, b2]);
@@ -15542,7 +15706,7 @@ index f14d7026f4..4ae881a3a4 100644
                  [
                      Li::AbstractFloat(p[0]),
                      Li::AbstractFloat(p[1]),
-@@ -2074,6 +3253,7 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2074,6 +3281,7 @@ impl<'a> ConstantEvaluator<'a> {
          expr: Handle<Expression>,
      ) -> Result<([Literal; N], Handle<Type>), ConstantEvaluatorError> {
          let span = self.expressions.get_span(expr);
@@ -15550,7 +15714,7 @@ index f14d7026f4..4ae881a3a4 100644
          let expr = self.eval_zero_value_and_splat(expr, span)?;
          let Expression::Compose { ty, ref components } = self.expressions[expr] else {
              return Err(ConstantEvaluatorError::InvalidMathArg);
-@@ -2106,6 +3286,7 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2106,6 +3314,7 @@ impl<'a> ConstantEvaluator<'a> {
          allow_single: bool,
      ) -> Result<LiteralVector, ConstantEvaluatorError> {
          let span = self.expressions.get_span(expr);
@@ -15558,7 +15722,7 @@ index f14d7026f4..4ae881a3a4 100644
          let expr = self.eval_zero_value_and_splat(expr, span)?;
  
          match self.expressions[expr] {
-@@ -2521,6 +3702,69 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2521,6 +3730,69 @@ impl<'a> ConstantEvaluator<'a> {
          self.register_evaluated_expr(expr, span)
      }
  
@@ -15628,7 +15792,7 @@ index f14d7026f4..4ae881a3a4 100644
      /// Convert the scalar leaves of  `expr` to `target`, handling arrays.
      ///
      /// `expr` must be a `Compose` expression whose type is a scalar, vector,
-@@ -2670,6 +3914,14 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2670,6 +3942,14 @@ impl<'a> ConstantEvaluator<'a> {
                  let literal = match op {
                      BinaryOperator::Equal => Literal::Bool(left_value == right_value),
                      BinaryOperator::NotEqual => Literal::Bool(left_value != right_value),
@@ -15643,7 +15807,7 @@ index f14d7026f4..4ae881a3a4 100644
                      BinaryOperator::Less => Literal::Bool(left_value < right_value),
                      BinaryOperator::LessEqual => Literal::Bool(left_value <= right_value),
                      BinaryOperator::Greater => Literal::Bool(left_value > right_value),
-@@ -2680,20 +3932,20 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2680,20 +3960,20 @@ impl<'a> ConstantEvaluator<'a> {
                              BinaryOperator::Add => a.wrapping_add(b),
                              BinaryOperator::Subtract => a.wrapping_sub(b),
                              BinaryOperator::Multiply => a.wrapping_mul(b),
@@ -15672,7 +15836,7 @@ index f14d7026f4..4ae881a3a4 100644
                              BinaryOperator::And => a & b,
                              BinaryOperator::ExclusiveOr => a ^ b,
                              BinaryOperator::InclusiveOr => a | b,
-@@ -2818,8 +4070,8 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2818,8 +4098,8 @@ impl<'a> ConstantEvaluator<'a> {
                              Literal::AbstractFloat(result)
                          }
                          (Literal::Bool(a), Literal::Bool(b)) => Literal::Bool(match op {
@@ -15683,7 +15847,7 @@ index f14d7026f4..4ae881a3a4 100644
                              _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
                          }),
                          _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
-@@ -2906,6 +4158,12 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2906,6 +4186,12 @@ impl<'a> ConstantEvaluator<'a> {
                  compose_ty, TypeInner::Vector { scalar, .. }
                  if scalar.kind != ScalarKind::Bool
              );
@@ -15696,7 +15860,7 @@ index f14d7026f4..4ae881a3a4 100644
              let is_allowed_vec_scalar_op = matches!(
                  op,
                  BinaryOperator::Add
-@@ -2916,7 +4174,9 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2916,7 +4202,9 @@ impl<'a> ConstantEvaluator<'a> {
              );
              let is_mat = matches!(compose_ty, TypeInner::Matrix { .. });
              let is_allowed_mat_scalar_op = matches!(op, BinaryOperator::Multiply);
@@ -15707,7 +15871,7 @@ index f14d7026f4..4ae881a3a4 100644
          }
      }
  
-@@ -3400,6 +4660,16 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -3400,6 +4688,16 @@ impl<'a> ConstantEvaluator<'a> {
                  };
                  Tr::Value(TypeInner::Vector { scalar, size })
              }
@@ -15737,10 +15901,10 @@ index b4b32b8bd5..1be362502b 100644
                      size,
                      alignment: Alignment::ONE,
 diff --git a/naga/src/proc/mod.rs b/naga/src/proc/mod.rs
-index 112399ded9..576aa5e5c0 100644
+index 112399ded9..3575a4717f 100644
 --- a/naga/src/proc/mod.rs
 +++ b/naga/src/proc/mod.rs
-@@ -199,6 +199,21 @@ impl TryFrom<crate::Literal> for u32 {
+@@ -199,6 +199,23 @@ impl TryFrom<crate::Literal> for u32 {
      }
  }
  
@@ -15750,7 +15914,9 @@ index 112399ded9..576aa5e5c0 100644
 +    fn try_from(value: crate::Literal) -> Result<Self, Self::Error> {
 +        match value {
 +            crate::Literal::I32(value) => Ok(value),
-+            crate::Literal::U32(value) => value.try_into().map_err(|_| ConstValueError::InvalidType),
++            crate::Literal::U32(value) => {
++                value.try_into().map_err(|_| ConstValueError::InvalidType)
++            }
 +            crate::Literal::AbstractInt(value) => {
 +                value.try_into().map_err(|_| ConstValueError::InvalidType)
 +            }
@@ -15763,7 +15929,7 @@ index 112399ded9..576aa5e5c0 100644
      type Error = ConstValueError;
  
 diff --git a/naga/src/proc/overloads/mathfunction.rs b/naga/src/proc/overloads/mathfunction.rs
-index 82ab96930b..5bec1ecd3a 100644
+index 82ab96930b..1ac3d2a66f 100644
 --- a/naga/src/proc/overloads/mathfunction.rs
 +++ b/naga/src/proc/overloads/mathfunction.rs
 @@ -89,18 +89,16 @@ impl ir::MathFunction {
@@ -15816,25 +15982,26 @@ index 82ab96930b..5bec1ecd3a 100644
 -                .map(move |(mantissa, exponent)| {
 -                    let result = mantissa.clone();
 -                    rule([mantissa, exponent], result)
+-                })
+-        }),
+-    )
 +    // The ldexp mantissa argument can be any floating-point type, and an
 +    // abstract-int may be converted to abstract-float for the call.
 +    let floating_point_rules = float_scalars().flat_map(|mantissa_scalar| {
-+            // WGSL permits either abstract-int or i32 exponents for both abstract
-+            // and concrete floating-point mantissas.
-+            [ir::Scalar::ABSTRACT_INT, ir::Scalar::I32]
-+                .into_iter()
-+                .flat_map(move |exponent_scalar| {
-+                    // There are scalar and vector component-wise overloads.
-+                    scalar_or_vecn(mantissa_scalar)
-+                        .zip(scalar_or_vecn(exponent_scalar))
-+                        .map(move |(mantissa, exponent)| {
-+                            let result = mantissa.clone();
-+                            rule([mantissa, exponent], result)
-+                        })
-                 })
--        }),
--    )
-+        });
++        // WGSL permits either abstract-int or i32 exponents for both abstract
++        // and concrete floating-point mantissas.
++        [ir::Scalar::ABSTRACT_INT, ir::Scalar::I32]
++            .into_iter()
++            .flat_map(move |exponent_scalar| {
++                // There are scalar and vector component-wise overloads.
++                scalar_or_vecn(mantissa_scalar)
++                    .zip(scalar_or_vecn(exponent_scalar))
++                    .map(move |(mantissa, exponent)| {
++                        let result = mantissa.clone();
++                        rule([mantissa, exponent], result)
++                    })
++            })
++    });
 +
 +    let abstract_int_rules = scalar_or_vecn(ir::Scalar::ABSTRACT_INT).flat_map(|mantissa| {
 +        [ir::Scalar::ABSTRACT_INT, ir::Scalar::I32]
@@ -18062,7 +18229,7 @@ index 30ab11aef9..f1d8ab92aa 100644
      );
      assert_eq!(info[non_uniform_global], GlobalUse::READ | GlobalUse::WRITE);
 diff --git a/naga/src/valid/expression.rs b/naga/src/valid/expression.rs
-index 3972ca1fb0..20136b8ae7 100644
+index 3972ca1fb0..7194588efc 100644
 --- a/naga/src/valid/expression.rs
 +++ b/naga/src/valid/expression.rs
 @@ -9,7 +9,11 @@ use crate::{
@@ -18616,38 +18783,45 @@ index 3972ca1fb0..20136b8ae7 100644
                      }
                  }
  
-@@ -486,17 +895,25 @@ impl super::Validator {
+@@ -484,20 +893,26 @@ impl super::Validator {
+             }
+             E::GlobalVariable(_handle) => ShaderStages::all(),
              E::LocalVariable(_handle) => ShaderStages::all(),
-             E::Load { pointer } => {
-                 match resolver[pointer] {
+-            E::Load { pointer } => {
+-                match resolver[pointer] {
 -                    Ti::Pointer { base, .. }
 -                        if self.types[base.index()]
-+                    Ti::Pointer { base, .. } => {
-+                        if !self.types[base.index()]
-                             .flags
+-                            .flags
 -                            .contains(TypeFlags::SIZED | TypeFlags::DATA) => {}
 -                    Ti::ValuePointer { .. } => {}
-+                            .contains(TypeFlags::SIZED | TypeFlags::DATA)
-+                        {
-+                            return Err(ExpressionError::InvalidPointerType(pointer));
-+                        }
-+                        if matches!(module.types[base].inner, crate::TypeInner::Atomic(_)) {
-+                            ShaderStages::all() & !ShaderStages::VERTEX
-+                        } else {
-+                            ShaderStages::all()
-+                        }
-+                    }
-+                    Ti::ValuePointer { .. } => ShaderStages::all(),
-                     ref other => {
-                         log::debug!("Loading {other:?}");
+-                    ref other => {
+-                        log::debug!("Loading {other:?}");
++            E::Load { pointer } => match resolver[pointer] {
++                Ti::Pointer { base, .. } => {
++                    if !self.types[base.index()]
++                        .flags
++                        .contains(TypeFlags::SIZED | TypeFlags::DATA)
++                    {
                          return Err(ExpressionError::InvalidPointerType(pointer));
                      }
++                    if matches!(module.types[base].inner, crate::TypeInner::Atomic(_)) {
++                        ShaderStages::all() & !ShaderStages::VERTEX
++                    } else {
++                        ShaderStages::all()
++                    }
                  }
 -                ShaderStages::all()
-             }
+-            }
++                Ti::ValuePointer { .. } => ShaderStages::all(),
++                ref other => {
++                    log::debug!("Loading {other:?}");
++                    return Err(ExpressionError::InvalidPointerType(pointer));
++                }
++            },
              E::ImageSample {
                  image,
-@@ -563,6 +980,18 @@ impl super::Validator {
+                 sampler,
+@@ -563,6 +978,21 @@ impl super::Validator {
                          has_ref: depth_ref.is_some(),
                      });
                  }
@@ -18655,7 +18829,10 @@ index 3972ca1fb0..20136b8ae7 100644
 +                // level. Ordinary level-zero and explicit-level sampling remain valid.
 +                if image_depth
 +                    && !comparison
-+                    && matches!(level, crate::SampleLevel::Bias(_) | crate::SampleLevel::Gradient { .. })
++                    && matches!(
++                        level,
++                        crate::SampleLevel::Bias(_) | crate::SampleLevel::Gradient { .. }
++                    )
 +                {
 +                    return Err(ExpressionError::ComparisonSamplingMismatch {
 +                        image: class,
@@ -18666,7 +18843,7 @@ index 3972ca1fb0..20136b8ae7 100644
  
                  // check texture coordinates type
                  let num_components = match dim {
-@@ -586,6 +1015,9 @@ impl super::Validator {
+@@ -586,6 +1016,9 @@ impl super::Validator {
  
                  // check constant offset
                  if let Some(const_expr) = offset {
@@ -18676,7 +18853,7 @@ index 3972ca1fb0..20136b8ae7 100644
                      if !expr_kind.is_const(const_expr) {
                          return Err(ExpressionError::InvalidSampleOffsetExprType);
                      }
-@@ -600,6 +1032,23 @@ impl super::Validator {
+@@ -600,6 +1033,23 @@ impl super::Validator {
                              return Err(ExpressionError::InvalidSampleOffset(dim, const_expr));
                          }
                      }
@@ -18700,7 +18877,7 @@ index 3972ca1fb0..20136b8ae7 100644
                  }
  
                  // check depth reference type
-@@ -620,7 +1069,7 @@ impl super::Validator {
+@@ -620,7 +1070,7 @@ impl super::Validator {
                      match dim {
                          crate::ImageDimension::D2 | crate::ImageDimension::Cube => {}
                          crate::ImageDimension::D1 | crate::ImageDimension::D3 => {
@@ -18709,7 +18886,7 @@ index 3972ca1fb0..20136b8ae7 100644
                          }
                      };
                      let max_component = match class {
-@@ -699,7 +1148,7 @@ impl super::Validator {
+@@ -699,7 +1149,7 @@ impl super::Validator {
                                      ..
                                  }) => {}
                                  _ => {
@@ -18718,7 +18895,7 @@ index 3972ca1fb0..20136b8ae7 100644
                                  }
                              },
                              _ => match resolver[expr] {
-@@ -707,7 +1156,7 @@ impl super::Validator {
+@@ -707,7 +1157,7 @@ impl super::Validator {
                                      kind: Sk::Float, ..
                                  }) => {}
                                  _ => {
@@ -18727,7 +18904,7 @@ index 3972ca1fb0..20136b8ae7 100644
                                  }
                              },
                          }
-@@ -748,7 +1197,9 @@ impl super::Validator {
+@@ -748,7 +1198,9 @@ impl super::Validator {
                                      },
                              } if size as u32 == num_components => {}
                              _ => {
@@ -18738,7 +18915,7 @@ index 3972ca1fb0..20136b8ae7 100644
                              }
                          }
                          match resolver[y] {
-@@ -763,7 +1214,9 @@ impl super::Validator {
+@@ -763,7 +1215,9 @@ impl super::Validator {
                                      },
                              } if size as u32 == num_components => {}
                              _ => {
@@ -18749,7 +18926,7 @@ index 3972ca1fb0..20136b8ae7 100644
                              }
                          }
                          ShaderStages::all()
-@@ -846,7 +1299,7 @@ impl super::Validator {
+@@ -846,7 +1300,7 @@ impl super::Validator {
                                      _ => {
                                          return Err(ExpressionError::InvalidImageOtherIndexType(
                                              level,
@@ -18758,7 +18935,7 @@ index 3972ca1fb0..20136b8ae7 100644
                                      }
                                  }
                                  class.is_mipmapped()
-@@ -992,11 +1445,7 @@ impl super::Validator {
+@@ -992,11 +1446,7 @@ impl super::Validator {
                          }
                      }
                      Bo::LogicalAnd | Bo::LogicalOr => match *left_inner {
@@ -18771,7 +18948,7 @@ index 3972ca1fb0..20136b8ae7 100644
                          ref other => {
                              log::debug!("Op {op:?} left type {other:?}");
                              false
-@@ -1071,6 +1520,11 @@ impl super::Validator {
+@@ -1071,6 +1521,11 @@ impl super::Validator {
                  if matches!(op, Bo::ShiftLeft | Bo::ShiftRight) {
                      Self::validate_constant_shift_amounts(left_inner, right, module, function)?;
                  }
@@ -18783,7 +18960,7 @@ index 3972ca1fb0..20136b8ae7 100644
                  ShaderStages::all()
              }
              E::Select {
-@@ -1124,12 +1578,14 @@ impl super::Validator {
+@@ -1124,12 +1579,14 @@ impl super::Validator {
              E::Derivative { expr, .. } => {
                  match resolver[expr] {
                      Ti::Scalar(Sc {
@@ -18800,7 +18977,7 @@ index 3972ca1fb0..20136b8ae7 100644
                              },
                          ..
                      } => {}
-@@ -1236,6 +1692,63 @@ impl super::Validator {
+@@ -1236,6 +1693,65 @@ impl super::Validator {
                      return Err(ExpressionError::WrongArgumentCount(fun));
                  }
  
@@ -18834,8 +19011,10 @@ index 3972ca1fb0..20136b8ae7 100644
 +                        )?;
 +                    }
 +                }
-+                if matches!(fun, crate::MathFunction::ExtractBits | crate::MathFunction::InsertBits)
-+                {
++                if matches!(
++                    fun,
++                    crate::MathFunction::ExtractBits | crate::MathFunction::InsertBits
++                ) {
 +                    let (value, offset, count) = match (fun, actuals) {
 +                        (crate::MathFunction::ExtractBits, [value, offset, count]) => {
 +                            (*value, *offset, *count)
@@ -18864,7 +19043,7 @@ index 3972ca1fb0..20136b8ae7 100644
                  ShaderStages::all()
              }
              E::As {
-@@ -1259,6 +1772,37 @@ impl super::Validator {
+@@ -1259,6 +1775,37 @@ impl super::Validator {
                  }
                  ShaderStages::all()
              }
@@ -18902,7 +19081,7 @@ index 3972ca1fb0..20136b8ae7 100644
              E::CallResult(function) => mod_info.functions[function.index()].available_stages,
              E::AtomicResult { .. } => {
                  // These expressions are validated when we check the `Atomic` statement
-@@ -1297,6 +1841,153 @@ impl super::Validator {
+@@ -1297,6 +1844,151 @@ impl super::Validator {
                      return Err(ExpressionError::InvalidArrayType(expr));
                  }
              },
@@ -18981,9 +19160,7 @@ index 3972ca1fb0..20136b8ae7 100644
 +                    return Err(ExpressionError::InvalidBufferLengthArg(pointer));
 +                }
 +                if matches!(expression, E::BufferArrayView { .. })
-+                    && self.types[base.index()]
-+                        .flags
-+                        .contains(TypeFlags::SIZED)
++                    && self.types[base.index()].flags.contains(TypeFlags::SIZED)
 +                {
 +                    return Err(ExpressionError::InvalidBufferArrayViewType(root));
 +                }
@@ -19056,7 +19233,7 @@ index 3972ca1fb0..20136b8ae7 100644
              E::RayQueryProceedResult => ShaderStages::all(),
              E::RayQueryGetIntersection {
                  query,
-@@ -1409,6 +2100,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
+@@ -1409,6 +2101,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
      let is_nan = match literal {
          crate::Literal::F64(v) => v.is_nan(),
          crate::Literal::F32(v) => v.is_nan(),
@@ -19064,7 +19241,7 @@ index 3972ca1fb0..20136b8ae7 100644
          _ => false,
      };
      if is_nan {
-@@ -1418,6 +2110,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
+@@ -1418,6 +2111,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
      let is_infinite = match literal {
          crate::Literal::F64(v) => v.is_infinite(),
          crate::Literal::F32(v) => v.is_infinite(),
@@ -19072,7 +19249,7 @@ index 3972ca1fb0..20136b8ae7 100644
          _ => false,
      };
      if is_infinite {
-@@ -1427,6 +2120,44 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
+@@ -1427,6 +2121,44 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
      Ok(())
  }
  
@@ -19653,7 +19830,7 @@ index 93af8a69df..9e8d2d7ce5 100644
                  condition,
                  ref accept,
 diff --git a/naga/src/valid/interface.rs b/naga/src/valid/interface.rs
-index 98924cbc5c..c5f52bc2ab 100644
+index 98924cbc5c..b0a1fe1179 100644
 --- a/naga/src/valid/interface.rs
 +++ b/naga/src/valid/interface.rs
 @@ -16,6 +16,10 @@ const MAX_WORKGROUP_SIZE: u32 = 0x4000;
@@ -19940,12 +20117,11 @@ index 98924cbc5c..c5f52bc2ab 100644
              .map_err(WithSpan::into_other)?;
  
          // Validate the task shader payload.
-@@ -1441,6 +1510,13 @@ impl super::Validator {
+@@ -1441,6 +1510,12 @@ impl super::Validator {
                  continue;
              }
  
-+            if ep.stage == crate::ShaderStage::Vertex
-+                && type_contains_atomic(&module.types, var.ty)
++            if ep.stage == crate::ShaderStage::Vertex && type_contains_atomic(&module.types, var.ty)
 +            {
 +                return Err(EntryPointError::AtomicInInvalidStage
 +                    .with_span_handle(var_handle, &module.global_variables));
@@ -19954,12 +20130,14 @@ index 98924cbc5c..c5f52bc2ab 100644
              if var.space == crate::AddressSpace::TaskPayload {
                  if ep.task_payload != Some(var_handle) {
                      return Err(EntryPointError::WrongTaskPayloadUsed
-@@ -1456,24 +1532,31 @@ impl super::Validator {
+@@ -1456,24 +1531,33 @@ impl super::Validator {
              let allowed_usage = match var.space {
                  crate::AddressSpace::Function => unreachable!(),
                  crate::AddressSpace::Uniform => GlobalUse::READ | GlobalUse::QUERY,
 -                crate::AddressSpace::Storage { access } => storage_usage(access),
-+                crate::AddressSpace::Storage { access } => storage_usage_for_stage(access, ep.stage),
++                crate::AddressSpace::Storage { access } => {
++                    storage_usage_for_stage(access, ep.stage)
++                }
                  crate::AddressSpace::Handle => match module.types[var.ty].inner {
                      crate::TypeInner::BindingArray { base, .. } => match module.types[base].inner {
                          crate::TypeInner::Image {
@@ -19990,7 +20168,7 @@ index 98924cbc5c..c5f52bc2ab 100644
                  crate::AddressSpace::TaskPayload => {
                      GlobalUse::READ
                          | GlobalUse::QUERY
-@@ -1483,7 +1566,7 @@ impl super::Validator {
+@@ -1483,7 +1567,7 @@ impl super::Validator {
                              GlobalUse::empty()
                          }
                  }
@@ -58005,7 +58183,7 @@ index b9a69e9b7a..e666630611 100644
      Ok(())
  }
 diff --git a/wgpu-core/src/command/render.rs b/wgpu-core/src/command/render.rs
-index 0af7634028..262cb5fa7b 100644
+index 0af7634028..4373e138ae 100644
 --- a/wgpu-core/src/command/render.rs
 +++ b/wgpu-core/src/command/render.rs
 @@ -19,8 +19,9 @@ use crate::{
@@ -58074,7 +58252,52 @@ index 0af7634028..262cb5fa7b 100644
                  });
              }
  
-@@ -997,6 +1022,7 @@ impl RenderPassInfo {
+@@ -655,6 +680,10 @@ pub enum ColorAttachmentError {
+     },
+     #[error("Color attachment's usage contains {0:?}. This can only be used with StoreOp::{1:?}, but StoreOp::{2:?} was provided")]
+     InvalidUsageForStoreOp(TextureUsages, StoreOp, StoreOp),
++    #[error("Transient attachments cannot use LoadOp::Load")]
++    TransientAttachmentWithLoad,
++    #[error("A transient attachment cannot be used as a resolve target")]
++    TransientAttachmentAsResolveTarget,
+ }
+ 
+ impl WebGpuError for ColorAttachmentError {
+@@ -672,6 +701,8 @@ pub enum AttachmentError {
+     ReadOnlyWithLoad,
+     #[error("StoreOp must be None for read-only attachments")]
+     ReadOnlyWithStore,
++    #[error("Transient attachments cannot use LoadOp::Load")]
++    TransientAttachmentWithLoad,
+     #[error("Attachment without load")]
+     NoLoad,
+     #[error("Attachment without store")]
+@@ -952,9 +983,23 @@ impl RenderPassInfo {
+         store_op: StoreOp,
+         texture_memory_actions: &mut CommandBufferTextureMemoryActions,
+         view: &TextureView,
++        depth_slice: Option<u32>,
+         pending_discard_init_fixups: &mut SurfacesInDiscardState,
+     ) {
+-        if matches!(load_op, LoadOp::Load) {
++        // Initialization is tracked at whole-mip granularity for 3D textures.
++        // A render pass only writes one depth slice, so first initialize an
++        // otherwise uninitialized mip before marking it initialized.
++        let partial_z = depth_slice.is_some()
++            && view.parent.desc.dimension == wgt::TextureDimension::D3
++            && view
++                .parent
++                .desc
++                .size
++                .mip_level_size(view.selector.mips.start, view.parent.desc.dimension)
++                .depth_or_array_layers
++                > 1;
++
++        if matches!(load_op, LoadOp::Load) || (partial_z && store_op == StoreOp::Store) {
+             pending_discard_init_fixups.extend(texture_memory_actions.register_init_action(
+                 &TextureInitTrackerAction {
+                     texture: view.parent.clone(),
+@@ -997,6 +1042,7 @@ impl RenderPassInfo {
          pending_query_resets: &mut QueryResetMap,
          pending_discard_init_fixups: &mut SurfacesInDiscardState,
          snatch_guard: &SnatchGuard<'_>,
@@ -58082,7 +58305,44 @@ index 0af7634028..262cb5fa7b 100644
          multiview_mask: Option<NonZeroU32>,
      ) -> Result<Self, RenderPassErrorInner> {
          profiling::scope!("RenderPassInfo::start");
-@@ -1471,6 +1497,8 @@ impl RenderPassInfo {
+@@ -1102,6 +1148,7 @@ impl RenderPassInfo {
+                     at.depth.store_op(),
+                     texture_memory_actions,
+                     view,
++                    None,
+                     pending_discard_init_fixups,
+                 );
+             } else if !ds_aspects.contains(hal::FormatAspects::DEPTH) {
+@@ -1110,6 +1157,7 @@ impl RenderPassInfo {
+                     at.stencil.store_op(),
+                     texture_memory_actions,
+                     view,
++                    None,
+                     pending_discard_init_fixups,
+                 );
+             } else {
+@@ -1337,6 +1385,7 @@ impl RenderPassInfo {
+                 at.store_op,
+                 texture_memory_actions,
+                 color_view,
++                at.depth_slice,
+                 pending_discard_init_fixups,
+             );
+             render_attachments
+@@ -1354,6 +1403,12 @@ impl RenderPassInfo {
+                     resolve: true,
+                 };
+ 
++                if resolve_view.desc.usage.contains(TextureUsages::TRANSIENT) {
++                    return Err(RenderPassErrorInner::ColorAttachment(
++                        ColorAttachmentError::TransientAttachmentAsResolveTarget,
++                    ));
++                }
++
+                 let render_extent = resolve_view.render_extent.map_err(|reason| {
+                     RenderPassErrorInner::TextureViewIsNotRenderable {
+                         location: resolve_location,
+@@ -1471,6 +1526,8 @@ impl RenderPassInfo {
                  pending_query_resets.use_query_set(query_set, index);
              }
  
@@ -58091,7 +58351,37 @@ index 0af7634028..262cb5fa7b 100644
              Some(hal::PassTimestampWrites {
                  query_set: query_set.raw(),
                  beginning_of_pass_write_index: tw.beginning_of_pass_write_index,
-@@ -1925,6 +1953,7 @@ pub(super) fn encode_render_pass(
+@@ -1674,6 +1731,13 @@ impl Global {
+                             ),
+                         ));
+                     }
++                    if view.desc.usage.contains(TextureUsages::TRANSIENT)
++                        && *load_op == LoadOp::Load
++                    {
++                        return Err(RenderPassErrorInner::ColorAttachment(
++                            ColorAttachmentError::TransientAttachmentWithLoad,
++                        ));
++                    }
+ 
+                     let resolve_target = if let Some(resolve_target_id) = resolve_target {
+                         let rt_arc = texture_views.get(*resolve_target_id).get()?;
+@@ -1711,6 +1775,15 @@ impl Global {
+                         )));
+                     }
+ 
++                    if view.desc.usage.contains(TextureUsages::TRANSIENT)
++                        && (depth_stencil_attachment.depth.load_op == Some(LoadOp::Load)
++                            || depth_stencil_attachment.stencil.load_op == Some(LoadOp::Load))
++                    {
++                        return Err(RenderPassErrorInner::InvalidAttachment(
++                            AttachmentError::TransientAttachmentWithLoad,
++                        ));
++                    }
++
+                     Some(ResolvedRenderPassDepthStencilAttachment {
+                         view,
+                         depth: if format.has_depth_aspect() {
+@@ -1925,6 +1998,7 @@ pub(super) fn encode_render_pass(
              &mut pending_query_resets,
              &mut pending_discard_init_fixups,
              parent_state.snatch_guard,
@@ -58099,7 +58389,7 @@ index 0af7634028..262cb5fa7b 100644
              multiview_mask,
          )
          .map_pass_err(pass_scope)?;
-@@ -1964,6 +1993,8 @@ pub(super) fn encode_render_pass(
+@@ -1964,6 +2038,8 @@ pub(super) fn encode_render_pass(
                          .indirect_draw_validation_resources,
                      snatch_guard: parent_state.snatch_guard,
                      debug_scope_depth: &mut debug_scope_depth,
@@ -58108,7 +58398,7 @@ index 0af7634028..262cb5fa7b 100644
                  },
                  pending_discard_init_fixups,
                  scope: device.new_usage_scope(),
-@@ -2022,6 +2053,10 @@ pub(super) fn encode_render_pass(
+@@ -2022,6 +2098,10 @@ pub(super) fn encode_render_pass(
                      set_vertex_buffer(&mut state, device, slot, buffer, offset, size)
                          .map_pass_err(scope)?;
                  }
@@ -58119,7 +58409,7 @@ index 0af7634028..262cb5fa7b 100644
                  ArcRenderCommand::SetBlendConstant(ref color) => {
                      set_blend_constant(&mut state, color);
                  }
-@@ -2211,6 +2246,7 @@ pub(super) fn encode_render_pass(
+@@ -2211,6 +2291,7 @@ pub(super) fn encode_render_pass(
                      end_occlusion_query(
                          state.pass.base.raw_encoder,
                          &mut state.active_occlusion_query,
@@ -58127,7 +58417,7 @@ index 0af7634028..262cb5fa7b 100644
                      )
                      .map_pass_err(scope)?;
                  }
-@@ -2242,6 +2278,7 @@ pub(super) fn encode_render_pass(
+@@ -2242,6 +2323,7 @@ pub(super) fn encode_render_pass(
                      end_pipeline_statistics_query(
                          state.pass.base.raw_encoder,
                          &mut state.active_pipeline_statistics_query,
@@ -58135,7 +58425,7 @@ index 0af7634028..262cb5fa7b 100644
                      )
                      .map_pass_err(scope)?;
                  }
-@@ -2339,7 +2376,9 @@ pub(super) fn encode_render_pass(
+@@ -2339,7 +2421,9 @@ pub(super) fn encode_render_pass(
          }
      }
  
@@ -58146,7 +58436,7 @@ index 0af7634028..262cb5fa7b 100644
  
      Ok(())
  }
-@@ -2523,6 +2562,22 @@ fn set_vertex_buffer(
+@@ -2523,6 +2607,22 @@ fn set_vertex_buffer(
      Ok(())
  }
  
@@ -58169,7 +58459,18 @@ index 0af7634028..262cb5fa7b 100644
  fn set_blend_constant(state: &mut State, color: &Color) {
      api_log!("RenderPass::set_blend_constant");
  
-@@ -3144,6 +3199,11 @@ fn execute_bundle(
+@@ -2541,6 +2641,10 @@ fn set_blend_constant(state: &mut State, color: &Color) {
+ fn set_stencil_reference(state: &mut State, value: u32) {
+     api_log!("RenderPass::set_stencil_reference {value}");
+ 
++    // WebGPU stencil attachments expose an 8-bit stencil aspect. Keep only
++    // the bits representable by that aspect before comparing or forwarding
++    // the reference to the backend.
++    let value = value & 0xff;
+     state.stencil_reference = value;
+     if state
+         .pipeline_flags
+@@ -3144,6 +3248,11 @@ fn execute_bundle(
      }
  
      unsafe {
@@ -58181,7 +58482,7 @@ index 0af7634028..262cb5fa7b 100644
          bundle.execute(
              state.pass.base.raw_encoder,
              state.pass.base.indirect_draw_validation_resources,
-@@ -3273,19 +3333,24 @@ impl Global {
+@@ -3273,19 +3382,24 @@ impl Global {
          &self,
          pass: &mut RenderPass,
          slot: u32,
@@ -58390,10 +58691,28 @@ index 30008354fe..c3545b0495 100644
                          if let Err(e) = baked.encoder.open_pass(hal_label(
                              Some("(wgpu internal) Transit"),
 diff --git a/wgpu-core/src/device/resource.rs b/wgpu-core/src/device/resource.rs
-index e6f0a929ae..b7f94a85e6 100644
+index e6f0a929ae..f9b09390da 100644
 --- a/wgpu-core/src/device/resource.rs
 +++ b/wgpu-core/src/device/resource.rs
-@@ -2270,7 +2270,7 @@ impl Device {
+@@ -1500,6 +1500,17 @@ impl Device {
+                     extra_usage,
+                 ));
+             }
++            if !desc.view_formats.is_empty() {
++                return Err(CreateTextureError::TransientTextureWithViewFormats);
++            }
++            if desc.dimension != wgt::TextureDimension::D2
++                || desc.mip_level_count != 1
++                || desc.size.depth_or_array_layers != 1
++            {
++                return Err(CreateTextureError::InvalidUsage(
++                    wgt::TextureUsages::TRANSIENT,
++                ));
++            }
+         }
+ 
+         let format_features = self
+@@ -2270,7 +2281,7 @@ impl Device {
      ) -> Result<Arc<pipeline::ShaderModule>, pipeline::CreateShaderModuleError> {
          self.check_is_valid()?;
  
@@ -58402,18 +58721,23 @@ index e6f0a929ae..b7f94a85e6 100644
              #[cfg(feature = "wgsl")]
              pipeline::ShaderModuleSource::Wgsl(code) => {
                  profiling::scope!("naga::front::wgsl::parse");
-@@ -2286,7 +2286,9 @@ impl Device {
+@@ -2286,7 +2297,14 @@ impl Device {
                          inner: Box::new(inner),
                      })
                  })?;
 -                (Cow::Owned(module), code.into_owned())
 +                let compilation_diagnostics = frontend.diagnostics().to_vec();
 +                let code = code.into_owned();
-+                (Cow::Owned(module), code.clone(), Some(code), compilation_diagnostics)
++                (
++                    Cow::Owned(module),
++                    code.clone(),
++                    Some(code),
++                    compilation_diagnostics,
++                )
              }
              #[cfg(feature = "spirv")]
              pipeline::ShaderModuleSource::SpirV(spv, options) => {
-@@ -2299,7 +2301,7 @@ impl Device {
+@@ -2299,7 +2317,7 @@ impl Device {
                          inner: Box::new(inner),
                      })
                  })?;
@@ -58422,7 +58746,7 @@ index e6f0a929ae..b7f94a85e6 100644
              }
              #[cfg(feature = "glsl")]
              pipeline::ShaderModuleSource::Glsl(code, options) => {
-@@ -2312,24 +2314,11 @@ impl Device {
+@@ -2312,24 +2330,11 @@ impl Device {
                          inner: Box::new(inner),
                      })
                  })?;
@@ -58449,7 +58773,7 @@ index e6f0a929ae..b7f94a85e6 100644
          profiling::scope!("naga::validate");
          let debug_source =
              if self.instance_flags.contains(wgt::InstanceFlags::DEBUG) && !source.is_empty() {
-@@ -2359,7 +2348,17 @@ impl Device {
+@@ -2359,7 +2364,17 @@ impl Device {
              })
          })?;
  
@@ -58468,7 +58792,7 @@ index e6f0a929ae..b7f94a85e6 100644
          let hal_shader = hal::ShaderInput::Naga(hal::NagaShader {
              module,
              info,
-@@ -2388,6 +2387,7 @@ impl Device {
+@@ -2388,6 +2403,7 @@ impl Device {
              raw: ManuallyDrop::new(raw),
              device: self.clone(),
              interface: Some(interface),
@@ -58476,7 +58800,7 @@ index e6f0a929ae..b7f94a85e6 100644
              label: desc.label.to_string(),
          };
  
-@@ -2480,6 +2480,7 @@ impl Device {
+@@ -2480,6 +2496,7 @@ impl Device {
              raw: ManuallyDrop::new(raw),
              device: self.clone(),
              interface: None,
@@ -58484,7 +58808,7 @@ index e6f0a929ae..b7f94a85e6 100644
              label: descriptor.label.to_string(),
          };
  
-@@ -3888,6 +3889,16 @@ impl Device {
+@@ -3888,6 +3905,16 @@ impl Device {
              }
          }
  
@@ -58501,7 +58825,7 @@ index e6f0a929ae..b7f94a85e6 100644
          let pipeline_layout = match binding_layout_source {
              validation::BindingLayoutSource::Provided(pipeline_layout) => pipeline_layout,
              validation::BindingLayoutSource::Derived(entries) => {
-@@ -3943,6 +3954,7 @@ impl Device {
+@@ -3943,6 +3970,7 @@ impl Device {
              layout: pipeline_layout,
              device: self.clone(),
              _shader_module: shader_module,
@@ -58509,7 +58833,7 @@ index e6f0a929ae..b7f94a85e6 100644
              late_sized_buffer_groups,
              label: desc.label.to_string(),
              tracking_data: TrackingData::new(self.tracker_indices.compute_pipelines.clone()),
-@@ -4078,13 +4090,11 @@ impl Device {
+@@ -4078,13 +4106,11 @@ impl Device {
                      last_stride = last_stride.max(attribute_stride);
                  }
                  vertex_steps.push(pipeline::VertexStep {
@@ -58524,7 +58848,7 @@ index e6f0a929ae..b7f94a85e6 100644
                  vertex_buffers.push(hal::VertexBufferLayout {
                      array_stride: vb_state.array_stride,
                      step_mode: vb_state.step_mode,
-@@ -4622,6 +4632,19 @@ impl Device {
+@@ -4622,6 +4648,19 @@ impl Device {
              }
          };
  
@@ -58544,7 +58868,7 @@ index e6f0a929ae..b7f94a85e6 100644
          // Multiview is only supported if the feature is enabled
          if let Some(mv_mask) = desc.multiview_mask {
              self.require_features(wgt::Features::MULTIVIEW)?;
-@@ -4940,6 +4963,10 @@ impl Device {
+@@ -4940,6 +4979,10 @@ impl Device {
              label: desc.label.to_string(),
              tracking_data: TrackingData::new(self.tracker_indices.query_sets.clone()),
              desc: desc.map_label(|_| ()),
@@ -58763,18 +59087,18 @@ index 527abf684e..f52a290ef4 100644
      rank TEXTURE_BIND_GROUPS "Texture::bind_groups" followed by { }
      rank TEXTURE_INITIALIZATION_STATUS "Texture::initialization_status" followed by { }
 diff --git a/wgpu-core/src/pipeline.rs b/wgpu-core/src/pipeline.rs
-index a9d3ad0a8e..3245e4c30e 100644
+index a9d3ad0a8e..b07636f446 100644
 --- a/wgpu-core/src/pipeline.rs
 +++ b/wgpu-core/src/pipeline.rs
-@@ -13,6 +13,8 @@ use thiserror::Error;
- use wgt::error::{ErrorType, WebGpuError};
- 
- pub use crate::pipeline_cache::PipelineCacheValidationError;
-+pub use naga::front::wgsl::Diagnostic as ShaderCompilationDiagnostic;
+@@ -24,6 +24,8 @@ use crate::{
+     resource::{InvalidResourceError, Labeled, TrackingData},
+     resource_log, validation, Label,
+ };
 +pub use naga::diagnostic_filter::Severity as ShaderCompilationDiagnosticSeverity;
- use crate::{
-     binding_model::{
-         BindGroupLayout, CreateBindGroupLayoutError, CreatePipelineLayoutError,
++pub use naga::front::wgsl::Diagnostic as ShaderCompilationDiagnostic;
+ 
+ /// Information about buffer bindings, which
+ /// is validated against the shader (and pipeline)
 @@ -65,6 +67,8 @@ pub struct ShaderModule {
      pub(crate) raw: ManuallyDrop<Box<dyn hal::DynShaderModule>>,
      pub(crate) device: Arc<Device>,
@@ -58855,10 +59179,27 @@ index a9d3ad0a8e..3245e4c30e 100644
              last_stride: 0,
              mode: wgt::VertexStepMode::Vertex,
 diff --git a/wgpu-core/src/resource.rs b/wgpu-core/src/resource.rs
-index e609b9686a..38d9f271be 100644
+index e609b9686a..edb25fa996 100644
 --- a/wgpu-core/src/resource.rs
 +++ b/wgpu-core/src/resource.rs
-@@ -2165,6 +2165,7 @@ pub struct QuerySet {
+@@ -1610,6 +1610,8 @@ pub enum CreateTextureError {
+     InvalidUsage(wgt::TextureUsages),
+     #[error("Texture usage {0:?} is not compatible with texture usage {1:?}")]
+     IncompatibleUsage(wgt::TextureUsages, wgt::TextureUsages),
++    #[error("Transient attachment textures cannot specify view formats")]
++    TransientTextureWithViewFormats,
+     #[error(transparent)]
+     InvalidDimension(#[from] TextureDimensionError),
+     #[error("Depth texture ({1:?}) can't be created as {0:?}")]
+@@ -1666,6 +1668,7 @@ impl WebGpuError for CreateTextureError {
+ 
+             Self::InvalidUsage(_)
+             | Self::IncompatibleUsage(_, _)
++            | Self::TransientTextureWithViewFormats
+             | Self::InvalidDepthDimension(_, _)
+             | Self::InvalidCompressedDimension(_, _)
+             | Self::InvalidMipLevelCount { .. }
+@@ -2165,6 +2168,7 @@ pub struct QuerySet {
      pub(crate) label: String,
      pub(crate) tracking_data: TrackingData,
      pub(crate) desc: wgt::QuerySetDescriptor<()>,
@@ -59216,10 +59557,53 @@ index 588a284789..a06e925624 100644
              max_dynamic_uniform_buffers_per_pipeline_layout: ALLOC_MAX_U32,
              max_dynamic_storage_buffers_per_pipeline_layout: ALLOC_MAX_U32,
 diff --git a/wgpu-hal/src/vulkan/adapter.rs b/wgpu-hal/src/vulkan/adapter.rs
-index 6e4bbf04bf..7d08298c1c 100644
+index 6e4bbf04bf..5db114fee0 100644
 --- a/wgpu-hal/src/vulkan/adapter.rs
 +++ b/wgpu-hal/src/vulkan/adapter.rs
-@@ -1642,6 +1642,7 @@ impl PhysicalDeviceProperties {
+@@ -1457,12 +1457,17 @@ impl PhysicalDeviceProperties {
+         // Prevent very large buffers on mesa and most android devices, and in all cases
+         // don't risk confusing JS by exceeding the range of a double.
+         let is_nvidia = self.properties.vendor_id == crate::auxil::db::nvidia::VENDOR;
+-        let max_buffer_size_cap =
+-            if (cfg!(target_os = "linux") || cfg!(target_os = "android")) && !is_nvidia {
+-                i32::MAX as u64
+-            } else {
+-                1u64 << 52
+-            };
++        let max_buffer_size_cap = if is_nvidia {
++            // NVIDIA drivers expose a very large virtual maxBufferSize, but
++            // buffers near that value cannot be backed by a single allocation.
++            // Keep the WebGPU-visible limit within the range that the driver
++            // can reliably create (also below the 2 GiB storage-buffer issue).
++            (1u64 << 31) - 4
++        } else if cfg!(target_os = "linux") || cfg!(target_os = "android") {
++            i32::MAX as u64
++        } else {
++            1u64 << 52
++        };
+ 
+         let max_buffer_size = max_buffer_size.min(max_buffer_size_cap);
+ 
+@@ -1609,11 +1614,13 @@ impl PhysicalDeviceProperties {
+             max_per_set_descriptors / MAX_SHADER_STAGES_PER_PIPELINE,
+         );
+ 
+-        // Use max(default, maxPerSetDescriptors) since the spec requires this
+-        // limit to be at least 1000. This is ok because we already lowered
+-        // all the other relevant per stage limits so their sum is lower
+-        // than maxPerSetDescriptors.
+-        let max_bindings_per_bind_group = 1000.max(max_per_set_descriptors);
++        // Keep the exposed WebGPU limit at its required baseline. Very large
++        // raw descriptor counts can imply millions of bind group layout
++        // entries; applications can still request larger values on backends
++        // that expose them, but Vulkan's descriptor indexing maxima are not a
++        // practical WebGPU bind group limit. `adjust_raw_limits` below caps
++        // per-stage limits so their combined guarantee remains consistent.
++        let max_bindings_per_bind_group = 1000;
+ 
+         // TODO: programmatically determine this, if possible. It's unclear whether we can
+         // as of https://github.com/gpuweb/gpuweb/issues/2965#issuecomment-1361315447.
+@@ -1642,6 +1649,7 @@ impl PhysicalDeviceProperties {
              max_texture_dimension_3d: limits.max_image_dimension3_d,
              max_texture_array_layers: limits.max_image_array_layers,
              max_bind_groups: limits.max_bound_descriptor_sets,
@@ -59227,7 +59611,7 @@ index 6e4bbf04bf..7d08298c1c 100644
              max_bindings_per_bind_group,
              max_dynamic_uniform_buffers_per_pipeline_layout: limits
                  .max_descriptor_set_uniform_buffers_dynamic,
-@@ -2348,7 +2349,6 @@ impl super::Instance {
+@@ -2348,7 +2356,6 @@ impl super::Instance {
                  .map(|a| a.max_multiview_instance_index)
                  .unwrap_or(0),
              scratch_buffer_alignment: alignments.ray_tracing_scratch_buffer_alignment,
@@ -59528,3 +59912,427 @@ index 612a226712..328445ae7d 100644
      }
  
      fn set_immediates(&mut self, offset: u32, data: &[u8]) {
+diff --git a/naga/src/front/wgsl/lower/behavior.rs b/naga/src/front/wgsl/lower/behavior.rs
+new file mode 100644
+index 0000000000..b5d44f94da
+--- /dev/null
++++ b/naga/src/front/wgsl/lower/behavior.rs
+@@ -0,0 +1,418 @@
++//! WGSL statement behavior analysis (WGSL §9.7).
++
++use alloc::vec;
++use alloc::vec::Vec;
++
++use crate::front::wgsl::parse::ast;
++use crate::Arena;
++use crate::{ir, Span};
++
++use crate::front::wgsl::error::Error;
++
++const NEXT: u8 = 1 << 0;
++const BREAK: u8 = 1 << 1;
++const CONTINUE: u8 = 1 << 2;
++const RETURN: u8 = 1 << 3;
++
++fn sequence(first: u8, second: impl FnOnce() -> u8) -> u8 {
++    if first & NEXT == 0 {
++        first
++    } else {
++        (first & !NEXT) | second()
++    }
++}
++
++fn block_behavior(block: &ir::Block, functions: &[u8]) -> u8 {
++    let mut behavior = NEXT;
++    for statement in block {
++        behavior = sequence(behavior, || statement_behavior(statement, functions));
++    }
++    behavior
++}
++
++fn statement_behavior(statement: &ir::Statement, functions: &[u8]) -> u8 {
++    use ir::Statement as S;
++    match statement {
++        S::Block(block) | S::DiagnosticFilterBlock { block, .. } => {
++            block_behavior(block, functions)
++        }
++        S::If { accept, reject, .. } => {
++            block_behavior(accept, functions) | block_behavior(reject, functions)
++        }
++        S::Switch { cases, .. } => {
++            let mut behavior = 0;
++            for case in cases {
++                behavior |= block_behavior(&case.body, functions);
++            }
++            if behavior & BREAK != 0 {
++                behavior = (behavior & !BREAK) | NEXT;
++            }
++            behavior
++        }
++        S::Loop {
++            body,
++            continuing,
++            break_if,
++        } => {
++            let body_behavior = block_behavior(body, functions);
++            if body_behavior == RETURN {
++                return RETURN;
++            }
++            let mut behavior = body_behavior | block_behavior(continuing, functions);
++            if break_if.is_some() || behavior & BREAK != 0 {
++                behavior = (behavior & !(BREAK | CONTINUE)) | NEXT;
++            } else {
++                behavior &= !(NEXT | CONTINUE | BREAK);
++            }
++            behavior
++        }
++        S::Break => BREAK,
++        S::Continue => CONTINUE,
++        S::Return { .. } => RETURN,
++        // WGSL discard has {Next} behavior.
++        S::Kill => NEXT,
++        S::Call { function, .. } => functions.get(function.index()).copied().unwrap_or(NEXT),
++        _ => NEXT,
++    }
++}
++
++fn validate_loop_continuing(block: &ir::Block, functions: &[u8], error: &mut Option<Span>) {
++    use ir::Statement as S;
++    for (statement, span) in block.span_iter() {
++        match statement {
++            S::Loop {
++                body, continuing, ..
++            } => {
++                validate_loop_continuing(body, functions, error);
++                validate_loop_continuing(continuing, functions, error);
++                let behavior = block_behavior(continuing, functions);
++                if behavior & (CONTINUE | RETURN) != 0 {
++                    *error = Some(*span);
++                }
++            }
++            S::Block(nested) | S::DiagnosticFilterBlock { block: nested, .. } => {
++                validate_loop_continuing(nested, functions, error)
++            }
++            S::If { accept, reject, .. } => {
++                validate_loop_continuing(accept, functions, error);
++                validate_loop_continuing(reject, functions, error);
++            }
++            S::Switch { cases, .. } => {
++                for case in cases {
++                    validate_loop_continuing(&case.body, functions, error);
++                }
++            }
++            _ => {}
++        }
++    }
++}
++
++fn find_empty_statement_behavior(block: &ir::Block, functions: &[u8]) -> Option<Span> {
++    use ir::Statement as S;
++
++    for (statement, span) in block.span_iter() {
++        if statement_behavior(statement, functions) == 0 {
++            return Some(*span);
++        }
++
++        let nested = match statement {
++            S::Block(block) | S::DiagnosticFilterBlock { block, .. } => {
++                find_empty_statement_behavior(block, functions)
++            }
++            S::If { accept, reject, .. } => find_empty_statement_behavior(accept, functions)
++                .or_else(|| find_empty_statement_behavior(reject, functions)),
++            S::Switch { cases, .. } => cases
++                .iter()
++                .find_map(|case| find_empty_statement_behavior(&case.body, functions)),
++            S::Loop {
++                body, continuing, ..
++            } => find_empty_statement_behavior(body, functions)
++                .or_else(|| find_empty_statement_behavior(continuing, functions)),
++            _ => None,
++        };
++        if nested.is_some() {
++            return nested;
++        }
++    }
++    None
++}
++
++fn collect_expression_locals(
++    handle: crate::Handle<ast::Expression<'_>>,
++    expressions: &Arena<ast::Expression<'_>>,
++    locals: &mut Vec<crate::Handle<ast::Local>>,
++) {
++    use ast::{Expression as E, IdentExpr};
++    match &expressions[handle] {
++        E::Ident(ident) => {
++            if let IdentExpr::Local(local) = ident.ident {
++                locals.push(local);
++            }
++            for arg in &ident.template_list {
++                collect_expression_locals(*arg, expressions, locals);
++            }
++        }
++        E::Unary { expr, .. } | E::AddrOf(expr) | E::Deref(expr) | E::Parenthesized(expr) => {
++            collect_expression_locals(*expr, expressions, locals)
++        }
++        E::Binary { left, right, .. }
++        | E::Index {
++            base: left,
++            index: right,
++        } => {
++            collect_expression_locals(*left, expressions, locals);
++            collect_expression_locals(*right, expressions, locals);
++        }
++        E::Call(call) => {
++            for arg in &call.function.template_list {
++                collect_expression_locals(*arg, expressions, locals);
++            }
++            for arg in &call.arguments {
++                collect_expression_locals(*arg, expressions, locals);
++            }
++        }
++        E::Member { base, .. } => collect_expression_locals(*base, expressions, locals),
++        E::Literal(_) => {}
++    }
++}
++
++fn collect_statement_expression_locals(
++    statement: &ast::Statement<'_>,
++    expressions: &Arena<ast::Expression<'_>>,
++    locals: &mut Vec<crate::Handle<ast::Local>>,
++) {
++    use ast::StatementKind as S;
++    match &statement.kind {
++        S::LocalDecl(decl) => {
++            let init = match decl {
++                ast::LocalDecl::Var(v) => v.init,
++                ast::LocalDecl::Let(v) => Some(v.init),
++                ast::LocalDecl::Const(v) => Some(v.init),
++            };
++            if let Some(init) = init {
++                collect_expression_locals(init, expressions, locals);
++            }
++        }
++        S::Block(block) => collect_block_expression_locals(block, expressions, locals),
++        S::If {
++            condition,
++            accept,
++            reject,
++        } => {
++            collect_expression_locals(*condition, expressions, locals);
++            collect_block_expression_locals(accept, expressions, locals);
++            collect_block_expression_locals(reject, expressions, locals);
++        }
++        S::Switch {
++            selector, cases, ..
++        } => {
++            collect_expression_locals(*selector, expressions, locals);
++            for case in cases {
++                if let ast::SwitchValue::Expr(expr) = case.value {
++                    collect_expression_locals(expr, expressions, locals);
++                }
++                collect_block_expression_locals(&case.body, expressions, locals);
++            }
++        }
++        S::Loop {
++            body,
++            continuing,
++            break_if,
++        } => {
++            collect_block_expression_locals(body, expressions, locals);
++            collect_block_expression_locals(continuing, expressions, locals);
++            if let Some(expr) = break_if {
++                collect_expression_locals(*expr, expressions, locals);
++            }
++        }
++        S::Return { value: Some(expr) } | S::Phony(expr) | S::ConstAssert(expr) => {
++            collect_expression_locals(*expr, expressions, locals)
++        }
++        S::Call(call) => {
++            for expr in &call.arguments {
++                collect_expression_locals(*expr, expressions, locals);
++            }
++        }
++        S::Assign { target, value, .. } => {
++            collect_expression_locals(*target, expressions, locals);
++            collect_expression_locals(*value, expressions, locals);
++        }
++        S::Increment(expr) | S::Decrement(expr) => {
++            collect_expression_locals(*expr, expressions, locals)
++        }
++        _ => {}
++    }
++}
++
++fn collect_block_expression_locals(
++    block: &ast::Block<'_>,
++    expressions: &Arena<ast::Expression<'_>>,
++    locals: &mut Vec<crate::Handle<ast::Local>>,
++) {
++    for statement in &block.stmts {
++        collect_statement_expression_locals(statement, expressions, locals);
++    }
++}
++
++fn collect_declarations_and_continues(
++    block: &ast::Block<'_>,
++    declarations: &mut Vec<(usize, crate::Handle<ast::Local>)>,
++    continues: &mut Vec<(usize, Span)>,
++) {
++    use ast::StatementKind as S;
++    for statement in &block.stmts {
++        let offset = statement.span.to_range().map_or(0, |range| range.start);
++        match &statement.kind {
++            S::LocalDecl(decl) => {
++                let local = match decl {
++                    ast::LocalDecl::Var(v) => v.handle,
++                    ast::LocalDecl::Let(v) => v.handle,
++                    ast::LocalDecl::Const(v) => v.handle,
++                };
++                declarations.push((offset, local));
++            }
++            S::Continue => continues.push((offset, statement.span)),
++            S::Block(nested) => collect_declarations_and_continues(nested, declarations, continues),
++            S::If { accept, reject, .. } => {
++                collect_declarations_and_continues(accept, declarations, continues);
++                collect_declarations_and_continues(reject, declarations, continues);
++            }
++            S::Switch { cases, .. } => {
++                for case in cases {
++                    collect_declarations_and_continues(&case.body, declarations, continues);
++                }
++            }
++            // Nested loops are checked independently; their continues target them.
++            S::Loop { .. } => {}
++            _ => {}
++        }
++    }
++}
++
++fn validate_continue_bypass_in_block(
++    block: &ast::Block<'_>,
++    expressions: &Arena<ast::Expression<'_>>,
++) -> Option<Span> {
++    use ast::StatementKind as S;
++    for statement in &block.stmts {
++        match &statement.kind {
++            S::Loop {
++                body,
++                continuing,
++                break_if,
++            } => {
++                let mut declarations = Vec::new();
++                let mut continues = Vec::new();
++                collect_declarations_and_continues(body, &mut declarations, &mut continues);
++                let mut uses = Vec::new();
++                collect_block_expression_locals(continuing, expressions, &mut uses);
++                if let Some(expr) = break_if {
++                    collect_expression_locals(*expr, expressions, &mut uses);
++                }
++                for (continue_offset, span) in continues {
++                    if declarations.iter().any(|(decl_offset, local)| {
++                        *decl_offset > continue_offset && uses.contains(local)
++                    }) {
++                        return Some(span);
++                    }
++                }
++                if let Some(span) = validate_continue_bypass_in_block(body, expressions)
++                    .or_else(|| validate_continue_bypass_in_block(continuing, expressions))
++                {
++                    return Some(span);
++                }
++            }
++            S::Block(nested) => {
++                if let Some(span) = validate_continue_bypass_in_block(nested, expressions) {
++                    return Some(span);
++                }
++            }
++            S::If { accept, reject, .. } => {
++                if let Some(span) = validate_continue_bypass_in_block(accept, expressions)
++                    .or_else(|| validate_continue_bypass_in_block(reject, expressions))
++                {
++                    return Some(span);
++                }
++            }
++            S::Switch { cases, .. } => {
++                for case in cases {
++                    if let Some(span) = validate_continue_bypass_in_block(&case.body, expressions) {
++                        return Some(span);
++                    }
++                }
++            }
++            _ => {}
++        }
++    }
++    None
++}
++
++pub(super) fn validate_continue_bypass(
++    function: &ast::Function<'_>,
++    expressions: &Arena<ast::Expression<'_>>,
++) -> Result<(), Error<'static>> {
++    if let Some(span) = validate_continue_bypass_in_block(&function.body, expressions) {
++        Err(Error::InvalidControlFlowBehavior(span))
++    } else {
++        Ok(())
++    }
++}
++
++pub(super) fn validate(module: &ir::Module) -> Result<(), Error<'static>> {
++    let function_count = module.functions.len();
++    let mut behaviors = vec![NEXT; function_count];
++
++    // WGSL prohibits recursion, so the call-graph behavior converges in at most
++    // one pass per function. Iteration also keeps this independent of arena order.
++    for _ in 0..=function_count {
++        let mut changed = false;
++        for (handle, function) in module.functions.iter() {
++            let body = block_behavior(&function.body, &behaviors);
++            let behavior = if body & RETURN != 0 {
++                (body & !RETURN) | NEXT
++            } else {
++                body
++            };
++            if behaviors[handle.index()] != behavior {
++                behaviors[handle.index()] = behavior;
++                changed = true;
++            }
++        }
++        if !changed {
++            break;
++        }
++    }
++
++    fn validate_function(function: &ir::Function, functions: &[u8]) -> Result<(), Span> {
++        let body = block_behavior(&function.body, functions);
++        let valid = body != 0
++            && if function.result.is_some() {
++                body == RETURN
++            } else {
++                body & !(NEXT | RETURN) == 0
++            };
++        let mut error = None;
++        validate_loop_continuing(&function.body, functions, &mut error);
++        let empty_behavior = find_empty_statement_behavior(&function.body, functions);
++        if !valid || error.is_some() || empty_behavior.is_some() {
++            Err(error.or(empty_behavior).unwrap_or_else(|| {
++                function
++                    .body
++                    .span_iter()
++                    .next()
++                    .map_or(Span::default(), |(_, span)| *span)
++            }))
++        } else {
++            Ok(())
++        }
++    }
++
++    for function in module.functions.iter().map(|(_, function)| function) {
++        validate_function(function, &behaviors).map_err(Error::InvalidControlFlowBehavior)?;
++    }
++    for entry_point in &module.entry_points {
++        validate_function(&entry_point.function, &behaviors)
++            .map_err(Error::InvalidControlFlowBehavior)?;
++    }
++    Ok(())
++}
