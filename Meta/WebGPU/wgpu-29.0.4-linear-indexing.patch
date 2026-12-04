@@ -10964,10 +10964,10 @@ index ea3e43e3dd..381c0cf1d8 100644
              Ok(num) => Ok(Number::F32(num)),
              // can only be ParseHexfErrorKind::Inexact but we can't check since it's private
 diff --git a/naga/src/front/wgsl/tests.rs b/naga/src/front/wgsl/tests.rs
-index c94ea1d0ae..abaf7239f0 100644
+index c94ea1d0ae..c70743ab89 100644
 --- a/naga/src/front/wgsl/tests.rs
 +++ b/naga/src/front/wgsl/tests.rs
-@@ -28,6 +28,181 @@ fn parse_types() {
+@@ -28,6 +28,188 @@ fn parse_types() {
      parse_str("var t: texture_storage_3d<r32float,read>;").unwrap();
  }
  
@@ -11055,6 +11055,13 @@ index c94ea1d0ae..abaf7239f0 100644
 +fn smoothstep_constant_evaluation_rejects_equal_edges() {
 +    assert!(parse_str("const value = smoothstep(1.0f, 1.0f, 0.0f);").is_err());
 +    assert!(parse_str("const value = smoothstep(0.0f, 1.0f, 0.5f);").is_ok());
++}
++
++#[test]
++fn inverse_sqrt_constant_evaluation_rejects_unrepresentable_results() {
++    assert!(parse_str("const value = inverseSqrt(1.0f);").is_ok());
++    assert!(parse_str("const value = inverseSqrt(0.0f);").is_err());
++    assert!(parse_str("const value = inverseSqrt(-1.0f);").is_err());
 +}
 +
 +#[test]
@@ -11149,7 +11156,7 @@ index c94ea1d0ae..abaf7239f0 100644
  #[test]
  fn parse_type_inference() {
      parse_str(
-@@ -640,13 +815,13 @@ fn parse_storage_buffers() {
+@@ -640,13 +822,13 @@ fn parse_storage_buffers() {
          ",
      )
      .unwrap();
@@ -11165,7 +11172,7 @@ index c94ea1d0ae..abaf7239f0 100644
      parse_str(
          "
          @group(0) @binding(0)
-@@ -801,52 +976,1433 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
+@@ -801,52 +983,1433 @@ error: `@diagnostic(…)` attribute(s) on semicolons are not supported
          );
      }
  
@@ -12722,7 +12729,7 @@ index f63ebf3ae7..7fd440ae49 100644
      ///
      /// Naga IR does not have "phi" instructions. If you need to use
 diff --git a/naga/src/proc/constant_evaluator.rs b/naga/src/proc/constant_evaluator.rs
-index f14d7026f4..222d80fac0 100644
+index f14d7026f4..1633e302aa 100644
 --- a/naga/src/proc/constant_evaluator.rs
 +++ b/naga/src/proc/constant_evaluator.rs
 @@ -796,7 +796,7 @@ impl ExpressionKindTracker {
@@ -12866,7 +12873,47 @@ index f14d7026f4..222d80fac0 100644
                  })
              }
  
-@@ -1776,6 +1842,38 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1733,9 +1799,36 @@ impl<'a> ConstantEvaluator<'a> {
+             }
+             crate::MathFunction::InverseSqrt => {
+                 component_wise_float(self, span, [arg], |e| match e {
+-                    Float::Abstract([e]) => Ok(Float::Abstract([1. / e.sqrt()])),
+-                    Float::F32([e]) => Ok(Float::F32([1. / e.sqrt()])),
+-                    Float::F16([e]) => Ok(Float::F16([f16::from_f32(1. / f32::from(e).sqrt())])),
++                    Float::Abstract([e]) => {
++                        let result = 1. / e.sqrt();
++                        if result.is_finite() {
++                            Ok(Float::Abstract([result]))
++                        } else {
++                            Err(ConstantEvaluatorError::InvalidMathArgValue(
++                                "inverseSqrt".into(),
++                            ))
++                        }
++                    }
++                    Float::F32([e]) => {
++                        let result = 1. / e.sqrt();
++                        if result.is_finite() {
++                            Ok(Float::F32([result]))
++                        } else {
++                            Err(ConstantEvaluatorError::InvalidMathArgValue(
++                                "inverseSqrt".into(),
++                            ))
++                        }
++                    }
++                    Float::F16([e]) => {
++                        let result = f16::from_f32(1. / f32::from(e).sqrt());
++                        if result.is_finite() {
++                            Ok(Float::F16([result]))
++                        } else {
++                            Err(ConstantEvaluatorError::InvalidMathArgValue(
++                                "inverseSqrt".into(),
++                            ))
++                        }
++                    }
+                 })
+             }
+ 
+@@ -1776,6 +1869,38 @@ impl<'a> ConstantEvaluator<'a> {
              crate::MathFunction::FirstLeadingBit => {
                  component_wise_concrete_int(self, span, [arg], |ci| Ok(first_leading_bit(ci)))
              }
@@ -12905,7 +12952,7 @@ index f14d7026f4..222d80fac0 100644
  
              // vector
              crate::MathFunction::Dot4I8Packed => {
-@@ -1785,6 +1883,62 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1785,6 +1910,62 @@ impl<'a> ConstantEvaluator<'a> {
                  self.packed_dot_product(arg, arg1.unwrap(), span, false)
              }
              crate::MathFunction::Cross => self.cross_product(arg, arg1.unwrap(), span),
@@ -12968,7 +13015,7 @@ index f14d7026f4..222d80fac0 100644
              crate::MathFunction::Dot => {
                  // https://www.w3.org/TR/WGSL/#dot-builtin
                  let e1 = self.extract_vec(arg, false)?;
-@@ -1907,8 +2061,15 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1907,8 +2088,15 @@ impl<'a> ConstantEvaluator<'a> {
                      F: core::ops::Mul<F>,
                      F: num_traits::Float + iter::Sum,
                  {
@@ -12985,7 +13032,7 @@ index f14d7026f4..222d80fac0 100644
                      for &ei in e {
                          out.push(ei / len);
                      }
-@@ -1918,46 +2079,896 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -1918,46 +2106,896 @@ impl<'a> ConstantEvaluator<'a> {
                  let result = match_literal_vector!(match e1 => LiteralVector {
                      Float => |e1| { float_normalize(e1) },
                  })?;
@@ -13002,9 +13049,9 @@ index f14d7026f4..222d80fac0 100644
 +                        "normalize".into(),
 +                    ));
 +                }
-+                result.register_as_evaluated_expr(self, span)
-+            }
-+
+                 result.register_as_evaluated_expr(self, span)
+             }
+ 
 +            crate::MathFunction::Determinant => {
 +                let expr = self.eval_zero_value_and_splat(arg, span)?;
 +                let (ty, components) = match self.expressions[expr] {
@@ -13105,8 +13152,8 @@ index f14d7026f4..222d80fac0 100644
 +                let result = match_literal_vector!(match (e1, e2, factor) => LiteralVector {
 +                    Float => |e1, e2, factor| { float_mix(e1, e2, factor) },
 +                })?;
-                 result.register_as_evaluated_expr(self, span)
-             }
++                result.register_as_evaluated_expr(self, span)
++            }
 +            crate::MathFunction::SmoothStep => {
 +                component_wise_float(self, span, [arg, arg1.unwrap(), arg2.unwrap()], |values| {
 +                    match values {
@@ -13210,7 +13257,7 @@ index f14d7026f4..222d80fac0 100644
 +                    span,
 +                )
 +            }
- 
++
              // unimplemented
 -            crate::MathFunction::Modf
 -            | crate::MathFunction::Frexp
@@ -13912,7 +13959,7 @@ index f14d7026f4..222d80fac0 100644
      /// Dot product of two packed vectors (`dot4I8Packed` and `dot4U8Packed`)
      fn packed_dot_product(
          &mut self,
-@@ -2074,6 +3085,7 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2074,6 +3112,7 @@ impl<'a> ConstantEvaluator<'a> {
          expr: Handle<Expression>,
      ) -> Result<([Literal; N], Handle<Type>), ConstantEvaluatorError> {
          let span = self.expressions.get_span(expr);
@@ -13920,7 +13967,7 @@ index f14d7026f4..222d80fac0 100644
          let expr = self.eval_zero_value_and_splat(expr, span)?;
          let Expression::Compose { ty, ref components } = self.expressions[expr] else {
              return Err(ConstantEvaluatorError::InvalidMathArg);
-@@ -2106,6 +3118,7 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2106,6 +3145,7 @@ impl<'a> ConstantEvaluator<'a> {
          allow_single: bool,
      ) -> Result<LiteralVector, ConstantEvaluatorError> {
          let span = self.expressions.get_span(expr);
@@ -13928,7 +13975,7 @@ index f14d7026f4..222d80fac0 100644
          let expr = self.eval_zero_value_and_splat(expr, span)?;
  
          match self.expressions[expr] {
-@@ -2521,6 +3534,69 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2521,6 +3561,69 @@ impl<'a> ConstantEvaluator<'a> {
          self.register_evaluated_expr(expr, span)
      }
  
@@ -13998,7 +14045,7 @@ index f14d7026f4..222d80fac0 100644
      /// Convert the scalar leaves of  `expr` to `target`, handling arrays.
      ///
      /// `expr` must be a `Compose` expression whose type is a scalar, vector,
-@@ -2670,6 +3746,14 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2670,6 +3773,14 @@ impl<'a> ConstantEvaluator<'a> {
                  let literal = match op {
                      BinaryOperator::Equal => Literal::Bool(left_value == right_value),
                      BinaryOperator::NotEqual => Literal::Bool(left_value != right_value),
@@ -14013,7 +14060,7 @@ index f14d7026f4..222d80fac0 100644
                      BinaryOperator::Less => Literal::Bool(left_value < right_value),
                      BinaryOperator::LessEqual => Literal::Bool(left_value <= right_value),
                      BinaryOperator::Greater => Literal::Bool(left_value > right_value),
-@@ -2680,20 +3764,20 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2680,20 +3791,20 @@ impl<'a> ConstantEvaluator<'a> {
                              BinaryOperator::Add => a.wrapping_add(b),
                              BinaryOperator::Subtract => a.wrapping_sub(b),
                              BinaryOperator::Multiply => a.wrapping_mul(b),
@@ -14042,7 +14089,7 @@ index f14d7026f4..222d80fac0 100644
                              BinaryOperator::And => a & b,
                              BinaryOperator::ExclusiveOr => a ^ b,
                              BinaryOperator::InclusiveOr => a | b,
-@@ -2818,8 +3902,8 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2818,8 +3929,8 @@ impl<'a> ConstantEvaluator<'a> {
                              Literal::AbstractFloat(result)
                          }
                          (Literal::Bool(a), Literal::Bool(b)) => Literal::Bool(match op {
@@ -14053,7 +14100,7 @@ index f14d7026f4..222d80fac0 100644
                              _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
                          }),
                          _ => return Err(ConstantEvaluatorError::InvalidBinaryOpArgs),
-@@ -2906,6 +3990,12 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2906,6 +4017,12 @@ impl<'a> ConstantEvaluator<'a> {
                  compose_ty, TypeInner::Vector { scalar, .. }
                  if scalar.kind != ScalarKind::Bool
              );
@@ -14066,7 +14113,7 @@ index f14d7026f4..222d80fac0 100644
              let is_allowed_vec_scalar_op = matches!(
                  op,
                  BinaryOperator::Add
-@@ -2916,7 +4006,9 @@ impl<'a> ConstantEvaluator<'a> {
+@@ -2916,7 +4033,9 @@ impl<'a> ConstantEvaluator<'a> {
              );
              let is_mat = matches!(compose_ty, TypeInner::Matrix { .. });
              let is_allowed_mat_scalar_op = matches!(op, BinaryOperator::Multiply);
