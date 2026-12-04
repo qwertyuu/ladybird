@@ -8810,7 +8810,7 @@ index 4165f051db..32d1ea1b78 100644
                  }
              }
 diff --git a/naga/src/front/wgsl/error.rs b/naga/src/front/wgsl/error.rs
-index ec7de54092..fc18d4f824 100644
+index ec7de54092..c7b30f1894 100644
 --- a/naga/src/front/wgsl/error.rs
 +++ b/naga/src/front/wgsl/error.rs
 @@ -186,6 +186,7 @@ pub(crate) enum Error<'a> {
@@ -8821,7 +8821,15 @@ index ec7de54092..fc18d4f824 100644
      BadTexture(Span),
      BadTypeCast {
          span: Span,
-@@ -366,6 +367,10 @@ pub(crate) enum Error<'a> {
+@@ -201,6 +202,7 @@ pub(crate) enum Error<'a> {
+     InvalidResolve(ResolveError),
+     /// A break if appeared outside of a continuing block
+     InvalidBreakIf(Span),
++    InvalidControlFlowBehavior(Span),
+     InvalidGatherComponent(Span),
+     InvalidConstructorComponentType(Span, i32),
+     InvalidIdentifierUnderscore(Span),
+@@ -366,6 +368,10 @@ pub(crate) enum Error<'a> {
      ExpectedConstExprConcreteIntegerScalar(Span),
      ExpectedNonNegative(Span),
      ExpectedPositiveArrayLength(Span),
@@ -8832,7 +8840,7 @@ index ec7de54092..fc18d4f824 100644
      MissingWorkgroupSize(Span),
      ConstantEvaluatorError(Box<ConstantEvaluatorError>, Span),
      AutoConversion(Box<AutoConversionError>),
-@@ -586,6 +591,11 @@ impl<'a> Error<'a> {
+@@ -586,6 +592,11 @@ impl<'a> Error<'a> {
                  labels: vec![(accessor_span, "invalid accessor".into())],
                  notes: vec![],
              },
@@ -8844,7 +8852,19 @@ index ec7de54092..fc18d4f824 100644
              Error::UnknownIdent(ident_span, ident) => ParseError {
                  message: format!("no definition in scope for identifier: `{ident}`"),
                  labels: vec![(ident_span, "unknown identifier".into())],
-@@ -1093,6 +1103,14 @@ impl<'a> Error<'a> {
+@@ -648,6 +659,11 @@ impl<'a> Error<'a> {
+                 labels: vec![(bad_span, "not in a continuing block".into())],
+                 notes: vec![],
+             },
++            Error::InvalidControlFlowBehavior(span) => ParseError {
++                message: "invalid statement behavior".to_string(),
++                labels: vec![(span, "control flow does not satisfy WGSL behavior rules".into())],
++                notes: vec![],
++            },
+             Error::InvalidGatherComponent(bad_span) => ParseError {
+                 message: format!(
+                     "textureGather component `{}` doesn't exist, must be 0, 1, 2, or 3",
+@@ -1093,6 +1109,14 @@ impl<'a> Error<'a> {
                  labels: vec![(span, "must be positive".into())],
                  notes: vec![],
              },
@@ -8859,6 +8879,378 @@ index ec7de54092..fc18d4f824 100644
              Error::ConstantEvaluatorError(ref e, span) => ParseError {
                  message: e.to_string(),
                  labels: vec![(span, "see msg".into())],
+diff --git a/naga/src/front/wgsl/lower/behavior.rs b/naga/src/front/wgsl/lower/behavior.rs
+new file mode 100644
+index 0000000000..fd26c1b41f
+--- /dev/null
++++ b/naga/src/front/wgsl/lower/behavior.rs
+@@ -0,0 +1,366 @@
++//! WGSL statement behavior analysis (WGSL §9.7).
++
++use alloc::vec;
++use alloc::vec::Vec;
++
++use crate::{ir, Span};
++use crate::front::wgsl::parse::ast;
++use crate::Arena;
++
++use crate::front::wgsl::error::Error;
++
++const NEXT: u8 = 1 << 0;
++const BREAK: u8 = 1 << 1;
++const CONTINUE: u8 = 1 << 2;
++const RETURN: u8 = 1 << 3;
++
++fn sequence(first: u8, second: impl FnOnce() -> u8) -> u8 {
++    if first & NEXT == 0 {
++        first
++    } else {
++        (first & !NEXT) | second()
++    }
++}
++
++fn block_behavior(block: &ir::Block, functions: &[u8]) -> u8 {
++    let mut behavior = NEXT;
++    for statement in block {
++        behavior = sequence(behavior, || statement_behavior(statement, functions));
++    }
++    behavior
++}
++
++fn statement_behavior(statement: &ir::Statement, functions: &[u8]) -> u8 {
++    use ir::Statement as S;
++    match statement {
++        S::Block(block) | S::DiagnosticFilterBlock { block, .. } => {
++            block_behavior(block, functions)
++        }
++        S::If { accept, reject, .. } => {
++            block_behavior(accept, functions) | block_behavior(reject, functions)
++        }
++        S::Switch { cases, .. } => {
++            let mut behavior = 0;
++            for case in cases {
++                behavior |= block_behavior(&case.body, functions);
++            }
++            if behavior & BREAK != 0 {
++                behavior = (behavior & !BREAK) | NEXT;
++            }
++            behavior
++        }
++        S::Loop { body, continuing, break_if } => {
++            let body_behavior = block_behavior(body, functions);
++            if body_behavior == RETURN {
++                return RETURN;
++            }
++            let mut behavior = body_behavior | block_behavior(continuing, functions);
++            if break_if.is_some() || behavior & BREAK != 0 {
++                behavior = (behavior & !(BREAK | CONTINUE)) | NEXT;
++            } else {
++                behavior &= !(NEXT | CONTINUE | BREAK);
++            }
++            behavior
++        }
++        S::Break => BREAK,
++        S::Continue => CONTINUE,
++        S::Return { .. } => RETURN,
++        // WGSL discard has {Next} behavior.
++        S::Kill => NEXT,
++        S::Call { function, .. } => functions.get(function.index()).copied().unwrap_or(NEXT),
++        _ => NEXT,
++    }
++}
++
++fn validate_loop_continuing(block: &ir::Block, functions: &[u8], error: &mut Option<Span>) {
++    use ir::Statement as S;
++    for (statement, span) in block.span_iter() {
++        match statement {
++            S::Loop { body, continuing, .. } => {
++                validate_loop_continuing(body, functions, error);
++                validate_loop_continuing(continuing, functions, error);
++                let behavior = block_behavior(continuing, functions);
++                if behavior & (CONTINUE | RETURN) != 0 {
++                    *error = Some(*span);
++                }
++            }
++            S::Block(nested) | S::DiagnosticFilterBlock { block: nested, .. } => {
++                validate_loop_continuing(nested, functions, error)
++            }
++            S::If { accept, reject, .. } => {
++                validate_loop_continuing(accept, functions, error);
++                validate_loop_continuing(reject, functions, error);
++            }
++            S::Switch { cases, .. } => {
++                for case in cases {
++                    validate_loop_continuing(&case.body, functions, error);
++                }
++            }
++            _ => {}
++        }
++    }
++}
++
++fn collect_expression_locals(
++    handle: crate::Handle<ast::Expression<'_>>,
++    expressions: &Arena<ast::Expression<'_>>,
++    locals: &mut Vec<crate::Handle<ast::Local>>,
++) {
++    use ast::{Expression as E, IdentExpr};
++    match &expressions[handle] {
++        E::Ident(ident) => {
++            if let IdentExpr::Local(local) = ident.ident {
++                locals.push(local);
++            }
++            for arg in &ident.template_list {
++                collect_expression_locals(*arg, expressions, locals);
++            }
++        }
++        E::Unary { expr, .. } | E::AddrOf(expr) | E::Deref(expr) | E::Parenthesized(expr) => {
++            collect_expression_locals(*expr, expressions, locals)
++        }
++        E::Binary { left, right, .. } | E::Index { base: left, index: right } => {
++            collect_expression_locals(*left, expressions, locals);
++            collect_expression_locals(*right, expressions, locals);
++        }
++        E::Call(call) => {
++            for arg in &call.function.template_list {
++                collect_expression_locals(*arg, expressions, locals);
++            }
++            for arg in &call.arguments {
++                collect_expression_locals(*arg, expressions, locals);
++            }
++        }
++        E::Member { base, .. } => collect_expression_locals(*base, expressions, locals),
++        E::Literal(_) => {}
++    }
++}
++
++fn collect_statement_expression_locals(
++    statement: &ast::Statement<'_>,
++    expressions: &Arena<ast::Expression<'_>>,
++    locals: &mut Vec<crate::Handle<ast::Local>>,
++) {
++    use ast::StatementKind as S;
++    match &statement.kind {
++        S::LocalDecl(decl) => {
++            let init = match decl {
++                ast::LocalDecl::Var(v) => v.init,
++                ast::LocalDecl::Let(v) => Some(v.init),
++                ast::LocalDecl::Const(v) => Some(v.init),
++            };
++            if let Some(init) = init {
++                collect_expression_locals(init, expressions, locals);
++            }
++        }
++        S::Block(block) => collect_block_expression_locals(block, expressions, locals),
++        S::If { condition, accept, reject } => {
++            collect_expression_locals(*condition, expressions, locals);
++            collect_block_expression_locals(accept, expressions, locals);
++            collect_block_expression_locals(reject, expressions, locals);
++        }
++        S::Switch { selector, cases, .. } => {
++            collect_expression_locals(*selector, expressions, locals);
++            for case in cases {
++                if let ast::SwitchValue::Expr(expr) = case.value {
++                    collect_expression_locals(expr, expressions, locals);
++                }
++                collect_block_expression_locals(&case.body, expressions, locals);
++            }
++        }
++        S::Loop { body, continuing, break_if } => {
++            collect_block_expression_locals(body, expressions, locals);
++            collect_block_expression_locals(continuing, expressions, locals);
++            if let Some(expr) = break_if {
++                collect_expression_locals(*expr, expressions, locals);
++            }
++        }
++        S::Return { value: Some(expr) } | S::Phony(expr) | S::ConstAssert(expr) => {
++            collect_expression_locals(*expr, expressions, locals)
++        }
++        S::Call(call) => {
++            for expr in &call.arguments {
++                collect_expression_locals(*expr, expressions, locals);
++            }
++        }
++        S::Assign { target, value, .. } => {
++            collect_expression_locals(*target, expressions, locals);
++            collect_expression_locals(*value, expressions, locals);
++        }
++        S::Increment(expr) | S::Decrement(expr) => {
++            collect_expression_locals(*expr, expressions, locals)
++        }
++        _ => {}
++    }
++}
++
++fn collect_block_expression_locals(
++    block: &ast::Block<'_>,
++    expressions: &Arena<ast::Expression<'_>>,
++    locals: &mut Vec<crate::Handle<ast::Local>>,
++) {
++    for statement in &block.stmts {
++        collect_statement_expression_locals(statement, expressions, locals);
++    }
++}
++
++fn collect_declarations_and_continues(
++    block: &ast::Block<'_>,
++    declarations: &mut Vec<(usize, crate::Handle<ast::Local>)>,
++    continues: &mut Vec<(usize, Span)>,
++) {
++    use ast::StatementKind as S;
++    for statement in &block.stmts {
++        let offset = statement.span.to_range().map_or(0, |range| range.start);
++        match &statement.kind {
++            S::LocalDecl(decl) => {
++                let local = match decl {
++                    ast::LocalDecl::Var(v) => v.handle,
++                    ast::LocalDecl::Let(v) => v.handle,
++                    ast::LocalDecl::Const(v) => v.handle,
++                };
++                declarations.push((offset, local));
++            }
++            S::Continue => continues.push((offset, statement.span)),
++            S::Block(nested) => {
++                collect_declarations_and_continues(nested, declarations, continues)
++            }
++            S::If { accept, reject, .. } => {
++                collect_declarations_and_continues(accept, declarations, continues);
++                collect_declarations_and_continues(reject, declarations, continues);
++            }
++            S::Switch { cases, .. } => {
++                for case in cases {
++                    collect_declarations_and_continues(&case.body, declarations, continues);
++                }
++            }
++            // Nested loops are checked independently; their continues target them.
++            S::Loop { .. } => {}
++            _ => {}
++        }
++    }
++}
++
++fn validate_continue_bypass_in_block(
++    block: &ast::Block<'_>,
++    expressions: &Arena<ast::Expression<'_>>,
++) -> Option<Span> {
++    use ast::StatementKind as S;
++    for statement in &block.stmts {
++        match &statement.kind {
++            S::Loop { body, continuing, break_if } => {
++                let mut declarations = Vec::new();
++                let mut continues = Vec::new();
++                collect_declarations_and_continues(body, &mut declarations, &mut continues);
++                let mut uses = Vec::new();
++                collect_block_expression_locals(continuing, expressions, &mut uses);
++                if let Some(expr) = break_if {
++                    collect_expression_locals(*expr, expressions, &mut uses);
++                }
++                for (continue_offset, span) in continues {
++                    if declarations.iter().any(|(decl_offset, local)| {
++                        *decl_offset > continue_offset && uses.contains(local)
++                    }) {
++                        return Some(span);
++                    }
++                }
++                if let Some(span) = validate_continue_bypass_in_block(body, expressions)
++                    .or_else(|| validate_continue_bypass_in_block(continuing, expressions))
++                {
++                    return Some(span);
++                }
++            }
++            S::Block(nested) => {
++                if let Some(span) = validate_continue_bypass_in_block(nested, expressions) {
++                    return Some(span);
++                }
++            }
++            S::If { accept, reject, .. } => {
++                if let Some(span) = validate_continue_bypass_in_block(accept, expressions)
++                    .or_else(|| validate_continue_bypass_in_block(reject, expressions))
++                {
++                    return Some(span);
++                }
++            }
++            S::Switch { cases, .. } => {
++                for case in cases {
++                    if let Some(span) = validate_continue_bypass_in_block(&case.body, expressions) {
++                        return Some(span);
++                    }
++                }
++            }
++            _ => {}
++        }
++    }
++    None
++}
++
++pub(super) fn validate_continue_bypass(
++    function: &ast::Function<'_>,
++    expressions: &Arena<ast::Expression<'_>>,
++) -> Result<(), Error<'static>> {
++    if let Some(span) = validate_continue_bypass_in_block(&function.body, expressions) {
++        Err(Error::InvalidControlFlowBehavior(span))
++    } else {
++        Ok(())
++    }
++}
++
++pub(super) fn validate(module: &ir::Module) -> Result<(), Error<'static>> {
++    let function_count = module.functions.len();
++    let mut behaviors = vec![NEXT; function_count];
++
++    // WGSL prohibits recursion, so the call-graph behavior converges in at most
++    // one pass per function. Iteration also keeps this independent of arena order.
++    for _ in 0..=function_count {
++        let mut changed = false;
++        for (handle, function) in module.functions.iter() {
++            let body = block_behavior(&function.body, &behaviors);
++            let behavior = if body & RETURN != 0 {
++                (body & !RETURN) | NEXT
++            } else {
++                body
++            };
++            if behaviors[handle.index()] != behavior {
++                behaviors[handle.index()] = behavior;
++                changed = true;
++            }
++        }
++        if !changed {
++            break;
++        }
++    }
++
++    fn validate_function(function: &ir::Function, functions: &[u8]) -> Result<(), Span> {
++        let body = block_behavior(&function.body, functions);
++        let valid = body != 0
++            && if function.result.is_some() {
++                body == RETURN
++            } else {
++                body & !(NEXT | RETURN) == 0
++            };
++        let mut error = None;
++        validate_loop_continuing(&function.body, functions, &mut error);
++        if !valid || error.is_some() {
++            Err(error.unwrap_or_else(|| {
++                function
++                    .body
++                    .span_iter()
++                    .next()
++                    .map_or(Span::default(), |(_, span)| *span)
++            }))
++        } else {
++            Ok(())
++        }
++    }
++
++    for function in module.functions.iter().map(|(_, function)| function) {
++        validate_function(function, &behaviors)
++            .map_err(Error::InvalidControlFlowBehavior)?;
++    }
++    for entry_point in &module.entry_points {
++        validate_function(&entry_point.function, &behaviors)
++            .map_err(Error::InvalidControlFlowBehavior)?;
++    }
++    Ok(())
++}
 diff --git a/naga/src/front/wgsl/lower/conversion.rs b/naga/src/front/wgsl/lower/conversion.rs
 index f8408695e7..184b793c04 100644
 --- a/naga/src/front/wgsl/lower/conversion.rs
@@ -8891,7 +9283,7 @@ index f8408695e7..184b793c04 100644
          }
      }
 diff --git a/naga/src/front/wgsl/lower/mod.rs b/naga/src/front/wgsl/lower/mod.rs
-index e7fb73e875..9beb014a6f 100644
+index e7fb73e875..09bebb3e15 100644
 --- a/naga/src/front/wgsl/lower/mod.rs
 +++ b/naga/src/front/wgsl/lower/mod.rs
 @@ -3,15 +3,18 @@ use alloc::{
@@ -8915,7 +9307,15 @@ index e7fb73e875..9beb014a6f 100644
  use crate::front::wgsl::Result;
  use crate::front::Typifier;
  use crate::{
-@@ -183,6 +186,7 @@ pub struct StatementContext<'source, 'temp, 'out> {
+@@ -27,6 +30,7 @@ use template_list::TemplateListIter;
+ 
+ mod construction;
+ mod conversion;
++mod behavior;
+ mod template_list;
+ 
+ /// Resolves the inner type of a given expression.
+@@ -183,6 +187,7 @@ pub struct StatementContext<'source, 'temp, 'out> {
      typifier: &'temp mut Typifier,
      layouter: &'temp mut proc::Layouter,
      function: &'out mut ir::Function,
@@ -8923,7 +9323,7 @@ index e7fb73e875..9beb014a6f 100644
      /// Stores the names of expressions that are assigned in `let` statement
      /// Also stores the spans of the names, for use in errors.
      named_expressions: &'out mut FastIndexMap<Handle<ir::Expression>, (String, Span)>,
-@@ -901,6 +905,16 @@ impl<'source, 'temp, 'out> ExpressionContext<'source, 'temp, 'out> {
+@@ -901,6 +906,16 @@ impl<'source, 'temp, 'out> ExpressionContext<'source, 'temp, 'out> {
      ) -> Result<'source, Handle<ir::Expression>> {
          match expr {
              Typed::Reference(pointer) => {
@@ -8940,7 +9340,7 @@ index e7fb73e875..9beb014a6f 100644
                  let load = ir::Expression::Load { pointer };
                  let span = self.get_expression_span(pointer);
                  self.append_expression(load, span)
-@@ -1097,6 +1111,58 @@ enum Components {
+@@ -1097,6 +1112,58 @@ enum Components {
      },
  }
  
@@ -8999,7 +9399,7 @@ index e7fb73e875..9beb014a6f 100644
  impl Components {
      const fn letter_component(letter: char) -> Option<ir::SwizzleComponent> {
          use ir::SwizzleComponent as Sc;
-@@ -1256,14 +1322,27 @@ impl From<bool> for MustUse {
+@@ -1256,14 +1323,27 @@ impl From<bool> for MustUse {
  
  pub struct Lowerer<'source, 'temp> {
      index: &'temp Index<'source>,
@@ -9028,7 +9428,24 @@ index e7fb73e875..9beb014a6f 100644
          let mut module = ir::Module {
              diagnostic_filters: tu.diagnostic_filters,
              diagnostic_filter_leaf: tu.diagnostic_filter_leaf,
-@@ -1570,6 +1649,16 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1488,6 +1568,8 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+             }
+         }
+ 
++        behavior::validate(&module)?;
++
+         // Constant evaluation may leave abstract-typed literals and
+         // compositions in expression arenas, so we need to compact the module
+         // to remove unused expressions and types.
+@@ -1559,6 +1641,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+         span: Span,
+         ctx: &mut GlobalContext<'source, '_, '_>,
+     ) -> Result<'source, LoweredGlobalDecl> {
++        behavior::validate_continue_bypass(f, ctx.ast_expressions)?;
+         let mut local_table = FastHashMap::default();
+         let mut expressions = Arena::new();
+         let mut named_expressions = FastIndexMap::default();
+@@ -1570,6 +1653,16 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              .enumerate()
              .map(|(i, arg)| -> Result<'_, _> {
                  let ty = self.resolve_ast_type(&arg.ty, &mut ctx.as_const())?;
@@ -9045,7 +9462,7 @@ index e7fb73e875..9beb014a6f 100644
                  let expr =
                      expressions.append(ir::Expression::FunctionArgument(i as u32), arg.name.span);
                  local_table.insert(arg.handle, Declared::Runtime(Typed::Plain(expr)));
-@@ -1617,6 +1706,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1617,6 +1710,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              typifier: &mut typifier,
              layouter: ctx.layouter,
              function: &mut function,
@@ -9053,7 +9470,7 @@ index e7fb73e875..9beb014a6f 100644
              named_expressions: &mut named_expressions,
              module: ctx.module,
              local_expression_kind_tracker: &mut local_expression_kind_tracker,
-@@ -1779,11 +1869,36 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1779,11 +1873,36 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          ctx: &mut StatementContext<'source, '_, '_>,
      ) -> Result<'source, ir::Block> {
          let mut block = ir::Block::default();
@@ -9090,7 +9507,7 @@ index e7fb73e875..9beb014a6f 100644
          Ok(block)
      }
  
-@@ -1793,6 +1908,39 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1793,6 +1912,39 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          block: &mut ir::Block,
          is_inside_loop: bool,
          ctx: &mut StatementContext<'source, '_, '_>,
@@ -9130,7 +9547,7 @@ index e7fb73e875..9beb014a6f 100644
      ) -> Result<'source, ()> {
          let out = match stmt.kind {
              ast::StatementKind::Block(ref block) => {
-@@ -1827,9 +1975,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1827,9 +1979,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      // distinguish whether override-sized is allowed. The error ought to use
                      // the type's span, but `module.types.get_span(ty)` is `Span::UNDEFINED`
                      // (see <https://github.com/gfx-rs/wgpu/issues/7951>).
@@ -9142,7 +9559,7 @@ index e7fb73e875..9beb014a6f 100644
                      {
                          return Err(Box::new(Error::TypeNotConstructible(l.name.span)));
                      }
-@@ -1839,19 +1987,62 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1839,19 +1991,62 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      let initializer =
                          initializer.expect("type_and_init did not return an initializer");
  
@@ -9218,7 +9635,7 @@ index e7fb73e875..9beb014a6f 100644
  
                      return Ok(());
                  }
-@@ -1971,6 +2162,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -1971,6 +2166,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              ast::StatementKind::Switch {
                  selector,
                  ref cases,
@@ -9226,7 +9643,7 @@ index e7fb73e875..9beb014a6f 100644
              } => {
                  let mut emitter = proc::Emitter::default();
                  emitter.start(&ctx.function.expressions);
-@@ -2021,9 +2213,34 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2021,9 +2217,34 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      .next()
                      .expect("First element should be selector expression");
  
@@ -9261,7 +9678,7 @@ index e7fb73e875..9beb014a6f 100644
                          Ok(ir::SwitchCase {
                              value: match case.value {
                                  ast::SwitchValue::Expr(expr) => {
-@@ -2047,12 +2264,14 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2047,12 +2268,14 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                                  }
                                  ast::SwitchValue::Default => ir::SwitchValue::Default,
                              },
@@ -9277,7 +9694,7 @@ index e7fb73e875..9beb014a6f 100644
                  ir::Statement::Switch { selector, cases }
              }
              ast::StatementKind::Loop {
-@@ -2125,6 +2344,379 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2125,6 +2348,379 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                  op,
                  value,
              } => {
@@ -9657,7 +10074,7 @@ index e7fb73e875..9beb014a6f 100644
                  let mut emitter = proc::Emitter::default();
                  emitter.start(&ctx.function.expressions);
                  let target_span = ctx.ast_expressions.get_span(ast_target);
-@@ -2334,9 +2926,15 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2334,9 +2930,15 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          ctx: &mut ExpressionContext<'source, '_, '_>,
      ) -> Result<'source, Typed<Handle<ir::Expression>>> {
          let span = ctx.ast_expressions.get_span(expr);
@@ -9673,7 +10090,7 @@ index e7fb73e875..9beb014a6f 100644
              ast::Expression::Literal(literal) => {
                  let literal = match literal {
                      ast::Literal::Number(Number::F16(f)) => ir::Literal::F16(f),
-@@ -2558,6 +3156,33 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2558,6 +3160,33 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              op == crate::BinaryOperator::LogicalAnd || op == crate::BinaryOperator::LogicalOr
          );
  
@@ -9707,7 +10124,7 @@ index e7fb73e875..9beb014a6f 100644
          if ctx.is_runtime() {
              // To simulate short-circuiting behavior, we want to generate IR
              // like the following for `&&`. For `||`, the condition is `!_lhs`
-@@ -2649,13 +3274,23 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2649,13 +3278,23 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                  op == crate::BinaryOperator::LogicalAnd && !left_val
                      || op == crate::BinaryOperator::LogicalOr && left_val
              }) {
@@ -9738,7 +10155,7 @@ index e7fb73e875..9beb014a6f 100644
  
                  Ok(Typed::Plain(ctx.get(left).clone()))
              } else {
-@@ -2672,6 +3307,43 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2672,6 +3311,43 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          }
      }
  
@@ -9782,7 +10199,7 @@ index e7fb73e875..9beb014a6f 100644
      fn type_expression(
          &mut self,
          expr: Handle<ast::Expression<'source>>,
-@@ -2710,6 +3382,13 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2710,6 +3386,13 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
          };
  
@@ -9796,7 +10213,7 @@ index e7fb73e875..9beb014a6f 100644
          let mut tl = TemplateListIter::new(ident_span, template_list);
  
          if let Some(global) = ctx.globals.get(ident) {
-@@ -2823,6 +3502,21 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2823,6 +3506,21 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
  
                          ir::TypeInner::Array { base, size, stride }
                      }
@@ -9818,7 +10235,7 @@ index e7fb73e875..9beb014a6f 100644
                      conv::TypeGenerator::Atomic => {
                          let (scalar, _) = tl.scalar_ty(self, ctx)?;
                          ir::TypeInner::Atomic(scalar)
-@@ -3007,9 +3701,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3007,9 +3705,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
          } else if let Some((axis, ctrl)) = conv::map_derivative(function_name) {
              let mut args = ctx.prepare_args(arguments, 1, function_span);
@@ -9848,7 +10265,7 @@ index e7fb73e875..9beb014a6f 100644
              (
                  ir::Expression::Derivative { axis, ctrl, expr },
                  MustUse::Yes,
-@@ -3040,34 +3753,89 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3040,34 +3757,89 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                  .map(|result| (result, MustUse::No)));
          } else {
              match function_name {
@@ -9955,7 +10372,7 @@ index e7fb73e875..9beb014a6f 100644
                  }
                  "coopLoad" | "coopLoadT" => {
                      let row_major = function_name.ends_with("T");
-@@ -3193,6 +3961,47 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3193,6 +3965,47 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
  
                      (ir::Expression::ArrayLength(expr), MustUse::Yes)
                  }
@@ -10003,7 +10420,7 @@ index e7fb73e875..9beb014a6f 100644
                  "atomicLoad" => {
                      let mut args = ctx.prepare_args(arguments, 1, function_span);
                      let (pointer, _scalar) = self.atomic_pointer(args.next()?, ctx)?;
-@@ -4023,6 +4832,29 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4023,6 +4836,29 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              lowered_arguments.push(lowered);
          }
  
@@ -10033,7 +10450,7 @@ index e7fb73e875..9beb014a6f 100644
          let fun_overloads = fun.overloads();
          let rule = self.resolve_overloads(span, fun, fun_overloads, &lowered_arguments, ctx)?;
          self.apply_automatic_conversions_for_call(&rule, &mut lowered_arguments, ctx)?;
-@@ -4344,6 +5176,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4344,6 +5180,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          let image;
          let image_span;
          let gather;
@@ -10041,7 +10458,7 @@ index e7fb73e875..9beb014a6f 100644
          match fun {
              Texture::Gather => {
                  let image_or_component = args.next()?;
-@@ -4359,6 +5192,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4359,6 +5196,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                          image = lowered_image_or_component;
                          image_span = image_or_component_span;
                          gather = Some(ir::SwizzleComponent::X);
@@ -10049,7 +10466,7 @@ index e7fb73e875..9beb014a6f 100644
                      }
                      _ => {
                          (image, image_span) = get_image_and_span(self, &mut args, ctx)?;
-@@ -4367,17 +5201,20 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4367,17 +5205,20 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                              image_or_component_span,
                              span,
                          )?);
@@ -10070,7 +10487,7 @@ index e7fb73e875..9beb014a6f 100644
              }
          };
  
-@@ -4387,6 +5224,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4387,6 +5228,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          let clamp_to_edge = matches!(fun, Texture::SampleBaseClampToEdge);
  
          let (class, arrayed) = ctx.image_data(image, image_span)?;
@@ -10080,7 +10497,7 @@ index e7fb73e875..9beb014a6f 100644
          let array_index = arrayed
              .then(|| self.expression(args.next()?, ctx))
              .transpose()?;
-@@ -4411,6 +5251,22 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4411,6 +5255,22 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
              Texture::SampleBias => {
                  let bias = self.expression_with_leaf_scalar(args.next()?, ir::Scalar::F32, ctx)?;
@@ -10103,7 +10520,7 @@ index e7fb73e875..9beb014a6f 100644
                  level = ir::SampleLevel::Bias(bias);
                  depth_ref = None;
              }
-@@ -4525,7 +5381,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4525,7 +5385,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          let mode = if let Sg::BroadcastFirst = mode {
              ir::GatherMode::BroadcastFirst
          } else {
