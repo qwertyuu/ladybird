@@ -1262,9 +1262,20 @@ index 30f80f004c..5996a9cce8 100644
    }
  
 diff --git a/deno_webgpu/compute_pass.rs b/deno_webgpu/compute_pass.rs
-index 50dffae29b..a543c5aabe 100644
+index 50dffae29b..7bfa236deb 100644
 --- a/deno_webgpu/compute_pass.rs
 +++ b/deno_webgpu/compute_pass.rs
+@@ -9,9 +9,9 @@ use deno_core::v8;
+ use deno_core::webidl::IntOptions;
+ use deno_core::webidl::Nullable;
+ use deno_core::webidl::WebIdlConverter;
+-use deno_core::webidl::WebIdlError;
+ use deno_core::GarbageCollected;
+ use deno_core::WebIDL;
++use deno_error::JsErrorBox;
+ 
+ use crate::error::GPUGenericError;
+ use crate::Instance;
 @@ -21,7 +21,7 @@ pub struct GPUComputePassEncoder {
    pub error_handler: super::error::ErrorHandler,
  
@@ -1313,6 +1324,72 @@ index 50dffae29b..a543c5aabe 100644
    }
  
    #[undefined]
+@@ -157,7 +180,7 @@ impl GPUComputePassEncoder {
+     dynamic_offsets: v8::Local<'a, v8::Value>,
+     dynamic_offsets_data_start: v8::Local<'a, v8::Value>,
+     dynamic_offsets_data_length: v8::Local<'a, v8::Value>,
+-  ) -> Result<(), WebIdlError> {
++  ) -> Result<(), JsErrorBox> {
+     const PREFIX: &str =
+       "Failed to execute 'setBindGroup' on 'GPUComputePassEncoder'";
+     let err = if let Ok(uint_32) = dynamic_offsets.try_cast::<v8::Uint32Array>()
+@@ -171,7 +194,8 @@ impl GPUComputePassEncoder {
+           clamp: false,
+           enforce_range: true,
+         },
+-      )? as usize;
++      )
++      .map_err(JsErrorBox::from_err)? as usize;
+       let len = u32::convert(
+         scope,
+         dynamic_offsets_data_length,
+@@ -181,17 +205,27 @@ impl GPUComputePassEncoder {
+           clamp: false,
+           enforce_range: true,
+         },
+-      )? as usize;
+-
+-      let ab = uint_32.buffer(scope).unwrap();
+-      let ptr = ab.data().unwrap();
+-      let ab_len = ab.byte_length() / 4;
++      )
++      .map_err(JsErrorBox::from_err)? as usize;
+ 
+-      // SAFETY: compute_pass_set_bind_group internally calls extend_from_slice with this slice
+-      let data =
+-        unsafe { std::slice::from_raw_parts(ptr.as_ptr() as _, ab_len) };
++      let end = start.checked_add(len);
++      if end.is_none_or(|end| end > uint_32.length()) {
++        return Err(JsErrorBox::range_error(
++          "The dynamic offsets range exceeds the Uint32Array length",
++        ));
++      }
+ 
+-      let offsets = &data[start..(start + len)];
++      let offsets = if len == 0 {
++        &[]
++      } else {
++        let ptr = uint_32.data();
++        // SAFETY: the checked range is within this live Uint32Array, and the
++        // slice is only used during the synchronous core call below.
++        let data = unsafe {
++          std::slice::from_raw_parts(ptr.cast::<u32>(), uint_32.length())
++        };
++        &data[start..end.unwrap()]
++      };
+ 
+       self
+         .instance
+@@ -212,7 +246,8 @@ impl GPUComputePassEncoder {
+           clamp: false,
+           enforce_range: true,
+         },
+-      )?
++      )
++      .map_err(JsErrorBox::from_err)?
+       .unwrap_or_default();
+ 
+       self
 diff --git a/deno_webgpu/compute_pipeline.rs b/deno_webgpu/compute_pipeline.rs
 index bd7a969598..290b0d06a7 100644
 --- a/deno_webgpu/compute_pipeline.rs
@@ -2052,7 +2129,7 @@ index dee47927f4..8dcf303a5a 100644
  }
  
 diff --git a/deno_webgpu/render_bundle.rs b/deno_webgpu/render_bundle.rs
-index 964d72413f..0c9ad899c2 100644
+index 964d72413f..7692d7eeb1 100644
 --- a/deno_webgpu/render_bundle.rs
 +++ b/deno_webgpu/render_bundle.rs
 @@ -63,6 +63,41 @@ impl GPURenderBundleEncoder {
@@ -2097,7 +2174,43 @@ index 964d72413f..0c9ad899c2 100644
    #[cppgc]
    fn finish(
      &self,
-@@ -275,7 +310,7 @@ impl GPURenderBundleEncoder {
+@@ -182,15 +217,27 @@ impl GPURenderBundleEncoder {
+         },
+       )? as usize;
+ 
+-      let ab = uint_32.buffer(scope).unwrap();
+-      let ptr = ab.data().unwrap();
+-      let ab_len = ab.byte_length() / 4;
+-
+-      // SAFETY: created from an array buffer, slice is dropped at end of function call
+-      let data =
+-        unsafe { std::slice::from_raw_parts(ptr.as_ptr() as _, ab_len) };
++      let end = start.checked_add(len);
++      if end.is_none_or(|end| end > uint_32.length()) {
++        return Err(
++          JsErrorBox::range_error(
++            "The dynamic offsets range exceeds the Uint32Array length",
++          )
++          .into(),
++        );
++      }
+ 
+-      let offsets = &data[start..(start + len)];
++      let offsets = if len == 0 {
++        &[]
++      } else {
++        let ptr = uint_32.data();
++        // SAFETY: the checked range is within this live Uint32Array, and the
++        // slice is only used during the synchronous core call below.
++        let data = unsafe {
++          std::slice::from_raw_parts(ptr.cast::<u32>(), uint_32.length())
++        };
++        &data[start..end.unwrap()]
++      };
+ 
+       // SAFETY: wgpu FFI call
+       unsafe {
+@@ -275,7 +322,7 @@ impl GPURenderBundleEncoder {
    fn set_vertex_buffer(
      &self,
      #[webidl(options(enforce_range = true))] slot: u32,
@@ -2106,7 +2219,7 @@ index 964d72413f..0c9ad899c2 100644
      #[webidl(default = 0, options(enforce_range = true))] offset: u64,
      #[webidl(options(enforce_range = true))] size: Option<u64>,
    ) -> Result<(), JsErrorBox> {
-@@ -287,7 +322,7 @@ impl GPURenderBundleEncoder {
+@@ -287,7 +334,7 @@ impl GPURenderBundleEncoder {
      wgpu_core::command::bundle_ffi::wgpu_render_bundle_set_vertex_buffer(
        encoder,
        slot,
@@ -2116,7 +2229,7 @@ index 964d72413f..0c9ad899c2 100644
        size.and_then(NonZeroU64::new),
      );
 diff --git a/deno_webgpu/render_pass.rs b/deno_webgpu/render_pass.rs
-index 31e75e5898..17657527e3 100644
+index 31e75e5898..58b6bc2304 100644
 --- a/deno_webgpu/render_pass.rs
 +++ b/deno_webgpu/render_pass.rs
 @@ -17,6 +17,7 @@ use deno_core::webidl::WebIdlConverter;
@@ -2175,7 +2288,73 @@ index 31e75e5898..17657527e3 100644
    }
  
    #[required(6)]
-@@ -347,7 +371,7 @@ impl GPURenderPassEncoder {
+@@ -233,7 +257,7 @@ impl GPURenderPassEncoder {
+     dynamic_offsets: v8::Local<'a, v8::Value>,
+     dynamic_offsets_data_start: v8::Local<'a, v8::Value>,
+     dynamic_offsets_data_length: v8::Local<'a, v8::Value>,
+-  ) -> Result<(), WebIdlError> {
++  ) -> Result<(), JsErrorBox> {
+     const PREFIX: &str =
+       "Failed to execute 'setBindGroup' on 'GPUComputePassEncoder'";
+ 
+@@ -248,7 +272,8 @@ impl GPURenderPassEncoder {
+           clamp: false,
+           enforce_range: true,
+         },
+-      )? as usize;
++      )
++      .map_err(JsErrorBox::from_err)? as usize;
+       let len = u32::convert(
+         scope,
+         dynamic_offsets_data_length,
+@@ -258,17 +283,27 @@ impl GPURenderPassEncoder {
+           clamp: false,
+           enforce_range: true,
+         },
+-      )? as usize;
+-
+-      let ab = uint_32.buffer(scope).unwrap();
+-      let ptr = ab.data().unwrap();
+-      let ab_len = ab.byte_length() / 4;
++      )
++      .map_err(JsErrorBox::from_err)? as usize;
+ 
+-      // SAFETY: created from an array buffer, slice is dropped at end of function call
+-      let data =
+-        unsafe { std::slice::from_raw_parts(ptr.as_ptr() as _, ab_len) };
++      let end = start.checked_add(len);
++      if end.is_none_or(|end| end > uint_32.length()) {
++        return Err(JsErrorBox::range_error(
++          "The dynamic offsets range exceeds the Uint32Array length",
++        ));
++      }
+ 
+-      let offsets = &data[start..(start + len)];
++      let offsets = if len == 0 {
++        &[]
++      } else {
++        let ptr = uint_32.data();
++        // SAFETY: the checked range is within this live Uint32Array, and the
++        // slice is only used during the synchronous core call below.
++        let data = unsafe {
++          std::slice::from_raw_parts(ptr.cast::<u32>(), uint_32.length())
++        };
++        &data[start..end.unwrap()]
++      };
+ 
+       self
+         .instance
+@@ -289,7 +324,8 @@ impl GPURenderPassEncoder {
+           clamp: false,
+           enforce_range: true,
+         },
+-      )?
++      )
++      .map_err(JsErrorBox::from_err)?
+       .unwrap_or_default();
+ 
+       self
+@@ -347,7 +383,7 @@ impl GPURenderPassEncoder {
    fn set_vertex_buffer(
      &self,
      #[webidl(options(enforce_range = true))] slot: u32,
@@ -2184,7 +2363,7 @@ index 31e75e5898..17657527e3 100644
      #[webidl(default = 0, options(enforce_range = true))] offset: u64,
      #[webidl(options(enforce_range = true))] size: Option<u64>,
    ) {
-@@ -356,7 +380,7 @@ impl GPURenderPassEncoder {
+@@ -356,7 +392,7 @@ impl GPURenderPassEncoder {
        .render_pass_set_vertex_buffer(
          &mut self.render_pass.borrow_mut(),
          slot,
@@ -17191,7 +17370,7 @@ index 1d46980774..1b6e531350 100644
                  TypeResolution::Value(Ti::Scalar(crate::Scalar::BOOL))
              }
 diff --git a/naga/src/valid/analyzer.rs b/naga/src/valid/analyzer.rs
-index 30ab11aef9..f1d8ab92aa 100644
+index 30ab11aef9..0738ca0d04 100644
 --- a/naga/src/valid/analyzer.rs
 +++ b/naga/src/valid/analyzer.rs
 @@ -5,20 +5,28 @@
@@ -17290,12 +17469,13 @@ index 30ab11aef9..f1d8ab92aa 100644
              // this doesn't matter at this point, will be overwritten
              ty: TypeResolution::Value(crate::TypeInner::Scalar(crate::Scalar {
                  kind: crate::ScalarKind::Bool,
-@@ -238,8 +265,15 @@ struct Sampling {
+@@ -238,8 +265,16 @@ struct Sampling {
  #[cfg_attr(feature = "serialize", derive(serde::Serialize))]
  #[cfg_attr(feature = "deserialize", derive(serde::Deserialize))]
  pub struct FunctionInfo {
 +    /// Non-fatal WGSL diagnostics generated while analyzing this function.
 +    #[cfg_attr(any(feature = "serialize", feature = "deserialize"), serde(skip))]
++    #[cfg(feature = "wgsl-in")]
 +    pub(crate) diagnostics: Vec<crate::front::wgsl::Diagnostic>,
      /// Validation flags.
      flags: ValidationFlags,
@@ -17306,7 +17486,7 @@ index 30ab11aef9..f1d8ab92aa 100644
      /// Set of shader stages where calling this function is valid.
      pub available_stages: ShaderStages,
      /// Uniformity characteristics.
-@@ -263,6 +297,9 @@ pub struct FunctionInfo {
+@@ -263,6 +298,9 @@ pub struct FunctionInfo {
      /// clients need to construct texture-combined sampler values.
      pub sampling_set: crate::FastHashSet<SamplingKey>,
  
@@ -17316,7 +17496,7 @@ index 30ab11aef9..f1d8ab92aa 100644
      /// How this function and its callees use this module's globals.
      ///
      /// This is indexed by `Handle<GlobalVariable>` indices. However,
-@@ -271,6 +308,49 @@ pub struct FunctionInfo {
+@@ -271,6 +309,49 @@ pub struct FunctionInfo {
      /// its usage information.
      pub global_uses: Box<[GlobalUse]>,
  
@@ -17366,7 +17546,7 @@ index 30ab11aef9..f1d8ab92aa 100644
      /// Information about each expression in this function's body.
      ///
      /// This is indexed by `Handle<Expression>` indices. However, `FunctionInfo`
-@@ -305,6 +385,107 @@ pub struct FunctionInfo {
+@@ -305,6 +386,108 @@ pub struct FunctionInfo {
  }
  
  impl FunctionInfo {
@@ -17451,6 +17631,7 @@ index 30ab11aef9..f1d8ab92aa 100644
 +                    Severity::Off => {}
 +                    Severity::Error => return Err(error),
 +                    Severity::Info | Severity::Warning => {
++                        #[cfg(feature = "wgsl-in")]
 +                        if let Some((span, _)) = error.spans().next() {
 +                            self.diagnostics.push(crate::front::wgsl::Diagnostic {
 +                                message: error.to_string(),
@@ -17474,7 +17655,7 @@ index 30ab11aef9..f1d8ab92aa 100644
      pub const fn global_variable_count(&self) -> usize {
          self.global_uses.len()
      }
-@@ -347,6 +528,10 @@ pub enum UniformityDisruptor {
+@@ -347,6 +530,10 @@ pub enum UniformityDisruptor {
      Return,
      #[error("There is a Discard earlier in the entry point across all called functions")]
      Discard,
@@ -17485,7 +17666,7 @@ index 30ab11aef9..f1d8ab92aa 100644
  }
  
  impl FunctionInfo {
-@@ -363,15 +548,298 @@ impl FunctionInfo {
+@@ -363,15 +550,298 @@ impl FunctionInfo {
          expr: Handle<crate::Expression>,
          global_use: GlobalUse,
      ) -> NonUniformResult {
@@ -17784,7 +17965,7 @@ index 30ab11aef9..f1d8ab92aa 100644
      /// Note an entry point's use of `global` not recorded by [`ModuleInfo::process_function`].
      ///
      /// Most global variable usage should be recorded via [`add_ref_impl`] in the process
-@@ -423,6 +891,13 @@ impl FunctionInfo {
+@@ -423,6 +893,13 @@ impl FunctionInfo {
          expr: Handle<crate::Expression>,
          assignable_global: &mut Option<Handle<crate::GlobalVariable>>,
      ) -> NonUniformResult {
@@ -17798,7 +17979,7 @@ index 30ab11aef9..f1d8ab92aa 100644
          let info = &mut self.expressions[expr.index()];
          info.ref_count += 1;
          // propagate the assignable global up the chain, till it either hits
-@@ -441,6 +916,7 @@ impl FunctionInfo {
+@@ -441,6 +918,7 @@ impl FunctionInfo {
          callee: &Self,
          arguments: &[Handle<crate::Expression>],
          expression_arena: &Arena<crate::Expression>,
@@ -17806,7 +17987,7 @@ index 30ab11aef9..f1d8ab92aa 100644
      ) -> Result<FunctionUniformity, WithSpan<FunctionError>> {
          self.sampling_set
              .extend(callee.sampling_set.iter().cloned());
-@@ -497,6 +973,63 @@ impl FunctionInfo {
+@@ -497,6 +975,63 @@ impl FunctionInfo {
          for (mine, other) in self.global_uses.iter_mut().zip(callee.global_uses.iter()) {
              *mine |= *other;
          }
@@ -17870,7 +18051,7 @@ index 30ab11aef9..f1d8ab92aa 100644
  
          Ok(FunctionUniformity {
              result: callee.uniformity.clone(),
-@@ -538,6 +1071,10 @@ impl FunctionInfo {
+@@ -538,6 +1073,10 @@ impl FunctionInfo {
      ) -> Result<(), ExpressionError> {
          use crate::{Expression as E, SampleLevel as Sl};
  
@@ -17881,7 +18062,7 @@ index 30ab11aef9..f1d8ab92aa 100644
          let expression = &expression_arena[handle];
          let mut assignable_global = None;
          let uniformity = match *expression {
-@@ -639,6 +1176,14 @@ impl FunctionInfo {
+@@ -639,6 +1178,14 @@ impl FunctionInfo {
                          | crate::BuiltIn::WorkGroupSize
                          | crate::BuiltIn::NumWorkGroups,
                      )) => true,
@@ -17896,7 +18077,7 @@ index 30ab11aef9..f1d8ab92aa 100644
                      _ => false,
                  };
                  Uniformity {
-@@ -661,21 +1206,25 @@ impl FunctionInfo {
+@@ -661,21 +1208,25 @@ impl FunctionInfo {
                      As::Uniform | As::Immediate => true,
                      // storage data is only uniform when read-only
                      As::Storage { access } => !access.contains(crate::StorageAccess::STORE),
@@ -17931,7 +18112,7 @@ index 30ab11aef9..f1d8ab92aa 100644
              E::ImageSample {
                  image,
                  sampler,
-@@ -711,16 +1260,20 @@ impl FunctionInfo {
+@@ -711,16 +1262,20 @@ impl FunctionInfo {
                  };
                  let dref_nur = depth_ref.and_then(|h| self.add_ref(h));
                  let offset_nur = offset.and_then(|h| self.add_ref(h));
@@ -17961,7 +18142,7 @@ index 30ab11aef9..f1d8ab92aa 100644
                          UniformityRequirements::IMPLICIT_LEVEL
                      } else {
                          UniformityRequirements::empty()
-@@ -737,13 +1290,21 @@ impl FunctionInfo {
+@@ -737,13 +1292,21 @@ impl FunctionInfo {
                  let array_nur = array_index.and_then(|h| self.add_ref(h));
                  let sample_nur = sample.and_then(|h| self.add_ref(h));
                  let level_nur = level.and_then(|h| self.add_ref(h));
@@ -17984,7 +18165,7 @@ index 30ab11aef9..f1d8ab92aa 100644
                      requirements: UniformityRequirements::empty(),
                  }
              }
-@@ -778,9 +1339,14 @@ impl FunctionInfo {
+@@ -778,9 +1341,14 @@ impl FunctionInfo {
              },
              // explicit derivatives require uniform
              E::Derivative { expr, .. } => Uniformity {
@@ -18002,7 +18183,7 @@ index 30ab11aef9..f1d8ab92aa 100644
              },
              E::Relational { argument, .. } => Uniformity {
                  non_uniform_result: self.add_ref(argument),
-@@ -805,7 +1371,17 @@ impl FunctionInfo {
+@@ -805,7 +1373,17 @@ impl FunctionInfo {
                  non_uniform_result: self.add_ref(expr),
                  requirements: UniformityRequirements::empty(),
              },
@@ -18021,7 +18202,7 @@ index 30ab11aef9..f1d8ab92aa 100644
              E::AtomicResult { .. } | E::RayQueryProceedResult => Uniformity {
                  non_uniform_result: Some(handle),
                  requirements: UniformityRequirements::empty(),
-@@ -821,6 +1397,34 @@ impl FunctionInfo {
+@@ -821,6 +1399,34 @@ impl FunctionInfo {
                  non_uniform_result: self.add_ref_impl(expr, GlobalUse::QUERY),
                  requirements: UniformityRequirements::empty(),
              },
@@ -18056,7 +18237,7 @@ index 30ab11aef9..f1d8ab92aa 100644
              E::RayQueryGetIntersection {
                  query,
                  committed: _,
-@@ -829,13 +1433,24 @@ impl FunctionInfo {
+@@ -829,13 +1435,24 @@ impl FunctionInfo {
                  requirements: UniformityRequirements::empty(),
              },
              E::SubgroupBallotResult => Uniformity {
@@ -18086,7 +18267,7 @@ index 30ab11aef9..f1d8ab92aa 100644
              E::RayQueryVertexPositions {
                  query,
                  committed: _,
-@@ -854,10 +1469,32 @@ impl FunctionInfo {
+@@ -854,10 +1471,32 @@ impl FunctionInfo {
          };
  
          let ty = resolve_context.resolve(expression, |h| Ok(&self[h].ty))?;
@@ -18119,7 +18300,7 @@ index 30ab11aef9..f1d8ab92aa 100644
              ty,
          };
          Ok(())
-@@ -884,9 +1521,15 @@ impl FunctionInfo {
+@@ -884,9 +1523,15 @@ impl FunctionInfo {
          use crate::Statement as S;
  
          let mut combined_uniformity = FunctionUniformity::new();
@@ -18136,7 +18317,7 @@ index 30ab11aef9..f1d8ab92aa 100644
                      let mut requirements = UniformityRequirements::empty();
                      for expr in range.clone() {
                          let req = self.expressions[expr.index()].uniformity.requirements;
-@@ -895,22 +1538,36 @@ impl FunctionInfo {
+@@ -895,22 +1540,36 @@ impl FunctionInfo {
                              .contains(ValidationFlags::CONTROL_FLOW_UNIFORMITY)
                              && !req.is_empty()
                          {
@@ -18188,7 +18369,7 @@ index 30ab11aef9..f1d8ab92aa 100644
                              }
                          }
                          requirements |= req;
-@@ -923,7 +1580,27 @@ impl FunctionInfo {
+@@ -923,7 +1582,27 @@ impl FunctionInfo {
                          exit: ExitFlags::empty(),
                      }
                  }
@@ -18217,7 +18398,7 @@ index 30ab11aef9..f1d8ab92aa 100644
                  S::Kill => FunctionUniformity {
                      result: Uniformity::new(),
                      exit: if disruptor.is_some() {
-@@ -932,38 +1609,108 @@ impl FunctionInfo {
+@@ -932,38 +1611,108 @@ impl FunctionInfo {
                          ExitFlags::empty()
                      },
                  },
@@ -18340,7 +18521,7 @@ index 30ab11aef9..f1d8ab92aa 100644
                          },
                          exit: ExitFlags::empty(),
                      }
-@@ -975,6 +1722,22 @@ impl FunctionInfo {
+@@ -975,6 +1724,22 @@ impl FunctionInfo {
                      expression_arena,
                      diagnostic_filter_arena,
                  )?,
@@ -18363,7 +18544,7 @@ index 30ab11aef9..f1d8ab92aa 100644
                  S::If {
                      condition,
                      ref accept,
-@@ -983,6 +1746,7 @@ impl FunctionInfo {
+@@ -983,6 +1748,7 @@ impl FunctionInfo {
                      let condition_nur = self.add_ref(condition);
                      let branch_disruptor =
                          disruptor.or(condition_nur.map(UniformityDisruptor::Expression));
@@ -18371,7 +18552,7 @@ index 30ab11aef9..f1d8ab92aa 100644
                      let accept_uniformity = self.process_block(
                          accept,
                          other_functions,
-@@ -990,6 +1754,8 @@ impl FunctionInfo {
+@@ -990,6 +1756,8 @@ impl FunctionInfo {
                          expression_arena,
                          diagnostic_filter_arena,
                      )?;
@@ -18380,7 +18561,7 @@ index 30ab11aef9..f1d8ab92aa 100644
                      let reject_uniformity = self.process_block(
                          reject,
                          other_functions,
-@@ -997,6 +1763,26 @@ impl FunctionInfo {
+@@ -997,6 +1765,26 @@ impl FunctionInfo {
                          expression_arena,
                          diagnostic_filter_arena,
                      )?;
@@ -18407,7 +18588,7 @@ index 30ab11aef9..f1d8ab92aa 100644
                      accept_uniformity | reject_uniformity
                  }
                  S::Switch {
-@@ -1008,7 +1794,17 @@ impl FunctionInfo {
+@@ -1008,7 +1796,17 @@ impl FunctionInfo {
                          disruptor.or(selector_nur.map(UniformityDisruptor::Expression));
                      let mut uniformity = FunctionUniformity::new();
                      let mut case_disruptor = branch_disruptor;
@@ -18425,7 +18606,7 @@ index 30ab11aef9..f1d8ab92aa 100644
                          let case_uniformity = self.process_block(
                              &case.body,
                              other_functions,
-@@ -1022,7 +1818,34 @@ impl FunctionInfo {
+@@ -1022,7 +1820,34 @@ impl FunctionInfo {
                              branch_disruptor
                          };
                          uniformity = uniformity | case_uniformity;
@@ -18460,7 +18641,7 @@ index 30ab11aef9..f1d8ab92aa 100644
                      uniformity
                  }
                  S::Loop {
-@@ -1030,6 +1853,11 @@ impl FunctionInfo {
+@@ -1030,6 +1855,11 @@ impl FunctionInfo {
                      ref continuing,
                      break_if,
                  } => {
@@ -18472,7 +18653,7 @@ index 30ab11aef9..f1d8ab92aa 100644
                      let body_uniformity = self.process_block(
                          body,
                          other_functions,
-@@ -1038,21 +1866,118 @@ impl FunctionInfo {
+@@ -1038,21 +1868,118 @@ impl FunctionInfo {
                          diagnostic_filter_arena,
                      )?;
                      let continuing_disruptor = disruptor.or(body_uniformity.exit_disruptor());
@@ -18596,7 +18777,7 @@ index 30ab11aef9..f1d8ab92aa 100644
                          requirements: UniformityRequirements::empty(),
                      },
                      exit: if disruptor.is_some() {
-@@ -1066,7 +1991,85 @@ impl FunctionInfo {
+@@ -1066,7 +1993,85 @@ impl FunctionInfo {
                  // so we can ignore their non-uniformity.
                  S::Store { pointer, value } => {
                      let _ = self.add_ref_impl(pointer, GlobalUse::WRITE);
@@ -18682,7 +18863,7 @@ index 30ab11aef9..f1d8ab92aa 100644
                      FunctionUniformity::new()
                  }
                  S::ImageStore {
-@@ -1086,14 +2089,216 @@ impl FunctionInfo {
+@@ -1086,14 +2091,216 @@ impl FunctionInfo {
                  S::Call {
                      function,
                      ref arguments,
@@ -18904,7 +19085,7 @@ index 30ab11aef9..f1d8ab92aa 100644
                  }
                  S::Atomic {
                      pointer,
-@@ -1102,6 +2307,7 @@ impl FunctionInfo {
+@@ -1102,6 +2309,7 @@ impl FunctionInfo {
                      result: _,
                  } => {
                      let _ = self.add_ref_impl(pointer, GlobalUse::READ | GlobalUse::WRITE);
@@ -18912,7 +19093,7 @@ index 30ab11aef9..f1d8ab92aa 100644
                      let _ = self.add_ref(value);
                      if let crate::AtomicFunction::Exchange { compare: Some(cmp) } = *fun {
                          let _ = self.add_ref(cmp);
-@@ -1149,7 +2355,17 @@ impl FunctionInfo {
+@@ -1149,7 +2357,17 @@ impl FunctionInfo {
                      if let Some(predicate) = predicate {
                          let _ = self.add_ref(predicate);
                      }
@@ -18931,7 +19112,7 @@ index 30ab11aef9..f1d8ab92aa 100644
                  }
                  S::SubgroupCollectiveOperation {
                      op: _,
-@@ -1158,7 +2374,17 @@ impl FunctionInfo {
+@@ -1158,7 +2376,17 @@ impl FunctionInfo {
                      result: _,
                  } => {
                      let _ = self.add_ref(argument);
@@ -18950,7 +19131,7 @@ index 30ab11aef9..f1d8ab92aa 100644
                  }
                  S::SubgroupGather {
                      mode,
-@@ -1166,19 +2392,59 @@ impl FunctionInfo {
+@@ -1166,19 +2394,59 @@ impl FunctionInfo {
                      result: _,
                  } => {
                      let _ = self.add_ref(argument);
@@ -19014,7 +19195,7 @@ index 30ab11aef9..f1d8ab92aa 100644
                  }
                  S::CooperativeStore { target, ref data } => FunctionUniformity {
                      result: Uniformity {
-@@ -1206,13 +2472,98 @@ impl FunctionInfo {
+@@ -1206,13 +2474,98 @@ impl FunctionInfo {
                  }
              };
  
@@ -19113,7 +19294,7 @@ index 30ab11aef9..f1d8ab92aa 100644
  impl ModuleInfo {
      /// Populates `self.const_expression_types`
      pub(super) fn process_const_expression(
-@@ -1234,19 +2585,56 @@ impl ModuleInfo {
+@@ -1234,19 +2587,57 @@ impl ModuleInfo {
          module: &crate::Module,
          flags: ValidationFlags,
          capabilities: super::Capabilities,
@@ -19122,6 +19303,7 @@ index 30ab11aef9..f1d8ab92aa 100644
 +        stage: Option<crate::ShaderStage>,
      ) -> Result<FunctionInfo, WithSpan<FunctionError>> {
          let mut info = FunctionInfo {
++            #[cfg(feature = "wgsl-in")]
 +            diagnostics: Vec::new(),
              flags,
 +            scope,
@@ -19170,7 +19352,7 @@ index 30ab11aef9..f1d8ab92aa 100644
          let resolve_context =
              ResolveContext::with_locals(module, &fun.local_variables, &fun.arguments);
  
-@@ -1254,7 +2642,7 @@ impl ModuleInfo {
+@@ -1254,7 +2645,7 @@ impl ModuleInfo {
              if let Err(source) = info.process_expression(
                  handle,
                  &fun.expressions,
@@ -19179,7 +19361,7 @@ index 30ab11aef9..f1d8ab92aa 100644
                  &resolve_context,
                  capabilities,
              ) {
-@@ -1268,10 +2656,15 @@ impl ModuleInfo {
+@@ -1268,10 +2659,15 @@ impl ModuleInfo {
                  let _ = info.add_ref(init);
              }
          }
@@ -19196,7 +19378,7 @@ index 30ab11aef9..f1d8ab92aa 100644
              None,
              &fun.expressions,
              &module.diagnostic_filters,
-@@ -1321,7 +2714,7 @@ fn uniform_control_flow() {
+@@ -1321,7 +2717,7 @@ fn uniform_control_flow() {
              name: None,
              init: None,
              ty,
@@ -19205,10 +19387,11 @@ index 30ab11aef9..f1d8ab92aa 100644
              binding: None,
              memory_decorations: crate::MemoryDecorations::empty(),
          },
-@@ -1371,12 +2764,31 @@ fn uniform_control_flow() {
+@@ -1371,12 +2767,32 @@ fn uniform_control_flow() {
      let emit_range_query_access_globals = expressions.range_from(2);
  
      let mut info = FunctionInfo {
++        #[cfg(feature = "wgsl-in")]
 +        diagnostics: Vec::new(),
          flags: ValidationFlags::all(),
 +        scope: UniformityScope::Workgroup,
@@ -19237,7 +19420,7 @@ index 30ab11aef9..f1d8ab92aa 100644
          expressions: vec![ExpressionInfo::new(); expressions.len()].into_boxed_slice(),
          sampling: crate::FastHashSet::default(),
          dual_source_blending: false,
-@@ -1563,7 +2975,7 @@ fn uniform_control_flow() {
+@@ -1563,7 +2979,7 @@ fn uniform_control_flow() {
                  non_uniform_result: Some(non_uniform_global_expr),
                  requirements: UniformityRequirements::empty(),
              },
@@ -21196,7 +21379,7 @@ index 98924cbc5c..b0a1fe1179 100644
                      if !matches!(
                          ep.stage,
 diff --git a/naga/src/valid/mod.rs b/naga/src/valid/mod.rs
-index d772bf04f9..0b913ef3f4 100644
+index d772bf04f9..ffacc6ea23 100644
 --- a/naga/src/valid/mod.rs
 +++ b/naga/src/valid/mod.rs
 @@ -36,7 +36,7 @@ pub use r#type::{Disalignment, ImmediateError, TypeError, TypeFlags, WidthError}
@@ -21221,7 +21404,7 @@ index d772bf04f9..0b913ef3f4 100644
      }
  }
  
-@@ -327,10 +333,22 @@ bitflags::bitflags! {
+@@ -327,10 +333,23 @@ bitflags::bitflags! {
  pub struct ModuleInfo {
      type_flags: Vec<TypeFlags>,
      functions: Vec<FunctionInfo>,
@@ -21232,6 +21415,7 @@ index d772bf04f9..0b913ef3f4 100644
  
 +impl ModuleInfo {
 +    /// Return non-fatal diagnostics produced during WGSL validation.
++    #[cfg(feature = "wgsl-in")]
 +    pub fn compilation_diagnostics(&self) -> impl Iterator<Item = &crate::front::wgsl::Diagnostic> {
 +        self.functions
 +            .iter()
@@ -21244,7 +21428,7 @@ index d772bf04f9..0b913ef3f4 100644
  impl ops::Index<Handle<crate::Type>> for ModuleInfo {
      type Output = TypeFlags;
      fn index(&self, handle: Handle<crate::Type>) -> &Self::Output {
-@@ -524,6 +542,14 @@ impl crate::TypeInner {
+@@ -524,6 +543,14 @@ impl crate::TypeInner {
              | Self::Pointer { .. }
              | Self::ValuePointer { .. }
              | Self::Struct { .. } => true,
@@ -21259,7 +21443,7 @@ index d772bf04f9..0b913ef3f4 100644
              Self::Array { .. }
              | Self::Image { .. }
              | Self::Sampler { .. }
-@@ -757,6 +783,7 @@ impl Validator {
+@@ -757,6 +784,7 @@ impl Validator {
          let mut mod_info = ModuleInfo {
              type_flags: Vec::with_capacity(module.types.len()),
              functions: Vec::with_capacity(module.functions.len()),
@@ -21267,7 +21451,7 @@ index d772bf04f9..0b913ef3f4 100644
              entry_points: Vec::with_capacity(module.entry_points.len()),
              const_expression_types: vec![placeholder; module.global_expressions.len()]
                  .into_boxed_slice(),
-@@ -847,9 +874,36 @@ impl Validator {
+@@ -847,9 +875,36 @@ impl Validator {
                  })?;
          }
  
@@ -21306,7 +21490,7 @@ index d772bf04f9..0b913ef3f4 100644
                  Err(error) => {
                      return Err(error.and_then(|source| {
                          ValidationError::Function {
-@@ -858,7 +912,7 @@ impl Validator {
+@@ -858,7 +913,7 @@ impl Validator {
                              source,
                          }
                          .with_span_handle(handle, &module.functions)
@@ -21315,7 +21499,7 @@ index d772bf04f9..0b913ef3f4 100644
                  }
              }
          }
-@@ -893,6 +947,151 @@ impl Validator {
+@@ -893,6 +948,151 @@ impl Validator {
      }
  }
  
@@ -21467,7 +21651,7 @@ index d772bf04f9..0b913ef3f4 100644
  fn validate_atomic_compare_exchange_struct(
      types: &crate::UniqueArena<crate::Type>,
      members: &[crate::StructMember],
-@@ -904,3 +1103,57 @@ fn validate_atomic_compare_exchange_struct(
+@@ -904,3 +1104,57 @@ fn validate_atomic_compare_exchange_struct(
          && members[1].name.as_deref() == Some("exchanged")
          && types[members[1].ty].inner == crate::TypeInner::Scalar(crate::Scalar::BOOL)
  }
@@ -58419,7 +58603,7 @@ index c073393455..deb8cfae66 100644
          self.pipeline_layout = None;
          self.manager = compat::BoundBindGroupLayouts::new();
 diff --git a/wgpu-core/src/command/bundle.rs b/wgpu-core/src/command/bundle.rs
-index d26dae86a3..88c9296f3d 100644
+index d26dae86a3..72c2643358 100644
 --- a/wgpu-core/src/command/bundle.rs
 +++ b/wgpu-core/src/command/bundle.rs
 @@ -104,7 +104,10 @@ use crate::{
@@ -58558,7 +58742,37 @@ index d26dae86a3..88c9296f3d 100644
  fn set_immediates(
      state: &mut State,
      offset: u32,
-@@ -885,6 +928,14 @@ pub enum CreateRenderBundleError {
+@@ -835,9 +878,29 @@ fn multi_draw_indirect(
+     buffer.same_device(&state.device)?;
+     buffer.check_usage(wgt::BufferUsages::INDIRECT)?;
+ 
++    if !offset.is_multiple_of(4) {
++        return Err(RenderCommandError::UnalignedIndirectBufferOffset(offset).into());
++    }
++
+     let vertex_limits = super::VertexLimits::new(state.vertex_buffer_sizes(), &pipeline.steps);
+ 
+     let stride = super::get_src_stride_of_indirect_args(family);
++    let end_offset =
++        offset
++            .checked_add(stride)
++            .ok_or(RenderCommandError::IndirectBufferOverrun {
++                offset,
++                end_offset: u64::MAX,
++                buffer_size: buffer.size,
++            })?;
++    if end_offset > buffer.size {
++        return Err(RenderCommandError::IndirectBufferOverrun {
++            offset,
++            end_offset,
++            buffer_size: buffer.size,
++        }
++        .into());
++    }
+     state
+         .buffer_memory_init_actions
+         .extend(buffer.initialization_status.read().create_action(
+@@ -885,6 +948,14 @@ pub enum CreateRenderBundleError {
      ColorAttachment(#[from] ColorAttachmentError),
      #[error("Invalid number of samples {0}")]
      InvalidSampleCount(u32),
@@ -58573,7 +58787,7 @@ index d26dae86a3..88c9296f3d 100644
  }
  
  impl WebGpuError for CreateRenderBundleError {
-@@ -892,6 +943,10 @@ impl WebGpuError for CreateRenderBundleError {
+@@ -892,6 +963,10 @@ impl WebGpuError for CreateRenderBundleError {
          match self {
              Self::ColorAttachment(e) => e.webgpu_error_type(),
              Self::InvalidSampleCount(_) => ErrorType::Validation,
@@ -58584,7 +58798,7 @@ index d26dae86a3..88c9296f3d 100644
          }
      }
  }
-@@ -1144,7 +1199,8 @@ impl RenderBundle {
+@@ -1144,7 +1219,8 @@ impl RenderBundle {
                  | Cmd::SetBlendConstant(_)
                  | Cmd::SetStencilReference(_)
                  | Cmd::SetViewport { .. }
@@ -58594,7 +58808,7 @@ index d26dae86a3..88c9296f3d 100644
              }
          }
  
-@@ -1407,6 +1463,21 @@ impl State {
+@@ -1407,6 +1483,21 @@ impl State {
                  .check_compatibility(pipeline.pipeline.as_ref())?;
              self.binder.check_late_buffer_bindings()?;
  
@@ -58616,7 +58830,7 @@ index d26dae86a3..88c9296f3d 100644
              if family == DrawCommandFamily::DrawIndexed {
                  let pipeline = &pipeline.pipeline;
                  let index_format = match &self.index {
-@@ -1585,16 +1656,23 @@ pub mod bundle_ffi {
+@@ -1585,16 +1676,23 @@ pub mod bundle_ffi {
      pub fn wgpu_render_bundle_set_vertex_buffer(
          bundle: &mut RenderBundleEncoder,
          slot: u32,
@@ -58843,7 +59057,7 @@ index 7ae15dd535..3c556221ee 100644
          }
  
 diff --git a/wgpu-core/src/command/draw.rs b/wgpu-core/src/command/draw.rs
-index 642ba95c60..89b0365652 100644
+index 642ba95c60..79956f67fe 100644
 --- a/wgpu-core/src/command/draw.rs
 +++ b/wgpu-core/src/command/draw.rs
 @@ -75,6 +75,14 @@ pub enum DrawError {
@@ -58861,6 +59075,30 @@ index 642ba95c60..89b0365652 100644
  }
  
  impl WebGpuError for DrawError {
+@@ -98,6 +106,14 @@ pub enum RenderCommandError {
+     UnalignedVertexBuffer { slot: u32, offset: u64 },
+     #[error("Offset {offset} for index buffer is not a multiple of {alignment}")]
+     UnalignedIndexBuffer { offset: u64, alignment: usize },
++    #[error("Offset {0} for indirect buffer is not a multiple of 4")]
++    UnalignedIndirectBufferOffset(u64),
++    #[error("Indirect draw range {offset}..{end_offset} exceeds buffer size {buffer_size}")]
++    IndirectBufferOverrun {
++        offset: u64,
++        end_offset: u64,
++        buffer_size: u64,
++    },
+     #[error("Render pipeline targets are incompatible with render pass")]
+     IncompatiblePipelineTargets(#[from] crate::device::RenderPassCompatibilityError),
+     #[error("{0} writes to depth, while the pass has read-only depth access")]
+@@ -142,6 +158,8 @@ impl WebGpuError for RenderCommandError {
+             Self::BindGroupIndexOutOfRange { .. }
+             | Self::VertexBufferIndexOutOfRange { .. }
+             | Self::UnalignedIndexBuffer { .. }
++            | Self::UnalignedIndirectBufferOffset(..)
++            | Self::IndirectBufferOverrun { .. }
+             | Self::UnalignedVertexBuffer { .. }
+             | Self::IncompatibleDepthAccess(..)
+             | Self::IncompatibleStencilAccess(..)
 diff --git a/wgpu-core/src/command/encoder.rs b/wgpu-core/src/command/encoder.rs
 index 19222c6e3a..a0cf3655a0 100644
 --- a/wgpu-core/src/command/encoder.rs
