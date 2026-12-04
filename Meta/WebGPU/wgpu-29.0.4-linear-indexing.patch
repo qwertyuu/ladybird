@@ -25,7 +25,7 @@ index 2426827ef4..890ea39b14 100644
  env_logger = { version = "0.11", git = "https://github.com/rust-cli/env_logger.git", rev = "d550741" }
  libtest-mimic = { version = "0.8", git = "https://github.com/cwfitzgerald/libtest-mimic.git", rev = "9979b3c" }
 diff --git a/cts_runner/fail.lst b/cts_runner/fail.lst
-index 112eba6a5a..abb384335e 100644
+index 112eba6a5a..3123129a50 100644
 --- a/cts_runner/fail.lst
 +++ b/cts_runner/fail.lst
 @@ -16,18 +16,11 @@ webgpu:api,operation,rendering,3d_texture_slices:* // https://github.com/gfx-rs/
@@ -48,7 +48,7 @@ index 112eba6a5a..abb384335e 100644
  webgpu:api,validation,createView:texture_state:* // 0%, https://github.com/gfx-rs/wgpu/issues/7881
  webgpu:api,validation,encoding,cmds,copyTextureToTexture:copy_ranges:* // ***, https://github.com/gfx-rs/wgpu/issues/8118
  webgpu:api,validation,encoding,cmds,debug:* // 92%, https://github.com/gfx-rs/wgpu/issues/8039
-@@ -38,29 +31,16 @@ webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoder
+@@ -38,29 +31,15 @@ webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoder
  webgpu:api,validation,encoding,cmds,setBindGroup:state_and_binding_index:encoderType="render%20pass";state="destroyed";* // https://github.com/gfx-rs/wgpu/issues/7881
  webgpu:api,validation,encoding,cmds,setBindGroup:u32array_start_and_length:* // deno unwrap
  webgpu:api,validation,encoding,cmds,setImmediates:* // 0%, feature not implemented
@@ -61,7 +61,7 @@ index 112eba6a5a..abb384335e 100644
  webgpu:api,validation,non_filterable_texture:non_filterable_texture_with_filtering_sampler:* // 80%, depth textures with filtering samplers
 -webgpu:api,validation,query_set,create:count:* // 0%, wgpu incorrectly rejects zero-count query sets
  webgpu:api,validation,queue,buffer_mapped:* // ***, vulkan
- webgpu:api,validation,queue,destroyed,* // 71%, writeBuffer/writeTexture return value, destroyed query set
+-webgpu:api,validation,queue,destroyed,* // 71%, writeBuffer/writeTexture return value, destroyed query set
 -webgpu:api,validation,queue,writeBuffer:ranges:* // 0%, missing OperationError for invalid ranges
 -webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle_and_pipeline,depth_stencil_read_only_write_state:* // fails on dx12
 -webgpu:api,validation,render_pass,render_pass_descriptor:depth_stencil_attachment,loadOp_storeOp_match_depthReadOnly_stencilReadOnly:* // 33%, missing validation: depth/stencil load/store ops provided for missing texture format aspects
@@ -79,7 +79,7 @@ index 112eba6a5a..abb384335e 100644
  webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_contained_in_stride:* // fails on metal in CI https://github.com/gfx-rs/wgpu/issues/8312
  webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_offset_alignment:* // fails on metal in CI
  webgpu:api,validation,resource_usages,texture,in_pass_encoder:subresources_and_binding_types_combination_for_color:* // 92%, https://github.com/gfx-rs/wgpu/issues/3126
-@@ -70,113 +50,3 @@ webgpu:api,validation,texture,destroy:submit_a_destroyed_texture_as_attachment:*
+@@ -70,113 +49,3 @@ webgpu:api,validation,texture,destroy:submit_a_destroyed_texture_as_attachment:*
  
  webgpu:shader,execution,expression,call,builtin,atan2:f16:* // dx12, fails with dxc, passes with fxc, https://github.com/gfx-rs/wgpu/issues/9179
  
@@ -194,7 +194,7 @@ index 112eba6a5a..abb384335e 100644
 -webgpu:shader,validation,types,* // 95%, texture_external not supported (2 tests), atomic validation gaps (8 tests), pointer validation gaps (5 tests), 16-bit normalized storage texture formats (36 tests)
 -webgpu:shader,validation,uniformity,* // 21%, https://github.com/gfx-rs/wgpu/issues/4369
 diff --git a/cts_runner/test.lst b/cts_runner/test.lst
-index 331532250d..865cee96c8 100644
+index 331532250d..ccccb9a126 100644
 --- a/cts_runner/test.lst
 +++ b/cts_runner/test.lst
 @@ -58,6 +58,7 @@ webgpu:api,operation,vertex_state,correctness:setVertexBuffer_offset_and_attribu
@@ -256,7 +256,11 @@ index 331532250d..865cee96c8 100644
  webgpu:api,validation,query_set,destroy:*
  webgpu:api,validation,queue,buffer_mapped:copyBufferToBuffer:*
  webgpu:api,validation,queue,buffer_mapped:copyBufferToTexture:*
-@@ -228,6 +239,7 @@ fails-if(vulkan) webgpu:api,validation,queue,buffer_mapped:writeBuffer:*
+@@ -225,9 +236,11 @@ webgpu:api,validation,queue,buffer_mapped:copyTextureToBuffer:*
+ webgpu:api,validation,queue,buffer_mapped:map_command_recording_order:*
+ // `vulkan` failure: https://github.com/gfx-rs/wgpu/issues/????
+ fails-if(vulkan) webgpu:api,validation,queue,buffer_mapped:writeBuffer:*
++webgpu:api,validation,queue,destroyed,*
  webgpu:api,validation,queue,submit:command_buffer,*
  webgpu:api,validation,queue,writeBuffer:buffer_state:*
  webgpu:api,validation,queue,writeBuffer:buffer,device_mismatch:*
@@ -264,7 +268,7 @@ index 331532250d..865cee96c8 100644
  webgpu:api,validation,queue,writeBuffer:usages:*
  webgpu:api,validation,queue,writeTexture:*
  webgpu:api,validation,render_pass,attachment_compatibility:render_pass_and_bundle,*
-@@ -235,11 +247,12 @@ webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle
+@@ -235,11 +248,12 @@ webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle
  webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle_and_pipeline,color_format:*
  webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle_and_pipeline,color_sparse:*
  webgpu:api,validation,render_pass,attachment_compatibility:render_pass_or_bundle_and_pipeline,depth_format:*
@@ -278,7 +282,7 @@ index 331532250d..865cee96c8 100644
  webgpu:api,validation,render_pass,render_pass_descriptor:depth_stencil_attachment,sample_counts_mismatch:*
  webgpu:api,validation,render_pass,render_pass_descriptor:occlusionQuerySet,query_set_type:*
  webgpu:api,validation,render_pass,render_pass_descriptor:resolveTarget,*
-@@ -251,6 +264,8 @@ webgpu:api,validation,render_pipeline,float32_blendable:*
+@@ -251,6 +265,8 @@ webgpu:api,validation,render_pipeline,float32_blendable:*
  webgpu:api,validation,render_pipeline,fragment_state:color_target_exists:*
  webgpu:api,validation,render_pipeline,fragment_state:dual_source_blending,*
  webgpu:api,validation,render_pipeline,fragment_state:limits,*
@@ -287,7 +291,7 @@ index 331532250d..865cee96c8 100644
  webgpu:api,validation,render_pipeline,fragment_state:targets_blend:*
  webgpu:api,validation,render_pipeline,fragment_state:targets_format_filterable:*
  webgpu:api,validation,render_pipeline,fragment_state:targets_format_is_color_format:*
-@@ -264,11 +279,19 @@ fails-if(vulkan) webgpu:api,validation,render_pipeline,misc:external_texture:*
+@@ -264,11 +280,19 @@ fails-if(vulkan) webgpu:api,validation,render_pipeline,misc:external_texture:*
  webgpu:api,validation,render_pipeline,misc:no_attachment:*
  webgpu:api,validation,render_pipeline,misc:pipeline_layout,device_mismatch:*
  webgpu:api,validation,render_pipeline,misc:vertex_state_only:*
@@ -307,7 +311,7 @@ index 331532250d..865cee96c8 100644
  fails-if(metal) webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_contained_in_stride:*
  fails-if(metal) webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_offset_alignment:*
  webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_shaderLocation_limit:*
-@@ -347,118 +370,8 @@ webgpu:shader,execution,shader_io,fragment_builtins:subgroup_invocation_id:*
+@@ -347,118 +371,8 @@ webgpu:shader,execution,shader_io,fragment_builtins:subgroup_invocation_id:*
  webgpu:shader,execution,shader_io,fragment_builtins:subgroup_size:*
  webgpu:shader,execution,statement,compound:*
  
@@ -1418,7 +1422,7 @@ index 5b5e7dd8f1..2e2827f57f 100644
    }
  
 diff --git a/deno_webgpu/queue.rs b/deno_webgpu/queue.rs
-index dee47927f4..eae52dd643 100644
+index dee47927f4..8dcf303a5a 100644
 --- a/deno_webgpu/queue.rs
 +++ b/deno_webgpu/queue.rs
 @@ -7,6 +7,7 @@ use std::time::Duration;
@@ -1576,7 +1580,7 @@ index dee47927f4..eae52dd643 100644
          }
          tokio::time::sleep(Duration::from_millis(10)).await;
        }
-@@ -120,34 +232,149 @@ impl GPUQueue {
+@@ -120,45 +232,161 @@ impl GPUQueue {
        Ok::<(), JsErrorBox>(())
      };
  
@@ -1621,7 +1625,8 @@ index dee47927f4..eae52dd643 100644
 +          ),
 +        );
 +        return undefined_value(scope);
-+      }
+       }
+-      None => &buf[(data_offset as usize)..],
 +      let element_size = if buf.is_typed_array() {
 +        if buf.is_big_int64_array()
 +          || buf.is_big_uint64_array()
@@ -1665,8 +1670,7 @@ index dee47927f4..eae52dd643 100644
 +            bytes.len(),
 +          );
 +        }
-       }
--      None => &buf[(data_offset as usize)..],
++      }
 +      (bytes, 1)
 +    } else {
 +      throw_js_error(
@@ -1734,6 +1738,28 @@ index dee47927f4..eae52dd643 100644
    }
  
    #[required(4)]
+-  #[undefined]
++  #[global]
+   fn write_texture(
+     &self,
++    scope: &mut v8::HandleScope,
+     #[webidl] destination: GPUTexelCopyTextureInfo,
+     #[anybuffer] buf: &[u8],
+     #[webidl] data_layout: GPUTexelCopyBufferLayout,
+     #[webidl] size: GPUExtent3D,
+-  ) {
++  ) -> v8::Global<v8::Value> {
+     let destination = wgpu_types::TexelCopyTextureInfo {
+       texture: destination.texture.id,
+       mip_level: destination.mip_level,
+@@ -184,6 +412,7 @@ impl GPUQueue {
+       .err();
+ 
+     self.error_handler.push_error(err);
++    undefined_value(scope)
+   }
+ }
+ 
 diff --git a/deno_webgpu/render_bundle.rs b/deno_webgpu/render_bundle.rs
 index 964d72413f..0c9ad899c2 100644
 --- a/deno_webgpu/render_bundle.rs
@@ -58808,7 +58834,7 @@ index 67ba4ba6db..a0d07100ee 100644
      Ok(())
  }
 diff --git a/wgpu-core/src/command/query.rs b/wgpu-core/src/command/query.rs
-index b9a69e9b7a..106d25e658 100644
+index b9a69e9b7a..bef6c0b869 100644
 --- a/wgpu-core/src/command/query.rs
 +++ b/wgpu-core/src/command/query.rs
 @@ -1,8 +1,9 @@
@@ -58888,15 +58914,7 @@ index b9a69e9b7a..106d25e658 100644
              Self::OutOfBounds { .. }
              | Self::UsedTwiceInsideRenderpass { .. }
              | Self::AlreadyStarted { .. }
-@@ -210,6 +256,7 @@ impl QuerySet {
-         query_index: u32,
-         reset_state: Option<&mut QueryResetMap>,
-     ) -> Result<(), QueryUseError> {
-+        self.check_destroyed()?;
-         // NOTE: Further code assumes the index is good, so do this first.
-         if query_index >= self.desc.count {
-             return Err(QueryUseError::OutOfBounds {
-@@ -243,6 +290,7 @@ impl QuerySet {
+@@ -243,6 +289,7 @@ impl QuerySet {
          raw_encoder: &mut dyn hal::DynCommandEncoder,
          query_index: u32,
          reset_state: Option<&mut QueryResetMap>,
@@ -58904,7 +58922,7 @@ index b9a69e9b7a..106d25e658 100644
      ) -> Result<(), QueryUseError> {
          let needs_reset = reset_state.is_none();
          self.validate_query(SimplifiedQueryType::Timestamp, query_index, reset_state)?;
-@@ -255,6 +303,8 @@ impl QuerySet {
+@@ -255,6 +302,8 @@ impl QuerySet {
              raw_encoder.write_timestamp(self.raw(), query_index);
          }
  
@@ -58913,7 +58931,7 @@ index b9a69e9b7a..106d25e658 100644
          Ok(())
      }
  }
-@@ -294,9 +344,11 @@ pub(super) fn validate_and_begin_occlusion_query(
+@@ -294,9 +343,11 @@ pub(super) fn validate_and_begin_occlusion_query(
  pub(super) fn end_occlusion_query(
      raw_encoder: &mut dyn hal::DynCommandEncoder,
      active_query: &mut Option<(Arc<QuerySet>, u32)>,
@@ -58925,7 +58943,7 @@ index b9a69e9b7a..106d25e658 100644
          Ok(())
      } else {
          Err(QueryUseError::AlreadyStopped)
-@@ -345,9 +397,11 @@ pub(super) fn validate_and_begin_pipeline_statistics_query(
+@@ -345,9 +396,11 @@ pub(super) fn validate_and_begin_pipeline_statistics_query(
  pub(super) fn end_pipeline_statistics_query(
      raw_encoder: &mut dyn hal::DynCommandEncoder,
      active_query: &mut Option<(Arc<QuerySet>, u32)>,
@@ -58937,7 +58955,7 @@ index b9a69e9b7a..106d25e658 100644
          Ok(())
      } else {
          Err(QueryUseError::AlreadyStopped)
-@@ -411,7 +465,12 @@ pub(super) fn write_timestamp(
+@@ -411,7 +464,12 @@ pub(super) fn write_timestamp(
  
      query_set.same_device(state.device)?;
  
@@ -58951,7 +58969,7 @@ index b9a69e9b7a..106d25e658 100644
  
      state.tracker.query_sets.insert_single(query_set);
  
-@@ -419,7 +478,7 @@ pub(super) fn write_timestamp(
+@@ -419,7 +477,7 @@ pub(super) fn write_timestamp(
  }
  
  pub(super) fn resolve_query_set(
@@ -58960,15 +58978,7 @@ index b9a69e9b7a..106d25e658 100644
      query_set: Arc<QuerySet>,
      start_query: u32,
      query_count: u32,
-@@ -431,6 +490,7 @@ pub(super) fn resolve_query_set(
-     }
- 
-     query_set.same_device(state.device)?;
-+    query_set.check_destroyed()?;
-     dst_buffer.same_device(state.device)?;
- 
-     dst_buffer.check_destroyed(state.snatch_guard)?;
-@@ -482,7 +542,8 @@ pub(super) fn resolve_query_set(
+@@ -482,7 +540,8 @@ pub(super) fn resolve_query_set(
              bytes_used,
          })?;
  
@@ -58978,7 +58988,7 @@ index b9a69e9b7a..106d25e658 100644
      state
          .buffer_memory_init_actions
          .extend(dst_buffer.initialization_status.read().create_action(
-@@ -491,23 +552,47 @@ pub(super) fn resolve_query_set(
+@@ -491,23 +550,47 @@ pub(super) fn resolve_query_set(
              MemoryInitKind::ImplicitlyInitialized,
          ));
  
@@ -59036,7 +59046,7 @@ index b9a69e9b7a..106d25e658 100644
              &mut state.tracker.buffers,
              dst_buffer
                  .timestamp_normalization_bind_group
-@@ -519,7 +604,5 @@ pub(super) fn resolve_query_set(
+@@ -519,7 +602,5 @@ pub(super) fn resolve_query_set(
          );
      }
  
@@ -59595,7 +59605,7 @@ index 4c76fa6d06..afa06834b3 100644
          };
  
 diff --git a/wgpu-core/src/device/queue.rs b/wgpu-core/src/device/queue.rs
-index 30008354fe..c3545b0495 100644
+index 30008354fe..dc9c546ae1 100644
 --- a/wgpu-core/src/device/queue.rs
 +++ b/wgpu-core/src/device/queue.rs
 @@ -530,14 +530,16 @@ impl Queue {
@@ -59681,6 +59691,19 @@ index 30008354fe..c3545b0495 100644
                          // execute resource transitions
                          if let Err(e) = baked.encoder.open_pass(hal_label(
                              Some("(wgpu internal) Transit"),
+@@ -1836,6 +1844,12 @@ fn validate_command_buffer(
+                 }
+             }
+         }
++        {
++            profiling::scope!("query sets");
++            for query_set in &cmd_buf_data.trackers.query_sets {
++                query_set.check_destroyed()?;
++            }
++        }
+         {
+             profiling::scope!("textures");
+             for texture in cmd_buf_data.trackers.textures.used_resources() {
 diff --git a/wgpu-core/src/device/resource.rs b/wgpu-core/src/device/resource.rs
 index e6f0a929ae..3b68d2f8e1 100644
 --- a/wgpu-core/src/device/resource.rs
