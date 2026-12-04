@@ -394,7 +394,7 @@ index 25b448a0aa..5b872c5fb3 100644
    }
  }
 diff --git a/deno_webgpu/device.rs b/deno_webgpu/device.rs
-index 2e25c97f76..54d33eb649 100644
+index 2e25c97f76..584090480d 100644
 --- a/deno_webgpu/device.rs
 +++ b/deno_webgpu/device.rs
 @@ -58,6 +58,9 @@ pub struct GPUDevice {
@@ -482,6 +482,30 @@ index 2e25c97f76..54d33eb649 100644
      })
    }
  
+@@ -479,7 +507,7 @@ impl GPUDevice {
+       runtime_checks: wgpu_types::ShaderRuntimeChecks::default(),
+     };
+ 
+-    let (id, err) = self.instance.device_create_shader_module(
++    let (id, err, diagnostics) = self.instance.device_create_shader_module(
+       self.id,
+       &wgpu_descriptor,
+       wgpu_core::pipeline::ShaderModuleSource::Wgsl(Cow::Borrowed(
+@@ -488,8 +516,12 @@ impl GPUDevice {
+       None,
+     );
+ 
+-    let compilation_info =
+-      GPUCompilationInfo::new(scope, err.iter(), &descriptor.code);
++    let compilation_info = GPUCompilationInfo::new(
++      scope,
++      err.iter(),
++      &diagnostics,
++      &descriptor.code,
++    );
+     let compilation_info = make_cppgc_object(scope, compilation_info);
+     let compilation_info = v8::Global::new(scope, compilation_info);
+     self.error_handler.push_error(err);
 diff --git a/deno_webgpu/lib.rs b/deno_webgpu/lib.rs
 index f09d633842..ffaa215449 100644
 --- a/deno_webgpu/lib.rs
@@ -788,6 +812,69 @@ index 613f795b03..658cb13611 100644
      }
    }
  }
+diff --git a/deno_webgpu/shader.rs b/deno_webgpu/shader.rs
+index 49a81a83c9..2206beeb11 100644
+--- a/deno_webgpu/shader.rs
++++ b/deno_webgpu/shader.rs
+@@ -170,6 +170,29 @@ impl GPUCompilationMessage {
+       },
+     }
+   }
++
++  fn new_diagnostic(
++    diagnostic: &pipeline::ShaderCompilationDiagnostic,
++    source: &str,
++  ) -> Self {
++    let loc = diagnostic.span.location(source);
++    let len_utf16 = |s: &str| s.chars().map(|c| c.len_utf16() as u64).sum();
++    let start = loc.offset as usize;
++    let line_start = source[0..start].rfind('\n').map(|pos| pos + 1).unwrap_or(0);
++    Self {
++      message: diagnostic.message.clone(),
++      r#type: match diagnostic.severity {
++        pipeline::ShaderCompilationDiagnosticSeverity::Info => {
++          GPUCompilationMessageType::Info
++        }
++        _ => GPUCompilationMessageType::Warning,
++      },
++      line_num: loc.line_number.into(),
++      line_pos: len_utf16(&source[line_start..start]) + 1,
++      offset: len_utf16(&source[0..start]),
++      length: len_utf16(&source[start..start + loc.length as usize]),
++    }
++  }
+ }
+ 
+ pub struct GPUCompilationInfo {
+@@ -197,13 +220,27 @@ impl GPUCompilationInfo {
+     messages: impl ExactSizeIterator<
+       Item = &'args pipeline::CreateShaderModuleError,
+     >,
++    diagnostics: &[pipeline::ShaderCompilationDiagnostic],
+     source: &'args str,
+   ) -> Self {
+-    let array = v8::Array::new(scope, messages.len().try_into().unwrap());
++    let array = v8::Array::new(
++      scope,
++      (messages.len() + diagnostics.len()).try_into().unwrap(),
++    );
++    let mut index = 0;
+     for (i, message) in messages.enumerate() {
+       let message_object =
+         make_cppgc_object(scope, GPUCompilationMessage::new(message, source));
+       array.set_index(scope, i.try_into().unwrap(), message_object.into());
++      index = i + 1;
++    }
++    for diagnostic in diagnostics {
++      let message_object = make_cppgc_object(
++        scope,
++        GPUCompilationMessage::new_diagnostic(diagnostic, source),
++      );
++      array.set_index(scope, index.try_into().unwrap(), message_object.into());
++      index += 1;
+     }
+ 
+     let object: v8::Local<v8::Object> = array.into();
 diff --git a/naga/src/back/dot/mod.rs b/naga/src/back/dot/mod.rs
 index 9c617a3b1e..37ee609999 100644
 --- a/naga/src/back/dot/mod.rs
@@ -9436,7 +9523,7 @@ index f8408695e7..184b793c04 100644
          }
      }
 diff --git a/naga/src/front/wgsl/lower/mod.rs b/naga/src/front/wgsl/lower/mod.rs
-index e7fb73e875..486b75d961 100644
+index e7fb73e875..21ab8f0942 100644
 --- a/naga/src/front/wgsl/lower/mod.rs
 +++ b/naga/src/front/wgsl/lower/mod.rs
 @@ -3,15 +3,18 @@ use alloc::{
@@ -10333,41 +10420,66 @@ index e7fb73e875..486b75d961 100644
              ast::Expression::Literal(literal) => {
                  let literal = match literal {
                      ast::Literal::Number(Number::F16(f)) => ir::Literal::F16(f),
-@@ -2558,6 +3212,33 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2558,6 +3212,13 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              op == crate::BinaryOperator::LogicalAnd || op == crate::BinaryOperator::LogicalOr
          );
  
-+        // A constant LHS can short-circuit even when the expression appears in
-+        // a runtime function. Do this before lowering the RHS, whose constant
-+        // evaluation may itself fail (for example, a guarded division by zero).
 +        let left_val: Option<bool> = ctx.get_const_val(left).ok();
-+        if ctx.is_runtime()
++        let short_circuited = ctx.is_runtime()
 +            && left_val.is_some_and(|left_val| {
 +                op == crate::BinaryOperator::LogicalAnd && !left_val
 +                    || op == crate::BinaryOperator::LogicalOr && left_val
-+            })
-+        {
-+            self.validate_short_circuited_type_arguments(right, ctx)?;
-+            if matches!(
-+                ctx.ast_expressions[right],
-+                ast::Expression::Ident(_) | ast::Expression::Literal(_)
-+            ) {
-+                let right = self.expression_for_abstract(right, ctx)?;
-+                ctx.grow_types(right)?;
-+                if !matches!(
-+                    resolve_inner!(ctx, right),
-+                    &crate::TypeInner::Scalar(crate::Scalar::BOOL)
-+                ) {
-+                    return Ok(Typed::Plain(crate::Expression::Binary { op, left, right }));
-+                }
-+            }
-+            return Ok(Typed::Plain(ctx.get(left).clone()));
-+        }
++            });
 +
          if ctx.is_runtime() {
              // To simulate short-circuiting behavior, we want to generate IR
              // like the following for `&&`. For `||`, the condition is `!_lhs`
-@@ -2649,13 +3330,23 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2606,11 +3267,36 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+             let pointer =
+                 ctx.append_expression(crate::Expression::LocalVariable(result_var), span)?;
+ 
+-            let (right, mut accept) = ctx.with_nested_runtime_expression_ctx(span, |ctx| {
++            let nested = ctx.with_nested_runtime_expression_ctx(span, |ctx| {
+                 let right = self.expression_for_abstract(right, ctx)?;
+                 ctx.grow_types(right)?;
+                 Ok(right)
+-            })?;
++            });
++            let (right, mut accept) = match nested {
++                Ok(result) => result,
++                Err(_) if short_circuited => {
++                    self.validate_short_circuited_type_arguments(right, ctx)?;
++                    if matches!(
++                        ctx.ast_expressions[right],
++                        ast::Expression::Ident(_) | ast::Expression::Literal(_)
++                    ) {
++                        let right = self.expression_for_abstract(right, ctx)?;
++                        ctx.grow_types(right)?;
++                        if !matches!(
++                            resolve_inner!(ctx, right),
++                            &crate::TypeInner::Scalar(crate::Scalar::BOOL)
++                        ) {
++                            return Ok(Typed::Plain(crate::Expression::Binary {
++                                op,
++                                left,
++                                right,
++                            }));
++                        }
++                    }
++                    return Ok(Typed::Plain(ctx.get(left).clone()));
++                }
++                Err(error) => return Err(error),
++            };
+ 
+             accept.push(
+                 crate::Statement::Store {
+@@ -2643,19 +3329,27 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+                 result_var,
+             )))
+         } else {
+-            let left_val: Option<bool> = ctx.get_const_val(left).ok();
+-
+             if left_val.is_some_and(|left_val| {
                  op == crate::BinaryOperator::LogicalAnd && !left_val
                      || op == crate::BinaryOperator::LogicalOr && left_val
              }) {
@@ -10398,7 +10510,7 @@ index e7fb73e875..486b75d961 100644
  
                  Ok(Typed::Plain(ctx.get(left).clone()))
              } else {
-@@ -2672,6 +3363,43 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2672,6 +3366,43 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          }
      }
  
@@ -10442,7 +10554,7 @@ index e7fb73e875..486b75d961 100644
      fn type_expression(
          &mut self,
          expr: Handle<ast::Expression<'source>>,
-@@ -2710,6 +3438,13 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2710,6 +3441,13 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
          };
  
@@ -10456,7 +10568,7 @@ index e7fb73e875..486b75d961 100644
          let mut tl = TemplateListIter::new(ident_span, template_list);
  
          if let Some(global) = ctx.globals.get(ident) {
-@@ -2823,6 +3558,21 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -2823,6 +3561,21 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
  
                          ir::TypeInner::Array { base, size, stride }
                      }
@@ -10478,7 +10590,7 @@ index e7fb73e875..486b75d961 100644
                      conv::TypeGenerator::Atomic => {
                          let (scalar, _) = tl.scalar_ty(self, ctx)?;
                          ir::TypeInner::Atomic(scalar)
-@@ -3007,9 +3757,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3007,9 +3760,28 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
          } else if let Some((axis, ctrl)) = conv::map_derivative(function_name) {
              let mut args = ctx.prepare_args(arguments, 1, function_span);
@@ -10508,7 +10620,7 @@ index e7fb73e875..486b75d961 100644
              (
                  ir::Expression::Derivative { axis, ctrl, expr },
                  MustUse::Yes,
-@@ -3040,34 +3809,89 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3040,34 +3812,89 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                  .map(|result| (result, MustUse::No)));
          } else {
              match function_name {
@@ -10615,7 +10727,7 @@ index e7fb73e875..486b75d961 100644
                  }
                  "coopLoad" | "coopLoadT" => {
                      let row_major = function_name.ends_with("T");
-@@ -3193,6 +4017,47 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -3193,6 +4020,47 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
  
                      (ir::Expression::ArrayLength(expr), MustUse::Yes)
                  }
@@ -10663,7 +10775,7 @@ index e7fb73e875..486b75d961 100644
                  "atomicLoad" => {
                      let mut args = ctx.prepare_args(arguments, 1, function_span);
                      let (pointer, _scalar) = self.atomic_pointer(args.next()?, ctx)?;
-@@ -4023,6 +4888,29 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4023,6 +4891,29 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              lowered_arguments.push(lowered);
          }
  
@@ -10693,7 +10805,7 @@ index e7fb73e875..486b75d961 100644
          let fun_overloads = fun.overloads();
          let rule = self.resolve_overloads(span, fun, fun_overloads, &lowered_arguments, ctx)?;
          self.apply_automatic_conversions_for_call(&rule, &mut lowered_arguments, ctx)?;
-@@ -4344,6 +5232,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4344,6 +5235,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          let image;
          let image_span;
          let gather;
@@ -10701,7 +10813,7 @@ index e7fb73e875..486b75d961 100644
          match fun {
              Texture::Gather => {
                  let image_or_component = args.next()?;
-@@ -4359,6 +5248,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4359,6 +5251,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                          image = lowered_image_or_component;
                          image_span = image_or_component_span;
                          gather = Some(ir::SwizzleComponent::X);
@@ -10709,7 +10821,7 @@ index e7fb73e875..486b75d961 100644
                      }
                      _ => {
                          (image, image_span) = get_image_and_span(self, &mut args, ctx)?;
-@@ -4367,17 +5257,20 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4367,17 +5260,20 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                              image_or_component_span,
                              span,
                          )?);
@@ -10730,7 +10842,7 @@ index e7fb73e875..486b75d961 100644
              }
          };
  
-@@ -4387,6 +5280,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4387,6 +5283,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          let clamp_to_edge = matches!(fun, Texture::SampleBaseClampToEdge);
  
          let (class, arrayed) = ctx.image_data(image, image_span)?;
@@ -10740,7 +10852,7 @@ index e7fb73e875..486b75d961 100644
          let array_index = arrayed
              .then(|| self.expression(args.next()?, ctx))
              .transpose()?;
-@@ -4411,6 +5307,22 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4411,6 +5310,22 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
              Texture::SampleBias => {
                  let bias = self.expression_with_leaf_scalar(args.next()?, ir::Scalar::F32, ctx)?;
@@ -10763,7 +10875,7 @@ index e7fb73e875..486b75d961 100644
                  level = ir::SampleLevel::Bias(bias);
                  depth_ref = None;
              }
-@@ -4525,7 +5437,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4525,7 +5440,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          let mode = if let Sg::BroadcastFirst = mode {
              ir::GatherMode::BroadcastFirst
          } else {
@@ -10772,7 +10884,7 @@ index e7fb73e875..486b75d961 100644
              match mode {
                  Sg::BroadcastFirst => unreachable!(),
                  Sg::Broadcast => ir::GatherMode::Broadcast(index),
-@@ -4569,6 +5481,14 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4569,6 +5484,14 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          for member in s.members.iter() {
              let ty = self.resolve_ast_type(&member.ty, &mut ctx.as_const())?;
  
@@ -10787,7 +10899,7 @@ index e7fb73e875..486b75d961 100644
              ctx.layouter.update(ctx.module.to_ctx()).map_err(|err| {
                  let LayoutErrorInner::TooLarge = err.inner else {
                      unreachable!("unexpected layout error: {err:?}");
-@@ -4670,6 +5590,22 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4670,6 +5593,22 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          Ok(handle)
      }
  
@@ -10810,7 +10922,7 @@ index e7fb73e875..486b75d961 100644
      fn const_u32(
          &mut self,
          expr: Handle<ast::Expression<'source>>,
-@@ -4690,6 +5626,27 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4690,6 +5629,27 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          Ok((value, span))
      }
  
@@ -10838,7 +10950,7 @@ index e7fb73e875..486b75d961 100644
      fn array_size(
          &mut self,
          expr: Handle<ast::Expression<'source>>,
-@@ -4796,6 +5753,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4796,6 +5756,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
      ) -> Result<'source, Option<ir::Binding>> {
          Ok(match *binding {
              Some(ast::Binding::BuiltIn(b)) => Some(ir::Binding::BuiltIn(b)),
@@ -10848,7 +10960,7 @@ index e7fb73e875..486b75d961 100644
              Some(ast::Binding::Location {
                  location,
                  interpolation,
-@@ -4816,7 +5776,12 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4816,7 +5779,12 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      blend_src,
                      per_primitive,
                  };
@@ -10876,6 +10988,37 @@ index 3ad1eeaf9d..d4d9e09c30 100644
                  *access = access_mode;
              } else {
                  // defaulting to `read`
+diff --git a/naga/src/front/wgsl/mod.rs b/naga/src/front/wgsl/mod.rs
+index 63273691ba..7bae5f4d97 100644
+--- a/naga/src/front/wgsl/mod.rs
++++ b/naga/src/front/wgsl/mod.rs
+@@ -29,6 +29,14 @@ use crate::front::wgsl::lower::Lowerer;
+ use crate::front::wgsl::parse::Parser;
+ use crate::Scalar;
+ 
++/// A non-fatal diagnostic produced while parsing WGSL.
++#[derive(Clone, Debug)]
++pub struct Diagnostic {
++    pub message: alloc::string::String,
++    pub span: crate::Span,
++    pub severity: crate::diagnostic_filter::Severity,
++}
++
+ #[cfg(test)]
+ use std::println;
+ 
+@@ -58,6 +66,11 @@ impl Frontend {
+         self.options = options;
+     }
+ 
++    /// Returns non-fatal diagnostics from the most recent parse.
++    pub fn diagnostics(&self) -> &[Diagnostic] {
++        self.parser.diagnostics()
++    }
++
+     pub fn parse(&mut self, source: &str) -> core::result::Result<crate::Module, ParseError> {
+         self.inner(source).map_err(|x| x.as_parse_error(source))
+     }
 diff --git a/naga/src/front/wgsl/parse/ast.rs b/naga/src/front/wgsl/parse/ast.rs
 index 40230242a3..206606cb5a 100644
 --- a/naga/src/front/wgsl/parse/ast.rs
@@ -11071,10 +11214,10 @@ index 2e1157bdcb..5de6502ec8 100644
      }
  }
 diff --git a/naga/src/front/wgsl/parse/directive/language_extension.rs b/naga/src/front/wgsl/parse/directive/language_extension.rs
-index c4b003aced..c03e2952df 100644
+index c4b003aced..8a5d0b8c18 100644
 --- a/naga/src/front/wgsl/parse/directive/language_extension.rs
 +++ b/naga/src/front/wgsl/parse/directive/language_extension.rs
-@@ -17,6 +17,16 @@ impl LanguageExtension {
+@@ -17,6 +17,17 @@ impl LanguageExtension {
      const PACKED4X8_INTEGER_DOT_PRODUCT: &'static str = "packed_4x8_integer_dot_product";
      const UNRESTRICTED_POINTER_PARAMETERS: &'static str = "unrestricted_pointer_parameters";
      const POINTER_COMPOSITE_ACCESS: &'static str = "pointer_composite_access";
@@ -11088,10 +11231,11 @@ index c4b003aced..c03e2952df 100644
 +    const SWIZZLE_ASSIGNMENT: &'static str = "swizzle_assignment";
 +    const SUBGROUP_UNIFORMITY: &'static str = "subgroup_uniformity";
 +    const BUFFER_VIEW: &'static str = "buffer_view";
++    const UNRESTRICTED_ALIASING: &'static str = "unrestricted_aliasing";
  
      /// Convert from a sentinel word in WGSL into its associated [`LanguageExtension`], if possible.
      pub fn from_ident(s: &str) -> Option<Self> {
-@@ -28,11 +38,35 @@ impl LanguageExtension {
+@@ -28,11 +39,38 @@ impl LanguageExtension {
                  Self::Implemented(ImplementedLanguageExtension::Packed4x8IntegerDotProduct)
              }
              Self::UNRESTRICTED_POINTER_PARAMETERS => {
@@ -11125,10 +11269,13 @@ index c4b003aced..c03e2952df 100644
 +                Self::Implemented(ImplementedLanguageExtension::SubgroupUniformity)
 +            }
 +            Self::BUFFER_VIEW => Self::Implemented(ImplementedLanguageExtension::BufferView),
++            Self::UNRESTRICTED_ALIASING => {
++                Self::Implemented(ImplementedLanguageExtension::UnrestrictedAliasing)
++            }
              _ => return None,
          })
      }
-@@ -57,6 +91,17 @@ pub enum ImplementedLanguageExtension {
+@@ -57,6 +95,18 @@ pub enum ImplementedLanguageExtension {
      ReadOnlyAndReadWriteStorageTextures,
      Packed4x8IntegerDotProduct,
      PointerCompositeAccess,
@@ -11143,10 +11290,11 @@ index c4b003aced..c03e2952df 100644
 +    SwizzleAssignment,
 +    SubgroupUniformity,
 +    BufferView,
++    UnrestrictedAliasing,
  }
  
  impl ImplementedLanguageExtension {
-@@ -65,6 +110,17 @@ impl ImplementedLanguageExtension {
+@@ -65,6 +115,18 @@ impl ImplementedLanguageExtension {
          Self::ReadOnlyAndReadWriteStorageTextures,
          Self::Packed4x8IntegerDotProduct,
          Self::PointerCompositeAccess,
@@ -11161,10 +11309,11 @@ index c4b003aced..c03e2952df 100644
 +        Self::SwizzleAssignment,
 +        Self::SubgroupUniformity,
 +        Self::BufferView,
++        Self::UnrestrictedAliasing,
      ];
  
      /// Returns slice of all variants of [`ImplementedLanguageExtension`].
-@@ -84,6 +140,31 @@ impl ImplementedLanguageExtension {
+@@ -84,6 +146,34 @@ impl ImplementedLanguageExtension {
              ImplementedLanguageExtension::PointerCompositeAccess => {
                  LanguageExtension::POINTER_COMPOSITE_ACCESS
              }
@@ -11193,6 +11342,9 @@ index c4b003aced..c03e2952df 100644
 +                LanguageExtension::SUBGROUP_UNIFORMITY
 +            }
 +            ImplementedLanguageExtension::BufferView => LanguageExtension::BUFFER_VIEW,
++            ImplementedLanguageExtension::UnrestrictedAliasing => {
++                LanguageExtension::UNRESTRICTED_ALIASING
++            }
          }
      }
  }
@@ -11266,9 +11418,15 @@ index e11d1815c5..35542f548b 100644
  
  #[test]
 diff --git a/naga/src/front/wgsl/parse/mod.rs b/naga/src/front/wgsl/parse/mod.rs
-index 7da8f4db14..406b290ecf 100644
+index 7da8f4db14..fb879acb07 100644
 --- a/naga/src/front/wgsl/parse/mod.rs
 +++ b/naga/src/front/wgsl/parse/mod.rs
+@@ -1,4 +1,4 @@
+-use alloc::{boxed::Box, vec::Vec};
++use alloc::{boxed::Box, string::ToString, vec::Vec};
+ use directive::enable_extension::ImplementedEnableExtension;
+ 
+ use crate::diagnostic_filter::{
 @@ -83,6 +83,59 @@ struct ExpressionContext<'input, 'temp, 'out> {
  }
  
@@ -11462,7 +11620,34 @@ index 7da8f4db14..406b290ecf 100644
          }
      }
  }
-@@ -432,11 +535,13 @@ impl Parser {
+@@ -295,6 +398,7 @@ impl Options {
+ pub struct Parser {
+     rules: Vec<(Rule, usize)>,
+     recursion_depth: u32,
++    diagnostics: Vec<super::Diagnostic>,
+ }
+ 
+ impl Parser {
+@@ -302,12 +406,18 @@ impl Parser {
+         Parser {
+             rules: Vec::new(),
+             recursion_depth: 0,
++            diagnostics: Vec::new(),
+         }
+     }
+ 
+     fn reset(&mut self) {
+         self.rules.clear();
+         self.recursion_depth = 0;
++        self.diagnostics.clear();
++    }
++
++    pub fn diagnostics(&self) -> &[super::Diagnostic] {
++        &self.diagnostics
+     }
+ 
+     fn push_rule_span(&mut self, rule: Rule, lexer: &mut Lexer<'_>) {
+@@ -432,11 +542,13 @@ impl Parser {
          }
  
          let expr = match token {
@@ -11478,7 +11663,7 @@ index 7da8f4db14..406b290ecf 100644
              }
              (Token::Word("true"), _) => ast::Expression::Literal(ast::Literal::Bool(true)),
              (Token::Word("false"), _) => ast::Expression::Literal(ast::Literal::Bool(false)),
-@@ -507,7 +612,7 @@ impl Parser {
+@@ -507,7 +619,7 @@ impl Parser {
                  return Err(Box::new(Error::Unexpected(
                      other.1,
                      ExpectedToken::PrimaryExpression,
@@ -11487,7 +11672,7 @@ index 7da8f4db14..406b290ecf 100644
              }
          };
  
-@@ -655,15 +760,20 @@ impl Parser {
+@@ -655,15 +767,20 @@ impl Parser {
                      this.component_or_swizzle_specifier(span, lexer, ctx, expr)?
                  }
                  (Token::Word(word), span) => {
@@ -11516,7 +11701,7 @@ index 7da8f4db14..406b290ecf 100644
                  }
                  (_, span) => {
                      return Err(Box::new(Error::Unexpected(span, expected_token)));
-@@ -1036,13 +1146,24 @@ impl Parser {
+@@ -1036,13 +1153,24 @@ impl Parser {
                  block.stmts.push(ast::Statement {
                      kind: ast::StatementKind::Phony(expr),
                      span,
@@ -11541,7 +11726,7 @@ index 7da8f4db14..406b290ecf 100644
          let (op, value) = match lexer.next() {
              (Token::Operation('='), _) => {
                  let value = self.expression(lexer, ctx)?;
-@@ -1075,20 +1196,22 @@ impl Parser {
+@@ -1075,20 +1203,22 @@ impl Parser {
                      _ => unreachable!(),
                  };
  
@@ -11566,7 +11751,7 @@ index 7da8f4db14..406b290ecf 100644
          });
          Ok(())
      }
-@@ -1120,12 +1243,30 @@ impl Parser {
+@@ -1120,12 +1250,30 @@ impl Parser {
          let arguments = self.arguments(lexer, context)?;
          let span = lexer.span_with_start(name_span);
  
@@ -11597,7 +11782,7 @@ index 7da8f4db14..406b290ecf 100644
          });
  
          self.pop_rule_span(lexer);
-@@ -1201,6 +1342,8 @@ impl Parser {
+@@ -1201,6 +1349,8 @@ impl Parser {
                      if class_str != "function" {
                          return Err(Box::new(Error::InvalidLocalVariableAddressSpace(span)));
                      }
@@ -11606,7 +11791,7 @@ index 7da8f4db14..406b290ecf 100644
                      lexer.expect(Token::TemplateArgsEnd)?;
                  }
  
-@@ -1236,6 +1379,7 @@ impl Parser {
+@@ -1236,6 +1386,7 @@ impl Parser {
          block.stmts.push(ast::Statement {
              kind: ast::StatementKind::LocalDecl(local_decl),
              span,
@@ -11614,7 +11799,7 @@ index 7da8f4db14..406b290ecf 100644
          });
  
          Ok(())
-@@ -1251,6 +1395,22 @@ impl Parser {
+@@ -1251,6 +1402,22 @@ impl Parser {
          self.track_recursion(|this| {
              this.push_rule_span(Rule::Statement, lexer);
  
@@ -11637,7 +11822,7 @@ index 7da8f4db14..406b290ecf 100644
              // We peek here instead of eagerly getting the next token since
              // `Parser::block` expects its first token to be `{`.
              //
-@@ -1258,10 +1418,14 @@ impl Parser {
+@@ -1258,10 +1425,14 @@ impl Parser {
              // `statement` is the only exception where there are multiple choices.
              match lexer.peek() {
                  (token, _) if is_start_of_compound_statement(token) => {
@@ -11653,7 +11838,7 @@ index 7da8f4db14..406b290ecf 100644
                      });
                      this.pop_rule_span(lexer);
                      return Ok(());
-@@ -1271,6 +1435,12 @@ impl Parser {
+@@ -1271,6 +1442,12 @@ impl Parser {
  
              let kind = match lexer.next() {
                  (Token::Separator(';'), _) => {
@@ -11666,7 +11851,7 @@ index 7da8f4db14..406b290ecf 100644
                      this.pop_rule_span(lexer);
                      return Ok(());
                  }
-@@ -1322,6 +1492,7 @@ impl Parser {
+@@ -1322,6 +1499,7 @@ impl Parser {
                          reject.stmts.push(ast::Statement {
                              kind: sub_stmt,
                              span,
@@ -11674,7 +11859,7 @@ index 7da8f4db14..406b290ecf 100644
                          })
                      }
  
-@@ -1333,6 +1504,21 @@ impl Parser {
+@@ -1333,6 +1511,21 @@ impl Parser {
                  }
                  (Token::Word("switch"), _) => {
                      let selector = this.expression(lexer, ctx)?;
@@ -11696,7 +11881,7 @@ index 7da8f4db14..406b290ecf 100644
                      let brace_span = lexer.expect_span(Token::Paren('{'))?;
                      let brace_nesting_level =
                          Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
-@@ -1387,12 +1573,16 @@ impl Parser {
+@@ -1387,12 +1580,16 @@ impl Parser {
                                  return Err(Box::new(Error::Unexpected(
                                      span,
                                      ExpectedToken::SwitchItem,
@@ -11715,7 +11900,7 @@ index 7da8f4db14..406b290ecf 100644
                  }
                  (Token::Word("loop"), _) => this.r#loop(lexer, ctx, brace_nesting_level)?,
                  (Token::Word("while"), _) => {
-@@ -1404,6 +1594,7 @@ impl Parser {
+@@ -1404,6 +1601,7 @@ impl Parser {
                      reject.stmts.push(ast::Statement {
                          kind: ast::StatementKind::Break,
                          span,
@@ -11723,7 +11908,7 @@ index 7da8f4db14..406b290ecf 100644
                      });
  
                      body.stmts.push(ast::Statement {
-@@ -1413,12 +1604,14 @@ impl Parser {
+@@ -1413,12 +1611,14 @@ impl Parser {
                              reject,
                          },
                          span,
@@ -11738,7 +11923,7 @@ index 7da8f4db14..406b290ecf 100644
                      });
  
                      ast::StatementKind::Loop {
-@@ -1455,6 +1648,7 @@ impl Parser {
+@@ -1455,6 +1655,7 @@ impl Parser {
                          reject.stmts.push(ast::Statement {
                              kind: ast::StatementKind::Break,
                              span,
@@ -11746,7 +11931,7 @@ index 7da8f4db14..406b290ecf 100644
                          });
                          body.stmts.push(ast::Statement {
                              kind: ast::StatementKind::If {
-@@ -1463,6 +1657,7 @@ impl Parser {
+@@ -1463,6 +1664,7 @@ impl Parser {
                                  reject,
                              },
                              span,
@@ -11754,7 +11939,7 @@ index 7da8f4db14..406b290ecf 100644
                          });
                      };
  
-@@ -1483,6 +1678,7 @@ impl Parser {
+@@ -1483,6 +1685,7 @@ impl Parser {
                      body.stmts.push(ast::Statement {
                          kind: ast::StatementKind::Block(block),
                          span,
@@ -11762,7 +11947,7 @@ index 7da8f4db14..406b290ecf 100644
                      });
  
                      ctx.local_table.pop_scope();
-@@ -1527,6 +1723,12 @@ impl Parser {
+@@ -1527,6 +1730,12 @@ impl Parser {
                      ast::StatementKind::ConstAssert(condition)
                  }
                  token => {
@@ -11775,7 +11960,7 @@ index 7da8f4db14..406b290ecf 100644
                      this.variable_or_value_or_func_call_or_variable_updating_statement(
                          lexer,
                          ctx,
-@@ -1540,8 +1742,26 @@ impl Parser {
+@@ -1540,8 +1749,26 @@ impl Parser {
                  }
              };
  
@@ -11803,7 +11988,7 @@ index 7da8f4db14..406b290ecf 100644
  
              Ok(())
          })
-@@ -1557,6 +1777,21 @@ impl Parser {
+@@ -1557,6 +1784,21 @@ impl Parser {
          let mut continuing = ast::Block::default();
          let mut break_if = None;
  
@@ -11825,7 +12010,7 @@ index 7da8f4db14..406b290ecf 100644
          let brace_span = lexer.expect_span(Token::Paren('{'))?;
          let brace_nesting_level = Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
  
-@@ -1567,6 +1802,22 @@ impl Parser {
+@@ -1567,6 +1809,22 @@ impl Parser {
                  // Branch for the `continuing` block, this must be
                  // the last thing in the loop body
  
@@ -11848,7 +12033,7 @@ index 7da8f4db14..406b290ecf 100644
                  // Expect a opening brace to start the continuing block
                  let brace_span = lexer.expect_span(Token::Paren('{'))?;
                  let brace_nesting_level =
-@@ -1656,15 +1907,6 @@ impl Parser {
+@@ -1656,15 +1914,6 @@ impl Parser {
          }
          self.pop_rule_span(lexer);
  
@@ -11864,7 +12049,7 @@ index 7da8f4db14..406b290ecf 100644
          let brace_span = lexer.expect_span(Token::Paren('{'))?;
          let brace_nesting_level = Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
          let mut block = ast::Block::default();
-@@ -1675,7 +1917,13 @@ impl Parser {
+@@ -1675,7 +1924,13 @@ impl Parser {
          ctx.local_table.pop_scope();
  
          let span = self.pop_rule_span(lexer);
@@ -11879,7 +12064,7 @@ index 7da8f4db14..406b290ecf 100644
      }
  
      fn varying_binding<'a>(
-@@ -1997,7 +2245,7 @@ impl Parser {
+@@ -1997,7 +2252,7 @@ impl Parser {
                                  return Err(Box::new(Error::Unexpected(
                                      other.1,
                                      ExpectedToken::WorkgroupSizeSeparator,
@@ -11888,7 +12073,7 @@ index 7da8f4db14..406b290ecf 100644
                              }
                          }
                      }
-@@ -2038,7 +2286,7 @@ impl Parser {
+@@ -2038,7 +2293,7 @@ impl Parser {
                  });
              }
              (Some(_), None) => {
@@ -11897,7 +12082,7 @@ index 7da8f4db14..406b290ecf 100644
              }
              (None, Some(_)) => return Err(Box::new(Error::MissingAttribute("group", attrib_span))),
              (None, None) => {}
-@@ -2084,6 +2332,17 @@ impl Parser {
+@@ -2084,6 +2339,17 @@ impl Parser {
              }
              (Token::Word("const"), _) => {
                  ensure_no_diag_attrs("`const`s".into(), diagnostic_filters)?;
@@ -11915,7 +12100,7 @@ index 7da8f4db14..406b290ecf 100644
  
                  let (name, ty) = self.optionally_typed_ident(lexer, &mut ctx)?;
  
-@@ -2120,6 +2379,17 @@ impl Parser {
+@@ -2120,6 +2386,17 @@ impl Parser {
              }
              (Token::Word("var"), _) => {
                  ensure_no_diag_attrs("`var`s".into(), diagnostic_filters)?;
@@ -11933,7 +12118,7 @@ index 7da8f4db14..406b290ecf 100644
  
                  let mut var = self.variable_decl(lexer, &mut ctx)?;
                  var.binding = binding.take();
-@@ -2141,6 +2411,15 @@ impl Parser {
+@@ -2141,6 +2418,15 @@ impl Parser {
                      out,
                      &mut dependencies,
                  )?;
@@ -11949,7 +12134,7 @@ index 7da8f4db14..406b290ecf 100644
                  Some(ast::GlobalDeclKind::Fn(ast::Function {
                      entry_point: if let Some(stage) = stage.value {
                          if stage.compute_like() && workgroup_size.value.is_none() {
-@@ -2194,7 +2473,7 @@ impl Parser {
+@@ -2194,7 +2480,7 @@ impl Parser {
                  return Err(Box::new(Error::Unexpected(
                      other.1,
                      ExpectedToken::GlobalItem,
@@ -11958,7 +12143,7 @@ index 7da8f4db14..406b290ecf 100644
              }
          };
  
-@@ -2254,10 +2533,9 @@ impl Parser {
+@@ -2254,10 +2540,9 @@ impl Parser {
                              let extension = match kind {
                                  EnableExtension::Implemented(kind) => kind,
                                  EnableExtension::Unimplemented(kind) => {
@@ -11972,7 +12157,7 @@ index 7da8f4db14..406b290ecf 100644
                                  }
                              };
                              // Check if the required capability is supported
-@@ -2275,11 +2553,10 @@ impl Parser {
+@@ -2275,11 +2560,10 @@ impl Parser {
                      DirectiveKind::Requires => {
                          self.directive_ident_list(&mut lexer, |ident, span| {
                              match LanguageExtension::from_ident(ident) {
@@ -11988,6 +12173,30 @@ index 7da8f4db14..406b290ecf 100644
                                      Ok(())
                                  }
                                  Some(LanguageExtension::Unimplemented(kind)) => {
+@@ -2336,7 +2620,7 @@ impl Parser {
+         Ok(brace_nesting_level + 1)
+     }
+ 
+-    fn diagnostic_filter<'a>(&self, lexer: &mut Lexer<'a>) -> Result<'a, DiagnosticFilter> {
++    fn diagnostic_filter<'a>(&mut self, lexer: &mut Lexer<'a>) -> Result<'a, DiagnosticFilter> {
+         lexer.expect(Token::Paren('('))?;
+ 
+         let (severity_control_name, severity_control_name_span) = lexer.next_ident_with_span()?;
+@@ -2359,6 +2643,14 @@ impl Parser {
+             {
+                 FilterableTriggeringRule::Standard(triggering_rule)
+             } else {
++                    let parse_error =
++                        Error::UnknownDiagnosticRuleName(diagnostic_rule_name_span)
++                            .as_parse_error(lexer.source);
++                    self.diagnostics.push(super::Diagnostic {
++                        message: parse_error.to_string(),
++                        span: diagnostic_rule_name_span,
++                        severity: diagnostic_filter::Severity::Warning,
++                    });
+                 diagnostic_filter::Severity::Warning.report_wgsl_parse_diag(
+                     Box::new(Error::UnknownDiagnosticRuleName(diagnostic_rule_name_span)),
+                     lexer.source,
 diff --git a/naga/src/front/wgsl/parse/number.rs b/naga/src/front/wgsl/parse/number.rs
 index ea3e43e3dd..381c0cf1d8 100644
 --- a/naga/src/front/wgsl/parse/number.rs
@@ -15797,7 +16006,7 @@ index 1d46980774..1b6e531350 100644
                  TypeResolution::Value(Ti::Scalar(crate::Scalar::BOOL))
              }
 diff --git a/naga/src/valid/analyzer.rs b/naga/src/valid/analyzer.rs
-index 30ab11aef9..1bda5a7c49 100644
+index 30ab11aef9..f1d8ab92aa 100644
 --- a/naga/src/valid/analyzer.rs
 +++ b/naga/src/valid/analyzer.rs
 @@ -5,20 +5,28 @@
@@ -15805,7 +16014,7 @@ index 30ab11aef9..1bda5a7c49 100644
  //! - expression reference counts
  
 -use alloc::{boxed::Box, vec};
-+use alloc::{boxed::Box, vec, vec::Vec};
++use alloc::{boxed::Box, string::ToString, vec, vec::Vec};
  use core::ops;
  
  use super::{ExpressionError, FunctionError, ModuleInfo, ShaderStages, ValidationFlags};
@@ -15896,8 +16105,13 @@ index 30ab11aef9..1bda5a7c49 100644
              // this doesn't matter at this point, will be overwritten
              ty: TypeResolution::Value(crate::TypeInner::Scalar(crate::Scalar {
                  kind: crate::ScalarKind::Bool,
-@@ -240,6 +267,10 @@ struct Sampling {
+@@ -238,8 +265,15 @@ struct Sampling {
+ #[cfg_attr(feature = "serialize", derive(serde::Serialize))]
+ #[cfg_attr(feature = "deserialize", derive(serde::Deserialize))]
  pub struct FunctionInfo {
++    /// Non-fatal WGSL diagnostics generated while analyzing this function.
++    #[cfg_attr(any(feature = "serialize", feature = "deserialize"), serde(skip))]
++    pub(crate) diagnostics: Vec<crate::front::wgsl::Diagnostic>,
      /// Validation flags.
      flags: ValidationFlags,
 +    scope: UniformityScope,
@@ -15907,7 +16121,17 @@ index 30ab11aef9..1bda5a7c49 100644
      /// Set of shader stages where calling this function is valid.
      pub available_stages: ShaderStages,
      /// Uniformity characteristics.
-@@ -271,6 +302,49 @@ pub struct FunctionInfo {
+@@ -263,6 +297,9 @@ pub struct FunctionInfo {
+     /// clients need to construct texture-combined sampler values.
+     pub sampling_set: crate::FastHashSet<SamplingKey>,
+ 
++    /// Whether WGSL unrestricted pointer aliasing is supported for this module.
++    unrestricted_aliasing: bool,
++
+     /// How this function and its callees use this module's globals.
+     ///
+     /// This is indexed by `Handle<GlobalVariable>` indices. However,
+@@ -271,6 +308,49 @@ pub struct FunctionInfo {
      /// its usage information.
      pub global_uses: Box<[GlobalUse]>,
  
@@ -15957,7 +16181,7 @@ index 30ab11aef9..1bda5a7c49 100644
      /// Information about each expression in this function's body.
      ///
      /// This is indexed by `Handle<Expression>` indices. However, `FunctionInfo`
-@@ -305,6 +379,88 @@ pub struct FunctionInfo {
+@@ -305,6 +385,107 @@ pub struct FunctionInfo {
  }
  
  impl FunctionInfo {
@@ -16010,7 +16234,7 @@ index 30ab11aef9..1bda5a7c49 100644
 +    }
 +
 +    fn report_uniformity_error(
-+        &self,
++        &mut self,
 +        requirements: UniformityRequirements,
 +        diagnostic_filter_arena: &Arena<DiagnosticFilterNode>,
 +        make_error: impl Fn() -> WithSpan<FunctionError>,
@@ -16037,7 +16261,26 @@ index 30ab11aef9..1bda5a7c49 100644
 +                    diagnostic_filter_arena,
 +                    rule,
 +                );
-+                severity.report_diag(make_error(), |e, level| log::log!(level, "{e}"))?;
++                let error = make_error();
++                match severity {
++                    Severity::Off => {}
++                    Severity::Error => return Err(error),
++                    Severity::Info | Severity::Warning => {
++                        if let Some((span, _)) = error.spans().next() {
++                            self.diagnostics.push(crate::front::wgsl::Diagnostic {
++                                message: error.to_string(),
++                                span: *span,
++                                severity,
++                            });
++                        }
++                        let level = match severity {
++                            Severity::Info => log::Level::Info,
++                            Severity::Warning => log::Level::Warn,
++                            _ => unreachable!(),
++                        };
++                        log::log!(level, "{error}");
++                    }
++                }
 +            }
 +        }
 +        Ok(())
@@ -16046,7 +16289,7 @@ index 30ab11aef9..1bda5a7c49 100644
      pub const fn global_variable_count(&self) -> usize {
          self.global_uses.len()
      }
-@@ -347,6 +503,10 @@ pub enum UniformityDisruptor {
+@@ -347,6 +528,10 @@ pub enum UniformityDisruptor {
      Return,
      #[error("There is a Discard earlier in the entry point across all called functions")]
      Discard,
@@ -16057,7 +16300,7 @@ index 30ab11aef9..1bda5a7c49 100644
  }
  
  impl FunctionInfo {
-@@ -363,15 +523,298 @@ impl FunctionInfo {
+@@ -363,15 +548,298 @@ impl FunctionInfo {
          expr: Handle<crate::Expression>,
          global_use: GlobalUse,
      ) -> NonUniformResult {
@@ -16356,7 +16599,7 @@ index 30ab11aef9..1bda5a7c49 100644
      /// Note an entry point's use of `global` not recorded by [`ModuleInfo::process_function`].
      ///
      /// Most global variable usage should be recorded via [`add_ref_impl`] in the process
-@@ -423,6 +866,13 @@ impl FunctionInfo {
+@@ -423,6 +891,13 @@ impl FunctionInfo {
          expr: Handle<crate::Expression>,
          assignable_global: &mut Option<Handle<crate::GlobalVariable>>,
      ) -> NonUniformResult {
@@ -16370,7 +16613,7 @@ index 30ab11aef9..1bda5a7c49 100644
          let info = &mut self.expressions[expr.index()];
          info.ref_count += 1;
          // propagate the assignable global up the chain, till it either hits
-@@ -441,6 +891,7 @@ impl FunctionInfo {
+@@ -441,6 +916,7 @@ impl FunctionInfo {
          callee: &Self,
          arguments: &[Handle<crate::Expression>],
          expression_arena: &Arena<crate::Expression>,
@@ -16378,7 +16621,7 @@ index 30ab11aef9..1bda5a7c49 100644
      ) -> Result<FunctionUniformity, WithSpan<FunctionError>> {
          self.sampling_set
              .extend(callee.sampling_set.iter().cloned());
-@@ -497,6 +948,63 @@ impl FunctionInfo {
+@@ -497,6 +973,63 @@ impl FunctionInfo {
          for (mine, other) in self.global_uses.iter_mut().zip(callee.global_uses.iter()) {
              *mine |= *other;
          }
@@ -16442,7 +16685,7 @@ index 30ab11aef9..1bda5a7c49 100644
  
          Ok(FunctionUniformity {
              result: callee.uniformity.clone(),
-@@ -538,6 +1046,10 @@ impl FunctionInfo {
+@@ -538,6 +1071,10 @@ impl FunctionInfo {
      ) -> Result<(), ExpressionError> {
          use crate::{Expression as E, SampleLevel as Sl};
  
@@ -16453,7 +16696,7 @@ index 30ab11aef9..1bda5a7c49 100644
          let expression = &expression_arena[handle];
          let mut assignable_global = None;
          let uniformity = match *expression {
-@@ -639,6 +1151,14 @@ impl FunctionInfo {
+@@ -639,6 +1176,14 @@ impl FunctionInfo {
                          | crate::BuiltIn::WorkGroupSize
                          | crate::BuiltIn::NumWorkGroups,
                      )) => true,
@@ -16468,7 +16711,7 @@ index 30ab11aef9..1bda5a7c49 100644
                      _ => false,
                  };
                  Uniformity {
-@@ -661,21 +1181,25 @@ impl FunctionInfo {
+@@ -661,21 +1206,25 @@ impl FunctionInfo {
                      As::Uniform | As::Immediate => true,
                      // storage data is only uniform when read-only
                      As::Storage { access } => !access.contains(crate::StorageAccess::STORE),
@@ -16503,7 +16746,7 @@ index 30ab11aef9..1bda5a7c49 100644
              E::ImageSample {
                  image,
                  sampler,
-@@ -711,16 +1235,20 @@ impl FunctionInfo {
+@@ -711,16 +1260,20 @@ impl FunctionInfo {
                  };
                  let dref_nur = depth_ref.and_then(|h| self.add_ref(h));
                  let offset_nur = offset.and_then(|h| self.add_ref(h));
@@ -16533,7 +16776,7 @@ index 30ab11aef9..1bda5a7c49 100644
                          UniformityRequirements::IMPLICIT_LEVEL
                      } else {
                          UniformityRequirements::empty()
-@@ -737,13 +1265,21 @@ impl FunctionInfo {
+@@ -737,13 +1290,21 @@ impl FunctionInfo {
                  let array_nur = array_index.and_then(|h| self.add_ref(h));
                  let sample_nur = sample.and_then(|h| self.add_ref(h));
                  let level_nur = level.and_then(|h| self.add_ref(h));
@@ -16556,7 +16799,7 @@ index 30ab11aef9..1bda5a7c49 100644
                      requirements: UniformityRequirements::empty(),
                  }
              }
-@@ -778,9 +1314,14 @@ impl FunctionInfo {
+@@ -778,9 +1339,14 @@ impl FunctionInfo {
              },
              // explicit derivatives require uniform
              E::Derivative { expr, .. } => Uniformity {
@@ -16574,7 +16817,7 @@ index 30ab11aef9..1bda5a7c49 100644
              },
              E::Relational { argument, .. } => Uniformity {
                  non_uniform_result: self.add_ref(argument),
-@@ -805,7 +1346,17 @@ impl FunctionInfo {
+@@ -805,7 +1371,17 @@ impl FunctionInfo {
                  non_uniform_result: self.add_ref(expr),
                  requirements: UniformityRequirements::empty(),
              },
@@ -16593,7 +16836,7 @@ index 30ab11aef9..1bda5a7c49 100644
              E::AtomicResult { .. } | E::RayQueryProceedResult => Uniformity {
                  non_uniform_result: Some(handle),
                  requirements: UniformityRequirements::empty(),
-@@ -821,6 +1372,34 @@ impl FunctionInfo {
+@@ -821,6 +1397,34 @@ impl FunctionInfo {
                  non_uniform_result: self.add_ref_impl(expr, GlobalUse::QUERY),
                  requirements: UniformityRequirements::empty(),
              },
@@ -16628,7 +16871,7 @@ index 30ab11aef9..1bda5a7c49 100644
              E::RayQueryGetIntersection {
                  query,
                  committed: _,
-@@ -829,13 +1408,24 @@ impl FunctionInfo {
+@@ -829,13 +1433,24 @@ impl FunctionInfo {
                  requirements: UniformityRequirements::empty(),
              },
              E::SubgroupBallotResult => Uniformity {
@@ -16658,7 +16901,7 @@ index 30ab11aef9..1bda5a7c49 100644
              E::RayQueryVertexPositions {
                  query,
                  committed: _,
-@@ -854,10 +1444,32 @@ impl FunctionInfo {
+@@ -854,10 +1469,32 @@ impl FunctionInfo {
          };
  
          let ty = resolve_context.resolve(expression, |h| Ok(&self[h].ty))?;
@@ -16691,7 +16934,7 @@ index 30ab11aef9..1bda5a7c49 100644
              ty,
          };
          Ok(())
-@@ -884,9 +1496,15 @@ impl FunctionInfo {
+@@ -884,9 +1521,15 @@ impl FunctionInfo {
          use crate::Statement as S;
  
          let mut combined_uniformity = FunctionUniformity::new();
@@ -16708,7 +16951,7 @@ index 30ab11aef9..1bda5a7c49 100644
                      let mut requirements = UniformityRequirements::empty();
                      for expr in range.clone() {
                          let req = self.expressions[expr.index()].uniformity.requirements;
-@@ -895,22 +1513,36 @@ impl FunctionInfo {
+@@ -895,22 +1538,36 @@ impl FunctionInfo {
                              .contains(ValidationFlags::CONTROL_FLOW_UNIFORMITY)
                              && !req.is_empty()
                          {
@@ -16760,7 +17003,7 @@ index 30ab11aef9..1bda5a7c49 100644
                              }
                          }
                          requirements |= req;
-@@ -923,7 +1555,27 @@ impl FunctionInfo {
+@@ -923,7 +1580,27 @@ impl FunctionInfo {
                          exit: ExitFlags::empty(),
                      }
                  }
@@ -16789,7 +17032,7 @@ index 30ab11aef9..1bda5a7c49 100644
                  S::Kill => FunctionUniformity {
                      result: Uniformity::new(),
                      exit: if disruptor.is_some() {
-@@ -932,38 +1584,108 @@ impl FunctionInfo {
+@@ -932,38 +1609,108 @@ impl FunctionInfo {
                          ExitFlags::empty()
                      },
                  },
@@ -16912,7 +17155,7 @@ index 30ab11aef9..1bda5a7c49 100644
                          },
                          exit: ExitFlags::empty(),
                      }
-@@ -975,6 +1697,22 @@ impl FunctionInfo {
+@@ -975,6 +1722,22 @@ impl FunctionInfo {
                      expression_arena,
                      diagnostic_filter_arena,
                  )?,
@@ -16935,7 +17178,7 @@ index 30ab11aef9..1bda5a7c49 100644
                  S::If {
                      condition,
                      ref accept,
-@@ -983,6 +1721,7 @@ impl FunctionInfo {
+@@ -983,6 +1746,7 @@ impl FunctionInfo {
                      let condition_nur = self.add_ref(condition);
                      let branch_disruptor =
                          disruptor.or(condition_nur.map(UniformityDisruptor::Expression));
@@ -16943,7 +17186,7 @@ index 30ab11aef9..1bda5a7c49 100644
                      let accept_uniformity = self.process_block(
                          accept,
                          other_functions,
-@@ -990,6 +1729,8 @@ impl FunctionInfo {
+@@ -990,6 +1754,8 @@ impl FunctionInfo {
                          expression_arena,
                          diagnostic_filter_arena,
                      )?;
@@ -16952,7 +17195,7 @@ index 30ab11aef9..1bda5a7c49 100644
                      let reject_uniformity = self.process_block(
                          reject,
                          other_functions,
-@@ -997,6 +1738,26 @@ impl FunctionInfo {
+@@ -997,6 +1763,26 @@ impl FunctionInfo {
                          expression_arena,
                          diagnostic_filter_arena,
                      )?;
@@ -16979,7 +17222,7 @@ index 30ab11aef9..1bda5a7c49 100644
                      accept_uniformity | reject_uniformity
                  }
                  S::Switch {
-@@ -1008,7 +1769,17 @@ impl FunctionInfo {
+@@ -1008,7 +1794,17 @@ impl FunctionInfo {
                          disruptor.or(selector_nur.map(UniformityDisruptor::Expression));
                      let mut uniformity = FunctionUniformity::new();
                      let mut case_disruptor = branch_disruptor;
@@ -16997,7 +17240,7 @@ index 30ab11aef9..1bda5a7c49 100644
                          let case_uniformity = self.process_block(
                              &case.body,
                              other_functions,
-@@ -1022,7 +1793,34 @@ impl FunctionInfo {
+@@ -1022,7 +1818,34 @@ impl FunctionInfo {
                              branch_disruptor
                          };
                          uniformity = uniformity | case_uniformity;
@@ -17005,10 +17248,10 @@ index 30ab11aef9..1bda5a7c49 100644
 +                            case_local_uniformities.push(self.local_uniformity.clone());
 +                        }
 +                        previous_case_falls_through = case.fall_through;
-                     }
++                    }
 +                    if !has_default {
 +                        case_local_uniformities.push(incoming_local_uniformity.clone());
-+                    }
+                     }
 +                    let _switch_break_states = self.break_exit_states.pop();
 +                    for index in 0..self.local_uniformity.len() {
 +                        let first = case_local_uniformities
@@ -17032,7 +17275,7 @@ index 30ab11aef9..1bda5a7c49 100644
                      uniformity
                  }
                  S::Loop {
-@@ -1030,6 +1828,11 @@ impl FunctionInfo {
+@@ -1030,6 +1853,11 @@ impl FunctionInfo {
                      ref continuing,
                      break_if,
                  } => {
@@ -17044,7 +17287,7 @@ index 30ab11aef9..1bda5a7c49 100644
                      let body_uniformity = self.process_block(
                          body,
                          other_functions,
-@@ -1038,21 +1841,118 @@ impl FunctionInfo {
+@@ -1038,21 +1866,118 @@ impl FunctionInfo {
                          diagnostic_filter_arena,
                      )?;
                      let continuing_disruptor = disruptor.or(body_uniformity.exit_disruptor());
@@ -17122,7 +17365,8 @@ index 30ab11aef9..1bda5a7c49 100644
 +                        exit_states.push(state);
 +                    } else if break_if.is_some() {
 +                        exit_states.push(later_continuing_state.clone());
-+                    }
+                     }
+-                    body_uniformity | continuing_uniformity
 +
 +                    if exit_states.is_empty() {
 +                        self.local_uniformity = incoming_local_uniformity;
@@ -17131,8 +17375,7 @@ index 30ab11aef9..1bda5a7c49 100644
 +                            self.local_uniformity[index] =
 +                                exit_states.iter().find_map(|state| state[index]);
 +                        }
-                     }
--                    body_uniformity | continuing_uniformity
++                    }
 +                    let mut uniformity = body_uniformity
 +                        | continuing_uniformity
 +                        | later_body_uniformity
@@ -17168,7 +17411,7 @@ index 30ab11aef9..1bda5a7c49 100644
                          requirements: UniformityRequirements::empty(),
                      },
                      exit: if disruptor.is_some() {
-@@ -1066,7 +1966,85 @@ impl FunctionInfo {
+@@ -1066,7 +1991,85 @@ impl FunctionInfo {
                  // so we can ignore their non-uniformity.
                  S::Store { pointer, value } => {
                      let _ = self.add_ref_impl(pointer, GlobalUse::WRITE);
@@ -17254,7 +17497,7 @@ index 30ab11aef9..1bda5a7c49 100644
                      FunctionUniformity::new()
                  }
                  S::ImageStore {
-@@ -1086,14 +2064,209 @@ impl FunctionInfo {
+@@ -1086,14 +2089,216 @@ impl FunctionInfo {
                  S::Call {
                      function,
                      ref arguments,
@@ -17277,6 +17520,7 @@ index 30ab11aef9..1bda5a7c49 100644
 +                            let has_write = first_use.contains(GlobalUse::WRITE)
 +                                || second_use.contains(GlobalUse::WRITE);
 +                            if both_used
++                                && !self.unrestricted_aliasing
 +                                && has_write
 +                                && arguments.get(first).zip(arguments.get(second)).is_some_and(
 +                                    |(&first_arg, &second_arg)| {
@@ -17304,7 +17548,7 @@ index 30ab11aef9..1bda5a7c49 100644
 +                        let both_used = !argument_use.is_empty() && !global_use.is_empty();
 +                        let has_write = argument_use.contains(GlobalUse::WRITE)
 +                            || global_use.contains(GlobalUse::WRITE);
-+                        if both_used && has_write {
++                        if both_used && !self.unrestricted_aliasing && has_write {
 +                            return Err(WithSpan::new(FunctionError::AliasedPointerArguments {
 +                                first: argument_index,
 +                                second: arguments.len() + global.index(),
@@ -17450,7 +17694,11 @@ index 30ab11aef9..1bda5a7c49 100644
 +                        && !info.uniformity.requirements.is_empty()
 +                    {
 +                        if let Some(cause) = disruptor {
-+                            self.report_uniformity_error(
++                            let caller_diagnostic_filter_leaf = core::mem::replace(
++                                &mut self.diagnostic_filter_leaf,
++                                info.diagnostic_filter_leaf,
++                            );
++                            let result = self.report_uniformity_error(
 +                                info.uniformity.requirements,
 +                                diagnostic_filter_arena,
 +                                || {
@@ -17460,7 +17708,9 @@ index 30ab11aef9..1bda5a7c49 100644
 +                                    ))
 +                                    .with_span(*statement_span, "function call")
 +                                },
-+                            )?;
++                            );
++                            self.diagnostic_filter_leaf = caller_diagnostic_filter_leaf;
++                            result?;
 +                        }
 +                    }
                      //Note: the result is validated by the Validator, not here
@@ -17469,7 +17719,7 @@ index 30ab11aef9..1bda5a7c49 100644
                  }
                  S::Atomic {
                      pointer,
-@@ -1102,6 +2275,7 @@ impl FunctionInfo {
+@@ -1102,6 +2307,7 @@ impl FunctionInfo {
                      result: _,
                  } => {
                      let _ = self.add_ref_impl(pointer, GlobalUse::READ | GlobalUse::WRITE);
@@ -17477,7 +17727,7 @@ index 30ab11aef9..1bda5a7c49 100644
                      let _ = self.add_ref(value);
                      if let crate::AtomicFunction::Exchange { compare: Some(cmp) } = *fun {
                          let _ = self.add_ref(cmp);
-@@ -1149,7 +2323,17 @@ impl FunctionInfo {
+@@ -1149,7 +2355,17 @@ impl FunctionInfo {
                      if let Some(predicate) = predicate {
                          let _ = self.add_ref(predicate);
                      }
@@ -17496,7 +17746,7 @@ index 30ab11aef9..1bda5a7c49 100644
                  }
                  S::SubgroupCollectiveOperation {
                      op: _,
-@@ -1158,7 +2342,17 @@ impl FunctionInfo {
+@@ -1158,7 +2374,17 @@ impl FunctionInfo {
                      result: _,
                  } => {
                      let _ = self.add_ref(argument);
@@ -17515,7 +17765,7 @@ index 30ab11aef9..1bda5a7c49 100644
                  }
                  S::SubgroupGather {
                      mode,
-@@ -1166,19 +2360,59 @@ impl FunctionInfo {
+@@ -1166,19 +2392,59 @@ impl FunctionInfo {
                      result: _,
                  } => {
                      let _ = self.add_ref(argument);
@@ -17579,7 +17829,7 @@ index 30ab11aef9..1bda5a7c49 100644
                  }
                  S::CooperativeStore { target, ref data } => FunctionUniformity {
                      result: Uniformity {
-@@ -1206,13 +2440,98 @@ impl FunctionInfo {
+@@ -1206,13 +2472,98 @@ impl FunctionInfo {
                  }
              };
  
@@ -17678,7 +17928,7 @@ index 30ab11aef9..1bda5a7c49 100644
  impl ModuleInfo {
      /// Populates `self.const_expression_types`
      pub(super) fn process_const_expression(
-@@ -1234,19 +2553,53 @@ impl ModuleInfo {
+@@ -1234,19 +2585,56 @@ impl ModuleInfo {
          module: &crate::Module,
          flags: ValidationFlags,
          capabilities: super::Capabilities,
@@ -17687,6 +17937,7 @@ index 30ab11aef9..1bda5a7c49 100644
 +        stage: Option<crate::ShaderStage>,
      ) -> Result<FunctionInfo, WithSpan<FunctionError>> {
          let mut info = FunctionInfo {
++            diagnostics: Vec::new(),
              flags,
 +            scope,
 +            stage,
@@ -17695,6 +17946,8 @@ index 30ab11aef9..1bda5a7c49 100644
              uniformity: Uniformity::new(),
              may_kill: false,
              sampling_set: crate::FastHashSet::default(),
++            unrestricted_aliasing: capabilities
++                .contains(super::Capabilities::UNRESTRICTED_ALIASING),
              global_uses: vec![GlobalUse::empty(); module.global_variables.len()].into_boxed_slice(),
 +            alias_global_uses: vec![GlobalUse::empty(); module.global_variables.len()]
 +                .into_boxed_slice(),
@@ -17732,7 +17985,7 @@ index 30ab11aef9..1bda5a7c49 100644
          let resolve_context =
              ResolveContext::with_locals(module, &fun.local_variables, &fun.arguments);
  
-@@ -1254,7 +2607,7 @@ impl ModuleInfo {
+@@ -1254,7 +2642,7 @@ impl ModuleInfo {
              if let Err(source) = info.process_expression(
                  handle,
                  &fun.expressions,
@@ -17741,7 +17994,7 @@ index 30ab11aef9..1bda5a7c49 100644
                  &resolve_context,
                  capabilities,
              ) {
-@@ -1268,10 +2621,15 @@ impl ModuleInfo {
+@@ -1268,10 +2656,15 @@ impl ModuleInfo {
                  let _ = info.add_ref(init);
              }
          }
@@ -17758,7 +18011,7 @@ index 30ab11aef9..1bda5a7c49 100644
              None,
              &fun.expressions,
              &module.diagnostic_filters,
-@@ -1321,7 +2679,7 @@ fn uniform_control_flow() {
+@@ -1321,7 +2714,7 @@ fn uniform_control_flow() {
              name: None,
              init: None,
              ty,
@@ -17767,9 +18020,11 @@ index 30ab11aef9..1bda5a7c49 100644
              binding: None,
              memory_decorations: crate::MemoryDecorations::empty(),
          },
-@@ -1372,11 +2730,28 @@ fn uniform_control_flow() {
+@@ -1371,12 +2764,31 @@ fn uniform_control_flow() {
+     let emit_range_query_access_globals = expressions.range_from(2);
  
      let mut info = FunctionInfo {
++        diagnostics: Vec::new(),
          flags: ValidationFlags::all(),
 +        scope: UniformityScope::Workgroup,
 +        stage: None,
@@ -17778,6 +18033,7 @@ index 30ab11aef9..1bda5a7c49 100644
          uniformity: Uniformity::new(),
          may_kill: false,
          sampling_set: crate::FastHashSet::default(),
++        unrestricted_aliasing: false,
          global_uses: vec![GlobalUse::empty(); global_var_arena.len()].into_boxed_slice(),
 +        alias_global_uses: vec![GlobalUse::empty(); global_var_arena.len()].into_boxed_slice(),
 +        argument_uses: vec![GlobalUse::empty(); 0].into_boxed_slice(),
@@ -17796,7 +18052,7 @@ index 30ab11aef9..1bda5a7c49 100644
          expressions: vec![ExpressionInfo::new(); expressions.len()].into_boxed_slice(),
          sampling: crate::FastHashSet::default(),
          dual_source_blending: false,
-@@ -1563,7 +2938,7 @@ fn uniform_control_flow() {
+@@ -1563,7 +2975,7 @@ fn uniform_control_flow() {
                  non_uniform_result: Some(non_uniform_global_expr),
                  requirements: UniformityRequirements::empty(),
              },
@@ -19744,7 +20000,7 @@ index 98924cbc5c..c5f52bc2ab 100644
                      if !matches!(
                          ep.stage,
 diff --git a/naga/src/valid/mod.rs b/naga/src/valid/mod.rs
-index d772bf04f9..e2a398694a 100644
+index d772bf04f9..0b913ef3f4 100644
 --- a/naga/src/valid/mod.rs
 +++ b/naga/src/valid/mod.rs
 @@ -36,7 +36,7 @@ pub use r#type::{Disalignment, ImmediateError, TypeError, TypeFlags, WidthError}
@@ -19756,7 +20012,7 @@ index d772bf04f9..e2a398694a 100644
  
  bitflags::bitflags! {
      /// Validation flags.
-@@ -214,6 +214,10 @@ bitflags::bitflags! {
+@@ -214,6 +214,12 @@ bitflags::bitflags! {
          const MEMORY_DECORATION_COHERENT = 1 << 41;
          /// Support for the `@volatile` memory decoration on storage buffers.
          const MEMORY_DECORATION_VOLATILE = 1 << 42;
@@ -19764,10 +20020,12 @@ index d772bf04f9..e2a398694a 100644
 +        const UNIFORM_BUFFER_STANDARD_LAYOUT = 1 << 43;
 +        /// Analyze uniformity at both workgroup/draw and subgroup scopes.
 +        const SUBGROUP_UNIFORMITY = 1 << 44;
++        /// Allow aliased pointer arguments, subject to uniformity requirements.
++        const UNRESTRICTED_ALIASING = 1 << 45;
      }
  }
  
-@@ -327,6 +331,7 @@ bitflags::bitflags! {
+@@ -327,10 +333,22 @@ bitflags::bitflags! {
  pub struct ModuleInfo {
      type_flags: Vec<TypeFlags>,
      functions: Vec<FunctionInfo>,
@@ -19775,7 +20033,22 @@ index d772bf04f9..e2a398694a 100644
      entry_points: Vec<FunctionInfo>,
      const_expression_types: Box<[TypeResolution]>,
  }
-@@ -524,6 +529,14 @@ impl crate::TypeInner {
+ 
++impl ModuleInfo {
++    /// Return non-fatal diagnostics produced during WGSL validation.
++    pub fn compilation_diagnostics(&self) -> impl Iterator<Item = &crate::front::wgsl::Diagnostic> {
++        self.functions
++            .iter()
++            .chain(self.subgroup_functions.iter())
++            .chain(self.entry_points.iter())
++            .flat_map(|function| function.diagnostics.iter())
++    }
++}
++
+ impl ops::Index<Handle<crate::Type>> for ModuleInfo {
+     type Output = TypeFlags;
+     fn index(&self, handle: Handle<crate::Type>) -> &Self::Output {
+@@ -524,6 +542,14 @@ impl crate::TypeInner {
              | Self::Pointer { .. }
              | Self::ValuePointer { .. }
              | Self::Struct { .. } => true,
@@ -19790,7 +20063,7 @@ index d772bf04f9..e2a398694a 100644
              Self::Array { .. }
              | Self::Image { .. }
              | Self::Sampler { .. }
-@@ -757,6 +770,7 @@ impl Validator {
+@@ -757,6 +783,7 @@ impl Validator {
          let mut mod_info = ModuleInfo {
              type_flags: Vec::with_capacity(module.types.len()),
              functions: Vec::with_capacity(module.functions.len()),
@@ -19798,7 +20071,7 @@ index d772bf04f9..e2a398694a 100644
              entry_points: Vec::with_capacity(module.entry_points.len()),
              const_expression_types: vec![placeholder; module.global_expressions.len()]
                  .into_boxed_slice(),
-@@ -847,9 +861,36 @@ impl Validator {
+@@ -847,9 +874,36 @@ impl Validator {
                  })?;
          }
  
@@ -19837,7 +20110,7 @@ index d772bf04f9..e2a398694a 100644
                  Err(error) => {
                      return Err(error.and_then(|source| {
                          ValidationError::Function {
-@@ -858,7 +899,7 @@ impl Validator {
+@@ -858,7 +912,7 @@ impl Validator {
                              source,
                          }
                          .with_span_handle(handle, &module.functions)
@@ -19846,7 +20119,7 @@ index d772bf04f9..e2a398694a 100644
                  }
              }
          }
-@@ -893,6 +934,139 @@ impl Validator {
+@@ -893,6 +947,151 @@ impl Validator {
      }
  }
  
@@ -19861,7 +20134,11 @@ index d772bf04f9..e2a398694a 100644
 +
 +    for (_, expression) in function.expressions.iter() {
 +        let (pointer, required_size) = match *expression {
-+            crate::Expression::BufferView { pointer, offset, base } => {
++            crate::Expression::BufferView {
++                pointer,
++                offset,
++                base,
++            } => {
 +                if !expression_kinds.is_const_or_override(offset) {
 +                    continue;
 +                }
@@ -19875,9 +20152,17 @@ index d772bf04f9..e2a398694a 100644
 +                    .inner
 +                    .try_size(module.to_ctx())
 +                    .unwrap_or(0);
-+                (pointer, offset.checked_add(min_type_size).unwrap_or(u32::MAX))
++                (
++                    pointer,
++                    offset.checked_add(min_type_size).unwrap_or(u32::MAX),
++                )
 +            }
-+            crate::Expression::BufferArrayView { pointer, offset, size, .. } => {
++            crate::Expression::BufferArrayView {
++                pointer,
++                offset,
++                size,
++                ..
++            } => {
 +                if !expression_kinds.is_const_or_override(offset)
 +                    || !expression_kinds.is_const_or_override(size)
 +                {
@@ -19986,7 +20271,7 @@ index d772bf04f9..e2a398694a 100644
  fn validate_atomic_compare_exchange_struct(
      types: &crate::UniqueArena<crate::Type>,
      members: &[crate::StructMember],
-@@ -904,3 +1078,57 @@ fn validate_atomic_compare_exchange_struct(
+@@ -904,3 +1103,57 @@ fn validate_atomic_compare_exchange_struct(
          && members[1].name.as_deref() == Some("exchanged")
          && types[members[1].ty].inner == crate::TypeInner::Scalar(crate::Scalar::BOOL)
  }
@@ -57972,10 +58257,35 @@ index a9208a76b9..7d4a8e2f0a 100644
          kind: init_kind,
      };
 diff --git a/wgpu-core/src/device/global.rs b/wgpu-core/src/device/global.rs
-index 4c76fa6d06..bb5e022942 100644
+index 4c76fa6d06..156dd70a7c 100644
 --- a/wgpu-core/src/device/global.rs
 +++ b/wgpu-core/src/device/global.rs
-@@ -2076,7 +2076,15 @@ impl Global {
+@@ -998,6 +998,7 @@ impl Global {
+     ) -> (
+         id::ShaderModuleId,
+         Option<pipeline::CreateShaderModuleError>,
++        Vec<naga::front::wgsl::Diagnostic>,
+     ) {
+         profiling::scope!("Device::create_shader_module");
+ 
+@@ -1056,13 +1057,14 @@ impl Global {
+                     });
+             };
+ 
++            let diagnostics = shader.compilation_diagnostics.clone();
+             let id = fid.assign(Fallible::Valid(shader));
+             api_log!("Device::create_shader_module -> {id:?}");
+-            return (id, None);
++            return (id, None, diagnostics);
+         };
+ 
+         let id = fid.assign(Fallible::Invalid(Arc::new(desc.label.to_string())));
+-        (id, Some(error))
++        (id, Some(error), Vec::new())
+     }
+ 
+     /// # Safety
+@@ -2076,7 +2078,15 @@ impl Global {
          let hub = &self.hub;
  
          let map_result = match hub.buffers.get(buffer_id).get() {
@@ -58080,7 +58390,7 @@ index 30008354fe..c3545b0495 100644
                          if let Err(e) = baked.encoder.open_pass(hal_label(
                              Some("(wgpu internal) Transit"),
 diff --git a/wgpu-core/src/device/resource.rs b/wgpu-core/src/device/resource.rs
-index e6f0a929ae..609b28e5ae 100644
+index e6f0a929ae..b7f94a85e6 100644
 --- a/wgpu-core/src/device/resource.rs
 +++ b/wgpu-core/src/device/resource.rs
 @@ -2270,7 +2270,7 @@ impl Device {
@@ -58088,38 +58398,39 @@ index e6f0a929ae..609b28e5ae 100644
          self.check_is_valid()?;
  
 -        let (module, source) = match source {
-+        let (module, source, wgsl_source) = match source {
++        let (module, source, wgsl_source, compilation_diagnostics) = match source {
              #[cfg(feature = "wgsl")]
              pipeline::ShaderModuleSource::Wgsl(code) => {
                  profiling::scope!("naga::front::wgsl::parse");
-@@ -2286,7 +2286,8 @@ impl Device {
+@@ -2286,7 +2286,9 @@ impl Device {
                          inner: Box::new(inner),
                      })
                  })?;
 -                (Cow::Owned(module), code.into_owned())
++                let compilation_diagnostics = frontend.diagnostics().to_vec();
 +                let code = code.into_owned();
-+                (Cow::Owned(module), code.clone(), Some(code))
++                (Cow::Owned(module), code.clone(), Some(code), compilation_diagnostics)
              }
              #[cfg(feature = "spirv")]
              pipeline::ShaderModuleSource::SpirV(spv, options) => {
-@@ -2299,7 +2300,7 @@ impl Device {
+@@ -2299,7 +2301,7 @@ impl Device {
                          inner: Box::new(inner),
                      })
                  })?;
 -                (Cow::Owned(module), String::new())
-+                (Cow::Owned(module), String::new(), None)
++                (Cow::Owned(module), String::new(), None, Vec::new())
              }
              #[cfg(feature = "glsl")]
              pipeline::ShaderModuleSource::Glsl(code, options) => {
-@@ -2312,24 +2313,11 @@ impl Device {
+@@ -2312,24 +2314,11 @@ impl Device {
                          inner: Box::new(inner),
                      })
                  })?;
 -                (Cow::Owned(module), code.into_owned())
-+                (Cow::Owned(module), code.into_owned(), None)
++                (Cow::Owned(module), code.into_owned(), None, Vec::new())
              }
 -            pipeline::ShaderModuleSource::Naga(module) => (module, String::new()),
-+            pipeline::ShaderModuleSource::Naga(module) => (module, String::new(), None),
++            pipeline::ShaderModuleSource::Naga(module) => (module, String::new(), None, Vec::new()),
              pipeline::ShaderModuleSource::Dummy(_) => panic!("found `ShaderModuleSource::Dummy`"),
          };
 -        for (_, var) in module.global_variables.iter() {
@@ -58138,17 +58449,42 @@ index e6f0a929ae..609b28e5ae 100644
          profiling::scope!("naga::validate");
          let debug_source =
              if self.instance_flags.contains(wgt::InstanceFlags::DEBUG) && !source.is_empty() {
-@@ -2359,7 +2347,8 @@ impl Device {
+@@ -2359,7 +2348,17 @@ impl Device {
              })
          })?;
  
 -        let interface = validation::Interface::new(&module, &info, self.limits.clone());
++        let mut compilation_diagnostics = compilation_diagnostics;
++        compilation_diagnostics.extend(info.compilation_diagnostics().cloned());
++        compilation_diagnostics.sort_by_key(|diagnostic| {
++            diagnostic
++                .span
++                .to_range()
++                .map_or(usize::MAX, |range| range.start)
++        });
++
 +        let interface =
 +            validation::Interface::new(&module, &info, self.limits.clone(), wgsl_source.as_deref());
          let hal_shader = hal::ShaderInput::Naga(hal::NagaShader {
              module,
              info,
-@@ -3888,6 +3877,16 @@ impl Device {
+@@ -2388,6 +2387,7 @@ impl Device {
+             raw: ManuallyDrop::new(raw),
+             device: self.clone(),
+             interface: Some(interface),
++            compilation_diagnostics,
+             label: desc.label.to_string(),
+         };
+ 
+@@ -2480,6 +2480,7 @@ impl Device {
+             raw: ManuallyDrop::new(raw),
+             device: self.clone(),
+             interface: None,
++            compilation_diagnostics: Vec::new(),
+             label: descriptor.label.to_string(),
+         };
+ 
+@@ -3888,6 +3889,16 @@ impl Device {
              }
          }
  
@@ -58165,7 +58501,7 @@ index e6f0a929ae..609b28e5ae 100644
          let pipeline_layout = match binding_layout_source {
              validation::BindingLayoutSource::Provided(pipeline_layout) => pipeline_layout,
              validation::BindingLayoutSource::Derived(entries) => {
-@@ -3943,6 +3942,7 @@ impl Device {
+@@ -3943,6 +3954,7 @@ impl Device {
              layout: pipeline_layout,
              device: self.clone(),
              _shader_module: shader_module,
@@ -58173,7 +58509,7 @@ index e6f0a929ae..609b28e5ae 100644
              late_sized_buffer_groups,
              label: desc.label.to_string(),
              tracking_data: TrackingData::new(self.tracker_indices.compute_pipelines.clone()),
-@@ -4078,13 +4078,11 @@ impl Device {
+@@ -4078,13 +4090,11 @@ impl Device {
                      last_stride = last_stride.max(attribute_stride);
                  }
                  vertex_steps.push(pipeline::VertexStep {
@@ -58188,7 +58524,7 @@ index e6f0a929ae..609b28e5ae 100644
                  vertex_buffers.push(hal::VertexBufferLayout {
                      array_stride: vb_state.array_stride,
                      step_mode: vb_state.step_mode,
-@@ -4622,6 +4620,19 @@ impl Device {
+@@ -4622,6 +4632,19 @@ impl Device {
              }
          };
  
@@ -58208,7 +58544,7 @@ index e6f0a929ae..609b28e5ae 100644
          // Multiview is only supported if the feature is enabled
          if let Some(mv_mask) = desc.multiview_mask {
              self.require_features(wgt::Features::MULTIVIEW)?;
-@@ -4940,6 +4951,10 @@ impl Device {
+@@ -4940,6 +4963,10 @@ impl Device {
              label: desc.label.to_string(),
              tracking_data: TrackingData::new(self.tracker_indices.query_sets.clone()),
              desc: desc.map_label(|_| ()),
@@ -58427,10 +58763,28 @@ index 527abf684e..f52a290ef4 100644
      rank TEXTURE_BIND_GROUPS "Texture::bind_groups" followed by { }
      rank TEXTURE_INITIALIZATION_STATUS "Texture::initialization_status" followed by { }
 diff --git a/wgpu-core/src/pipeline.rs b/wgpu-core/src/pipeline.rs
-index a9d3ad0a8e..1397a39b44 100644
+index a9d3ad0a8e..3245e4c30e 100644
 --- a/wgpu-core/src/pipeline.rs
 +++ b/wgpu-core/src/pipeline.rs
-@@ -125,14 +125,6 @@ pub enum CreateShaderModuleError {
+@@ -13,6 +13,8 @@ use thiserror::Error;
+ use wgt::error::{ErrorType, WebGpuError};
+ 
+ pub use crate::pipeline_cache::PipelineCacheValidationError;
++pub use naga::front::wgsl::Diagnostic as ShaderCompilationDiagnostic;
++pub use naga::diagnostic_filter::Severity as ShaderCompilationDiagnosticSeverity;
+ use crate::{
+     binding_model::{
+         BindGroupLayout, CreateBindGroupLayoutError, CreatePipelineLayoutError,
+@@ -65,6 +67,8 @@ pub struct ShaderModule {
+     pub(crate) raw: ManuallyDrop<Box<dyn hal::DynShaderModule>>,
+     pub(crate) device: Arc<Device>,
+     pub(crate) interface: Option<validation::Interface>,
++    /// Non-fatal WGSL diagnostics emitted while compiling this module.
++    pub(crate) compilation_diagnostics: Vec<naga::front::wgsl::Diagnostic>,
+     /// The `label` from the descriptor used to create the resource.
+     pub(crate) label: String,
+ }
+@@ -125,14 +129,6 @@ pub enum CreateShaderModuleError {
      Validation(#[from] ShaderError<naga::WithSpan<naga::valid::ValidationError>>),
      #[error(transparent)]
      MissingFeatures(#[from] MissingFeatures),
@@ -58445,7 +58799,7 @@ index a9d3ad0a8e..1397a39b44 100644
      #[error("Generic shader passthrough does not contain any code compatible with this backend.")]
      NotCompiledForBackend,
  }
-@@ -145,7 +137,7 @@ impl WebGpuError for CreateShaderModuleError {
+@@ -145,7 +141,7 @@ impl WebGpuError for CreateShaderModuleError {
  
              Self::Generation => ErrorType::Internal,
  
@@ -58454,7 +58808,7 @@ index a9d3ad0a8e..1397a39b44 100644
              #[cfg(feature = "wgsl")]
              Self::Parsing(..) => ErrorType::Validation,
              #[cfg(feature = "glsl")]
-@@ -277,6 +269,7 @@ pub struct ComputePipeline {
+@@ -277,6 +273,7 @@ pub struct ComputePipeline {
      pub(crate) layout: Arc<PipelineLayout>,
      pub(crate) device: Arc<Device>,
      pub(crate) _shader_module: Arc<ShaderModule>,
@@ -58462,7 +58816,7 @@ index a9d3ad0a8e..1397a39b44 100644
      pub(crate) late_sized_buffer_groups: ArrayVec<LateSizedBufferGroup, { hal::MAX_BIND_GROUPS }>,
      /// The `label` from the descriptor used to create the resource.
      pub(crate) label: String,
-@@ -671,6 +664,12 @@ pub enum CreateRenderPipelineError {
+@@ -671,6 +668,12 @@ pub enum CreateRenderPipelineError {
      InvalidSampleCount(u32),
      #[error("The number of vertex buffers {given} exceeds the limit {limit}")]
      TooManyVertexBuffers { given: u32, limit: u32 },
@@ -58475,7 +58829,7 @@ index a9d3ad0a8e..1397a39b44 100644
      #[error("The total number of vertex attributes {given} exceeds the limit {limit}")]
      TooManyVertexAttributes { given: u32, limit: u32 },
      #[error("Vertex attribute location {given} must be less than limit {limit}")]
-@@ -751,6 +750,7 @@ impl WebGpuError for CreateRenderPipelineError {
+@@ -751,6 +754,7 @@ impl WebGpuError for CreateRenderPipelineError {
              | Self::DepthStencilState(_)
              | Self::InvalidSampleCount(_)
              | Self::TooManyVertexBuffers { .. }
@@ -58483,7 +58837,7 @@ index a9d3ad0a8e..1397a39b44 100644
              | Self::TooManyVertexAttributes { .. }
              | Self::VertexAttributeLocationTooLarge { .. }
              | Self::VertexStrideTooLarge { .. }
-@@ -783,6 +783,8 @@ bitflags::bitflags! {
+@@ -783,6 +787,8 @@ bitflags::bitflags! {
  /// How a render pipeline will retrieve attributes from a particular vertex buffer.
  #[derive(Clone, Copy, Debug)]
  pub struct VertexStep {
@@ -58492,7 +58846,7 @@ index a9d3ad0a8e..1397a39b44 100644
      /// The byte stride in the buffer between one attribute value and the next.
      pub stride: wgt::BufferAddress,
  
-@@ -796,6 +798,7 @@ pub struct VertexStep {
+@@ -796,6 +802,7 @@ pub struct VertexStep {
  impl Default for VertexStep {
      fn default() -> Self {
          Self {
@@ -58907,16 +59261,19 @@ index 025f2d3248..8dfc2fb6b9 100644
      store_op_none: bool,
  
 diff --git a/wgpu-naga-bridge/src/lib.rs b/wgpu-naga-bridge/src/lib.rs
-index 91a200bdff..e0ad171569 100644
+index 91a200bdff..acbe1c5329 100644
 --- a/wgpu-naga-bridge/src/lib.rs
 +++ b/wgpu-naga-bridge/src/lib.rs
-@@ -11,6 +11,13 @@ pub fn features_to_naga_capabilities(
+@@ -11,6 +11,16 @@ pub fn features_to_naga_capabilities(
      downlevel: wgt::DownlevelFlags,
  ) -> Caps {
      let mut caps = Caps::empty();
 +    // WGSL uniform_buffer_standard_layout is implemented by Naga and has no
 +    // corresponding wgpu::Features bit; it is a WGSL language feature.
 +    caps.insert(Caps::UNIFORM_BUFFER_STANDARD_LAYOUT);
++    // WGSL unrestricted_aliasing is supported by Naga and has no WebGPU
++    // device feature bit; expose its language behavior unconditionally.
++    caps.insert(Caps::UNRESTRICTED_ALIASING);
 +    // `texture_external` is part of core WebGPU/WGSL. `EXTERNAL_TEXTURE` is
 +    // currently an internal wgpu gate for API plumbing, not a shader-language
 +    // feature that WebGPU applications can opt out of.
@@ -58924,7 +59281,7 @@ index 91a200bdff..e0ad171569 100644
      caps.set(
          Caps::IMMEDIATES,
          features.contains(wgt::Features::IMMEDIATES),
-@@ -139,10 +146,6 @@ pub fn features_to_naga_capabilities(
+@@ -139,10 +149,6 @@ pub fn features_to_naga_capabilities(
          Caps::RAY_HIT_VERTEX_POSITION,
          features.intersects(wgt::Features::EXPERIMENTAL_RAY_HIT_VERTEX_RETURN),
      );
@@ -58935,7 +59292,7 @@ index 91a200bdff..e0ad171569 100644
      caps.set(
          Caps::SHADER_BARYCENTRICS,
          features.intersects(wgt::Features::SHADER_BARYCENTRICS),
-@@ -184,7 +187,8 @@ pub fn create_validator(
+@@ -184,7 +190,8 @@ pub fn create_validator(
      downlevel: wgt::DownlevelFlags,
      flags: naga::valid::ValidationFlags,
  ) -> naga::valid::Validator {
@@ -59121,7 +59478,7 @@ index 167c67a606..3dae6ca060 100644
 +    Snorm1010102 = "snorm10-10-10-2",
  }
 diff --git a/wgpu/src/backend/wgpu_core.rs b/wgpu/src/backend/wgpu_core.rs
-index 612a226712..f162b2c053 100644
+index 612a226712..328445ae7d 100644
 --- a/wgpu/src/backend/wgpu_core.rs
 +++ b/wgpu/src/backend/wgpu_core.rs
 @@ -902,6 +902,19 @@ impl dispatch::InstanceInterface for ContextWgpuCore {
@@ -59144,6 +59501,15 @@ index 612a226712..f162b2c053 100644
                  }
              },
          )
+@@ -1072,7 +1085,7 @@ impl dispatch::DeviceInterface for CoreDevice {
+             ShaderSource::Naga(module) => wgc::pipeline::ShaderModuleSource::Naga(module),
+             ShaderSource::Dummy(_) => panic!("found `ShaderSource::Dummy`"),
+         };
+-        let (id, error) =
++        let (id, error, _) =
+             self.context
+                 .0
+                 .device_create_shader_module(self.id, &descriptor, source, None);
 @@ -3190,7 +3203,7 @@ impl dispatch::RenderPassInterface for CoreRenderPass {
          if let Err(cause) = self.context.0.render_pass_set_vertex_buffer(
              &mut self.pass,
