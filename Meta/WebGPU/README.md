@@ -417,3 +417,16 @@ the new bind-group-plus-vertex-buffer limit through `wgpu-info`, handling the
 `ClearVertexBuffer` render command in `player`, and making Naga's non-owning
 arena handles safe for parent-linked diagnostic-filter nodes. Naga's 191
 library tests pass with SPIR-V output enabled.
+
+Texture-format Tier 1 follow-up (December 5, 2026): the WebIDL binding now
+recognizes the six 16-bit normalized formats (`r16unorm` through
+`rgba16snorm`) and converts each to the corresponding `wgpu-types` format.
+The native capability rules are exposed through the WebGPU
+`texture-formats-tier1` feature. The complete CTS
+`texture_formats_tier1:*` selector passes 347/347 on both DX12 and Vulkan;
+the complete `capability_checks,features,*` selector passes 689 with 1,159
+skipped and zero failures on DX12. The external-texture bind-group selector
+passes 82/82 on both backends, including the cases previously skipped when
+Tier 1 was not exposed. The Vulkan `shader,execution,*` CTS run is still
+active without a final result. Full WebGPU/WGSL conformance remains in
+progress.
