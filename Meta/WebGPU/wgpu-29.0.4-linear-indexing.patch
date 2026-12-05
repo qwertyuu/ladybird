@@ -63322,7 +63322,7 @@ index 8738caea5c..afdde8ba9f 100644
              unsafe { self.merge_single(&view.parent, Some(view.selector.clone()), *usage)? };
          }
 diff --git a/wgpu-core/src/validation.rs b/wgpu-core/src/validation.rs
-index ff467be6ea..66a02b52c4 100644
+index ff467be6ea..c846b84baf 100644
 --- a/wgpu-core/src/validation.rs
 +++ b/wgpu-core/src/validation.rs
 @@ -25,7 +25,7 @@ pub mod shader_io_deductions;
@@ -63355,7 +63355,7 @@ index ff467be6ea..66a02b52c4 100644
  }
  
  #[allow(unused)]
-@@ -174,20 +181,48 @@ struct EntryPoint {
+@@ -174,20 +181,100 @@ struct EntryPoint {
      inputs: Vec<Varying>,
      outputs: Vec<Varying>,
      resources: Vec<naga::Handle<Resource>>,
@@ -63380,7 +63380,9 @@ index ff467be6ea..66a02b52c4 100644
 +
 +#[cfg(test)]
 +mod workgroup_storage_size_tests {
-+    use super::round_up_workgroup_storage_size;
++    use alloc::{format, vec::Vec};
++
++    use super::{round_up_workgroup_storage_size, Interface};
 +
 +    #[test]
 +    fn rounds_each_variable_up_to_sixteen_bytes() {
@@ -63388,6 +63390,56 @@ index ff467be6ea..66a02b52c4 100644
 +        assert_eq!(round_up_workgroup_storage_size(16), 16);
 +        assert_eq!(round_up_workgroup_storage_size(17), 32);
 +        assert_eq!(round_up_workgroup_storage_size(u64::MAX), u64::MAX);
++    }
++
++    #[cfg(feature = "wgsl")]
++    #[test]
++    fn compute_workgroup_storage_size_rounds_each_static_variable() {
++        assert_workgroup_storage_size(false);
++    }
++
++    #[cfg(feature = "wgsl")]
++    #[test]
++    fn compute_workgroup_storage_size_rounds_each_overridden_variable() {
++        assert_workgroup_storage_size(true);
++    }
++
++    #[cfg(feature = "wgsl")]
++    fn assert_workgroup_storage_size(uses_override: bool) {
++        let length = if uses_override { "N" } else { "817" };
++        let declarations = (0..5)
++            .map(|i| format!("var<workgroup> data{i}: array<f32, {length}>;"))
++            .collect::<Vec<_>>()
++            .join("\n");
++        let uses = (0..5)
++            .map(|i| format!("_ = data{i}[0];"))
++            .collect::<Vec<_>>()
++            .join("\n");
++        let source = format!(
++            "{}\n{}\n@compute @workgroup_size(1) fn main() {{ {} }}",
++            if uses_override { "override N: u32 = 1u;" } else { "" },
++            declarations,
++            uses
++        );
++
++        let mut frontend = naga::front::wgsl::Frontend::new();
++        let module = frontend.parse(&source).expect("WGSL should parse");
++        let info = naga::valid::Validator::new(
++            naga::valid::ValidationFlags::all(),
++            naga::valid::Capabilities::all(),
++        )
++        .validate(&module)
++        .expect("WGSL should validate");
++        let interface = Interface::new(&module, &info, wgt::Limits::default(), None);
++        let mut constants = naga::back::PipelineConstants::default();
++        if uses_override {
++            constants.insert("N".into(), 817.0);
++        }
++
++        assert_eq!(
++            interface.compute_workgroup_storage_size("main", &constants),
++            Some(16_400)
++        );
 +    }
 +}
 +
@@ -63404,7 +63456,7 @@ index ff467be6ea..66a02b52c4 100644
  }
  
  #[derive(Clone, Debug, Error)]
-@@ -246,6 +281,8 @@ impl WebGpuError for BindingError {
+@@ -246,6 +333,8 @@ impl WebGpuError for BindingError {
  pub enum FilteringError {
      #[error("Integer textures can't be sampled with a filtering sampler")]
      Integer,
@@ -63413,7 +63465,7 @@ index ff467be6ea..66a02b52c4 100644
      #[error("Non-filterable float textures can't be sampled with a filtering sampler")]
      Float,
  }
-@@ -323,6 +360,10 @@ pub enum StageError {
+@@ -323,6 +412,10 @@ pub enum StageError {
          but no entry point was specified"
      )]
      MultipleEntryPointsFound,
@@ -63424,7 +63476,7 @@ index ff467be6ea..66a02b52c4 100644
      #[error(transparent)]
      InvalidResource(#[from] InvalidResourceError),
      #[error(
-@@ -437,7 +478,8 @@ impl WebGpuError for StageError {
+@@ -437,7 +530,8 @@ impl WebGpuError for StageError {
              | Self::MissingPrimitiveIndex
              | Self::DrawIdError
              | Self::InvalidDualSourceBlending
@@ -63434,7 +63486,7 @@ index ff467be6ea..66a02b52c4 100644
          }
      }
  }
-@@ -481,9 +523,9 @@ impl Resource {
+@@ -481,9 +575,9 @@ impl Resource {
                      }
                  };
                  match min_size {
@@ -63446,7 +63498,7 @@ index ff467be6ea..66a02b52c4 100644
                              min_binding_size: non_zero,
                          })
                      }
-@@ -660,7 +702,7 @@ impl Resource {
+@@ -660,7 +754,7 @@ impl Resource {
                      _ => return Err(BindingError::WrongBufferAddressSpace { space: self.class }),
                  },
                  has_dynamic_offset: false,
@@ -63455,7 +63507,7 @@ index ff467be6ea..66a02b52c4 100644
              },
              ResourceType::Sampler { comparison } => BindingType::Sampler(if comparison {
                  wgt::SamplerBindingType::Comparison
-@@ -772,7 +814,8 @@ impl NumericType {
+@@ -772,7 +866,8 @@ impl NumericType {
              | Vf::Float16x4
              | Vf::Float32x4
              | Vf::Unorm10_10_10_2
@@ -63465,7 +63517,7 @@ index ff467be6ea..66a02b52c4 100644
              Vf::Float64 => (NumericDimension::Scalar, Scalar::F64),
              Vf::Float64x2 => (NumericDimension::Vector(Vs::Bi), Scalar::F64),
              Vf::Float64x3 => (NumericDimension::Vector(Vs::Tri), Scalar::F64),
-@@ -927,6 +970,7 @@ impl BindingLayoutSource {
+@@ -927,6 +1022,7 @@ impl BindingLayoutSource {
  #[derive(Debug, Clone, Default)]
  pub struct StageIo {
      pub varyings: FastHashMap<wgt::ShaderLocation, InterfaceVar>,
@@ -63473,7 +63525,7 @@ index ff467be6ea..66a02b52c4 100644
      /// This must match between mesh & task shaders
      pub task_payload_size: Option<u32>,
      /// Fragment shaders cannot input primitive index on mesh shaders that don't output it on DX12.
-@@ -944,6 +988,20 @@ impl Interface {
+@@ -944,6 +1040,20 @@ impl Interface {
          ty: naga::Handle<naga::Type>,
          arena: &naga::UniqueArena<naga::Type>,
      ) {
@@ -63494,7 +63546,7 @@ index ff467be6ea..66a02b52c4 100644
          let numeric_ty = match arena[ty].inner {
              naga::TypeInner::Scalar(scalar) => NumericType {
                  dim: NumericDimension::Scalar,
-@@ -1003,7 +1061,42 @@ impl Interface {
+@@ -1003,7 +1113,42 @@ impl Interface {
          list.push(varying);
      }
  
@@ -63538,7 +63590,7 @@ index ff467be6ea..66a02b52c4 100644
          let mut resources = naga::Arena::new();
          let mut resource_mapping = FastHashMap::default();
          for (var_handle, var) in module.global_variables.iter() {
-@@ -1033,7 +1126,7 @@ impl Interface {
+@@ -1033,7 +1178,7 @@ impl Interface {
                      ResourceType::AccelerationStructure { vertex_return }
                  }
                  ref other => ResourceType::Buffer {
@@ -63547,7 +63599,7 @@ index ff467be6ea..66a02b52c4 100644
                  },
              };
              let handle = resources.append(
-@@ -1050,11 +1143,43 @@ impl Interface {
+@@ -1050,11 +1195,43 @@ impl Interface {
  
          let mut entry_points = FastHashMap::default();
          entry_points.reserve(module.entry_points.len());
@@ -63592,7 +63644,7 @@ index ff467be6ea..66a02b52c4 100644
              }
              if let Some(ref result) = entry_point.function.result {
                  Self::populate(
-@@ -1067,9 +1192,28 @@ impl Interface {
+@@ -1067,9 +1244,28 @@ impl Interface {
  
              for (var_handle, var) in module.global_variables.iter() {
                  let usage = info[var_handle];
@@ -63621,7 +63673,7 @@ index ff467be6ea..66a02b52c4 100644
              }
  
              for key in info.sampling_set.iter() {
-@@ -1112,6 +1256,82 @@ impl Interface {
+@@ -1112,6 +1308,82 @@ impl Interface {
              limits,
              resources,
              entry_points,
@@ -63704,7 +63756,7 @@ index ff467be6ea..66a02b52c4 100644
          }
      }
  
-@@ -1142,9 +1362,11 @@ impl Interface {
+@@ -1142,9 +1414,11 @@ impl Interface {
          &self,
          layouts: &mut BindingLayoutSource,
          shader_binding_sizes: &mut FastHashMap<naga::ResourceBinding, wgt::BufferSize>,
@@ -63716,7 +63768,7 @@ index ff467be6ea..66a02b52c4 100644
      ) -> Result<StageIo, StageError> {
          // Since a shader module can have multiple entry points with the same name,
          // we need to look for one with the right execution model.
-@@ -1155,6 +1377,17 @@ impl Interface {
+@@ -1155,6 +1429,17 @@ impl Interface {
          };
          let (_, entry_point_name) = pair;
  
@@ -63734,7 +63786,7 @@ index ff467be6ea..66a02b52c4 100644
          let stage_bit = shader_stage.to_wgt_bit();
  
          // check resources visibility
-@@ -1164,7 +1397,16 @@ impl Interface {
+@@ -1164,7 +1449,16 @@ impl Interface {
                  match layouts {
                      BindingLayoutSource::Provided(pipeline_layout) => {
                          // update the required binding size for this buffer
@@ -63752,7 +63804,7 @@ index ff467be6ea..66a02b52c4 100644
                              match shader_binding_sizes.entry(res.bind) {
                                  Entry::Occupied(e) => {
                                      *e.into_mut() = size.max(*e.get());
-@@ -1192,7 +1434,7 @@ impl Interface {
+@@ -1192,7 +1486,7 @@ impl Interface {
                              break 'err Err(BindingError::Missing);
                          };
  
@@ -63761,7 +63813,7 @@ index ff467be6ea..66a02b52c4 100644
                              entry_point
                                  .sampling_pairs
                                  .iter()
-@@ -1201,13 +1443,58 @@ impl Interface {
+@@ -1201,13 +1495,58 @@ impl Interface {
                              Ok(ty) => ty,
                              Err(error) => break 'err Err(error),
                          };
@@ -63824,7 +63876,7 @@ index ff467be6ea..66a02b52c4 100644
                              }
                              indexmap::map::Entry::Vacant(e) => {
                                  e.insert(BindGroupLayoutEntry {
-@@ -1262,6 +1549,7 @@ impl Interface {
+@@ -1262,6 +1601,7 @@ impl Interface {
                      }
                      (true, wgt::TextureSampleType::Sint) => Some(FilteringError::Integer),
                      (true, wgt::TextureSampleType::Uint) => Some(FilteringError::Integer),
@@ -63832,7 +63884,7 @@ index ff467be6ea..66a02b52c4 100644
                      _ => None,
                  };
  
-@@ -1277,6 +1565,7 @@ impl Interface {
+@@ -1277,6 +1617,7 @@ impl Interface {
  
          // check workgroup size limits
          if shader_stage.to_naga().compute_like() {
@@ -63840,7 +63892,7 @@ index ff467be6ea..66a02b52c4 100644
              let (
                  max_workgroup_size_limits,
                  max_workgroup_size_total,
-@@ -1316,26 +1605,21 @@ impl Interface {
+@@ -1316,26 +1657,21 @@ impl Interface {
                  _ => unreachable!(),
              };
  
@@ -63871,7 +63923,7 @@ index ff467be6ea..66a02b52c4 100644
                      total: total_invocations,
                      per_dimension_limits: max_workgroup_size_limits,
                      total_limit: max_workgroup_size_total,
-@@ -1367,18 +1651,24 @@ impl Interface {
+@@ -1367,18 +1703,24 @@ impl Interface {
                                      (is_compatible, !iv.per_primitive)
                                  }
                                  naga::ShaderStage::Fragment => {
@@ -63899,7 +63951,7 @@ index ff467be6ea..66a02b52c4 100644
                                          iv.per_primitive == provided.per_primitive,
                                      )
                                  }
-@@ -1419,6 +1709,7 @@ impl Interface {
+@@ -1419,6 +1761,7 @@ impl Interface {
                      has_draw_id = true;
                  }
                  Varying::BuiltIn(_) => {}
@@ -63907,7 +63959,7 @@ index ff467be6ea..66a02b52c4 100644
              }
          }
  
-@@ -1437,7 +1728,20 @@ impl Interface {
+@@ -1437,7 +1780,20 @@ impl Interface {
                      None
                  };
  
@@ -63929,7 +63981,7 @@ index ff467be6ea..66a02b52c4 100644
  
                  for deduction in deductions.clone() {
                      // NOTE: Deductions, in the current version of the spec. we implement, do not
-@@ -1465,7 +1769,7 @@ impl Interface {
+@@ -1465,7 +1821,7 @@ impl Interface {
                              }
                              num_user_defined_outputs += 1;
                          }
@@ -63938,7 +63990,7 @@ index ff467be6ea..66a02b52c4 100644
                      };
  
                      if let Some(
-@@ -1509,7 +1813,7 @@ impl Interface {
+@@ -1509,7 +1865,7 @@ impl Interface {
                      self.limits.max_inter_stage_shader_variables;
  
                  let deductions = entry_point.inputs.iter().filter_map(|output| match output {
@@ -63947,7 +63999,7 @@ index ff467be6ea..66a02b52c4 100644
                      Varying::BuiltIn(builtin) => {
                          MaxFragmentShaderInputDeduction::from_inter_stage_builtin(*builtin).or_else(
                              || {
-@@ -1548,7 +1852,7 @@ impl Interface {
+@@ -1548,7 +1904,7 @@ impl Interface {
                              }
                              num_user_defined_inputs += 1;
                          }
@@ -63956,7 +64008,7 @@ index ff467be6ea..66a02b52c4 100644
                      };
                  }
  
-@@ -1654,13 +1958,18 @@ impl Interface {
+@@ -1654,13 +2010,18 @@ impl Interface {
              .iter()
              .filter_map(|output| match *output {
                  Varying::Local { location, ref iv } => Some((location, iv.clone())),
@@ -63976,7 +64028,7 @@ index ff467be6ea..66a02b52c4 100644
              primitive_index: if shader_stage.to_naga() == naga::ShaderStage::Mesh {
                  Some(this_stage_primitive_index)
              } else {
-@@ -1679,6 +1988,57 @@ impl Interface {
+@@ -1679,6 +2040,57 @@ impl Interface {
              .ok_or(StageError::MissingEntryPoint(pair.1))
              .map(|ep| ep.dual_source_blending)
      }
@@ -64034,7 +64086,7 @@ index ff467be6ea..66a02b52c4 100644
  }
  
  /// Validate a list of color attachment formats against `maxColorAttachmentBytesPerSample`.
-@@ -1746,3 +2106,32 @@ impl ShaderStageForValidation {
+@@ -1746,3 +2158,32 @@ impl ShaderStageForValidation {
          }
      }
  }
