@@ -505,3 +505,12 @@ code workaround has been added. References:
 [Vulkan sampling rules](https://docs.vulkan.org/spec/latest/chapters/textures.html),
 [Dawn/Tint SPIR-V lowering](https://chromium.googlesource.com/experimental/external/gob/dawn/dawn/+/e832cc40921516a63c286dfe5966c2ceb82bb7d3/src/tint/lang/spirv/writer/raise/builtin_polyfill.cc).
 Full WebGPU/WGSL conformance remains outstanding.
+
+Texture-gather-compare CTS follow-up (December 5, 2026): on Vulkan,
+`textureGatherCompare:sampled_2d_coords:*` passes 180/180 and
+`textureGatherCompare:array_2d_coords:*` passes 540/540, with no skipped or
+failed cases. These groups exercise depth comparisons, filtering, address
+modes, offsets, shader stages, and array layers. This is focused texture
+sampling coverage; it does not resolve the outstanding `textureSampleGrad`
+failures or establish full WebGPU/WGSL conformance. Reference:
+[WGSL `textureGatherCompare`](https://www.w3.org/TR/WGSL/#texturegathercompare).
