@@ -582,3 +582,9 @@ cases, skips 14,210 cases for unsupported adapter features, and has zero
 failures. This exactly matches the Vulkan run, including the large `@size`
 case and the corrected Naga type-size ceiling. Full conformance remains
 outstanding.
+
+Tier 1 texture usage cross-backend follow-up (December 5, 2026): the complete
+curated `webgpu:api,validation,createTexture:*` selector passes on DX12 with
+2,331/3,109 cases, skips 778 unsupported-capability cases, and has zero
+failures. This matches the Vulkan result and verifies the transient-attachment
+format capability correction on both backends.
