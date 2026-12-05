@@ -626,3 +626,5 @@ yet been rerun after this correction. The ordering requirement is in the
 [WebGPU Promise Ordering section](https://www.w3.org/TR/webgpu/#promise-ordering).
 The full run log is retained outside the repository at
 `C:\Users\USER\full-cts-vulkan-20261205.log`.
+The `webgpu:api,operation,onSubmittedWorkDone:*` selector is now included in
+`cts_runner/test.lst` so CI exercises the ordered-promise behavior.
