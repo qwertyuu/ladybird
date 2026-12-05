@@ -561,7 +561,7 @@ index 331532250d..d40c23eda6 100644
 -webgpu:shader,validation,statement,while:*
  webgpu:util,texture,texture_ok:*
 diff --git a/cts_runner/tests/integration.rs b/cts_runner/tests/integration.rs
-index 4c2d2b294a..a1dd96162a 100644
+index 4c2d2b294a..739ece36ff 100644
 --- a/cts_runner/tests/integration.rs
 +++ b/cts_runner/tests/integration.rs
 @@ -31,6 +31,14 @@ fn exec_cts_runner(script_file: impl AsRef<OsStr>) -> Output {
@@ -610,7 +610,7 @@ index 4c2d2b294a..a1dd96162a 100644
  #[test]
  fn hello_compute_example() -> Result<(), Error> {
      exec_js_file("examples/hello-compute.js")
-@@ -129,6 +161,78 @@ fn features() -> Result<(), Error> {
+@@ -129,6 +161,93 @@ fn features() -> Result<(), Error> {
      Ok(())
  }
  
@@ -638,17 +638,26 @@ index 4c2d2b294a..a1dd96162a 100644
 +        { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
 +      ] });
 +      const output = device.createBuffer({
-+        size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
++        size: 48, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
 +      });
 +      const readback = device.createBuffer({
-+        size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
++        size: 48, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
 +      });
 +      const module = device.createShaderModule({ code: `
 +        @group(0) @binding(0) var image: texture_external;
 +        @group(0) @binding(1) var image_sampler: sampler;
 +        @group(0) @binding(2) var<storage, read_write> result: array<vec4f>;
++        fn sample_helper(tex: texture_external, s: sampler) -> vec4f {
++          return textureSampleBaseClampToEdge(tex, s, vec2f(0.5));
++        }
++        fn load_helper(tex: texture_external) -> vec4f {
++          return textureLoad(tex, vec2u(0, 0));
++        }
 +        @compute @workgroup_size(1) fn main() {
-+          result[0] = textureSampleBaseClampToEdge(image, image_sampler, vec2f(0.5));
++          result[0] = sample_helper(image, image_sampler);
++          result[1] = load_helper(image);
++          let dimensions = textureDimensions(image);
++          result[2] = vec4f(f32(dimensions.x), f32(dimensions.y), 0.0, 1.0);
 +        }
 +      ` });
 +      const pipeline = device.createComputePipeline({
@@ -668,14 +677,20 @@ index 4c2d2b294a..a1dd96162a 100644
 +        pass.setBindGroup(0, bindGroup);
 +        pass.dispatchWorkgroups(1);
 +        pass.end();
-+        encoder.copyBufferToBuffer(output, 0, readback, 0, 16);
++        encoder.copyBufferToBuffer(output, 0, readback, 0, 48);
 +        device.queue.submit([encoder.finish()]);
 +        await readback.mapAsync(GPUMapMode.READ);
 +        const sampled = new Float32Array(readback.getMappedRange());
-+        for (let i = 0; i < 4; i++) {
-+          if (Math.abs(sampled[i] * 255 - expected[i]) > 1) {
-+            throw new Error(`external texture channel ${i}: ${sampled[i]}`);
++        for (let vector = 0; vector < 2; vector++) {
++          for (let channel = 0; channel < 4; channel++) {
++            const i = vector * 4 + channel;
++            if (Math.abs(sampled[i] * 255 - expected[channel]) > 1) {
++              throw new Error(`external texture result ${i}: ${sampled[i]}`);
++            }
 +          }
++        }
++        if (sampled[8] !== 1 || sampled[9] !== 1) {
++          throw new Error(`external texture dimensions: ${sampled[8]}x${sampled[9]}`);
 +        }
 +        readback.unmap();
 +        externalTexture.destroy();

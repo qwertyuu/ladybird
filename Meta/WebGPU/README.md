@@ -397,8 +397,10 @@ for both `GPUTexture` and `GPUTextureView` RGBA sources, and external-texture
 objects release their core handle on collection and implement `destroy()`. The
 wrapper passes `cargo check -p deno_webgpu`. A `cts_runner` integration test
 now exercises both source forms through the JavaScript API, samples a known
-RGBA pixel through `texture_external`, and checks the GPU readback within one
-8-bit channel step. All five `cts_runner` integration tests pass, including
+RGBA pixel with `textureSampleBaseClampToEdge` and `textureLoad`, checks
+`textureDimensions`, and passes the external texture and sampler through WGSL
+helper functions. It checks the GPU readback within one 8-bit channel step. All
+five `cts_runner` integration tests pass, including
 this Vulkan test; the separate lower-level wgpu smoke example passes too. The
 official CTS `createBindGroup:external_texture` group passes 76/82 cases; six
 skip because `texture-formats-tier1` is not exposed. The render-pipeline
