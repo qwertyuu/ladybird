@@ -4664,7 +4664,7 @@ index 6e86ee360e..eb55011025 100644
                  condition,
                  mut accept,
 diff --git a/naga/src/back/spv/block.rs b/naga/src/back/spv/block.rs
-index f83d8920e2..b694d55360 100644
+index f83d8920e2..fe0a0b8f6d 100644
 --- a/naga/src/back/spv/block.rs
 +++ b/naga/src/back/spv/block.rs
 @@ -104,6 +104,332 @@ enum ExpressionPointer {
@@ -9754,7 +9754,7 @@ index f83d8920e2..b694d55360 100644
                  }
                  Statement::ImageStore {
                      image,
-@@ -3835,8 +8097,65 @@ impl BlockContext<'_> {
+@@ -3835,8 +8097,106 @@ impl BlockContext<'_> {
                  } => {
                      let id = self.gen_id();
                      self.temp_list.clear();
@@ -9771,6 +9771,47 @@ index f83d8920e2..b694d55360 100644
 +                    {
 +                        let only_buffer_length =
 +                            buffer_length_only.get(index).copied().unwrap_or(false);
++                        if matches!(
++                            self.ir_module.types[formal.ty].inner,
++                            crate::TypeInner::Image {
++                                class: crate::ImageClass::External,
++                                ..
++                            }
++                        ) {
++                            if only_buffer_length {
++                                return Err(Error::Validation(
++                                    "external texture cannot be a bufferLength parameter",
++                                ));
++                            }
++                            let (plane_ids, params_id) = match self.ir_function.expressions[actual]
++                            {
++                                crate::Expression::GlobalVariable(global) => {
++                                    let resource = &self.writer.global_variables[global];
++                                    (resource.external_plane_ids, resource.external_params_id)
++                                }
++                                crate::Expression::FunctionArgument(argument) => {
++                                    let resource = self.function.external_texture_parameter_ids
++                                        [argument as usize]
++                                        .ok_or(Error::Validation(
++                                            "external texture argument was not expanded",
++                                        ))?;
++                                    (resource.plane_ids, resource.params_id)
++                                }
++                                _ => {
++                                    return Err(Error::FeatureNotImplemented(
++                                        "external texture expression argument lowering",
++                                    ));
++                                }
++                            };
++                            if plane_ids.contains(&0) || params_id == 0 {
++                                return Err(Error::Validation(
++                                    "external texture resources were not loaded",
++                                ));
++                            }
++                            self.temp_list.extend(plane_ids);
++                            self.temp_list.push(params_id);
++                            continue;
++                        }
 +                        let crate::TypeInner::Pointer { base, .. } =
 +                            self.ir_module.types[formal.ty].inner
 +                        else {
@@ -9822,7 +9863,7 @@ index f83d8920e2..b694d55360 100644
                      }
  
                      let type_id = match result {
-@@ -3882,6 +8201,26 @@ impl BlockContext<'_> {
+@@ -3882,6 +8242,26 @@ impl BlockContext<'_> {
                                  "Atomics out-of-bounds handling",
                              ));
                          }
@@ -9849,7 +9890,7 @@ index f83d8920e2..b694d55360 100644
                      };
  
                      let space = self.fun_info[pointer]
-@@ -4175,6 +8514,26 @@ impl BlockContext<'_> {
+@@ -4175,6 +8555,26 @@ impl BlockContext<'_> {
                              // is the block we'll leave current on return.
                              selection.finish(self, ());
                          }
@@ -9877,7 +9918,7 @@ index f83d8920e2..b694d55360 100644
                  }
                  Statement::RayPipelineFunction(_) => unreachable!(),
 diff --git a/naga/src/back/spv/image.rs b/naga/src/back/spv/image.rs
-index c185806cd3..c036336d1f 100644
+index c185806cd3..f17e13a670 100644
 --- a/naga/src/back/spv/image.rs
 +++ b/naga/src/back/spv/image.rs
 @@ -2,11 +2,13 @@
@@ -9907,7 +9948,66 @@ index c185806cd3..c036336d1f 100644
          };
  
          // `OpImageRead` and `OpImageFetch` instructions produce vec4<f32>
-@@ -716,6 +722,773 @@ impl BlockContext<'_> {
+@@ -229,6 +235,31 @@ impl Access for Store {
+ }
+ 
+ impl BlockContext<'_> {
++    fn external_texture_params_id(
++        &self,
++        image: Handle<crate::Expression>,
++    ) -> Result<Word, Error> {
++        match self.ir_function.expressions[image] {
++            crate::Expression::GlobalVariable(handle) => {
++                let params_id = self.writer.global_variables[handle].external_params_id;
++                if params_id == 0 {
++                    Err(Error::Validation(
++                        "external texture parameters were not loaded",
++                    ))
++                } else {
++                    Ok(params_id)
++                }
++            }
++            crate::Expression::FunctionArgument(index) => self.function
++                .external_texture_parameter_ids[index as usize]
++                .map(|params| params.params_id)
++                .ok_or(Error::Validation(
++                    "external texture argument was not expanded",
++                )),
++            _ => Err(Error::Validation("external texture expression")),
++        }
++    }
++
+     /// Extend image coordinates with an array index, if necessary.
+     ///
+     /// Whereas [`Expression::ImageLoad`] and [`ImageSample`] treat the array
+@@ -377,9 +408,24 @@ impl BlockContext<'_> {
+             crate::Expression::GlobalVariable(handle) => {
+                 self.writer.global_variables[handle].handle_id
+             }
+-            crate::Expression::FunctionArgument(i) => {
+-                self.function.parameters[i as usize].handle_id
++            crate::Expression::FunctionArgument(i)
++                if matches!(
++                    self.fun_info[expr_handle]
++                        .ty
++                        .inner_with(&self.ir_module.types),
++                    crate::TypeInner::Image {
++                        class: crate::ImageClass::External,
++                        ..
++                    }
++                ) =>
++            {
++                self.function.external_texture_parameter_ids[i as usize]
++                    .expect("external texture argument was expanded")
++                    .plane_ids[0]
+             }
++            crate::Expression::FunctionArgument(i) => self.function.handle_parameter_ids
++                [i as usize]
++                .expect("image argument should have a loaded handle value"),
+             crate::Expression::Access { .. } | crate::Expression::AccessIndex { .. } => {
+                 self.cached[expr_handle]
+             }
+@@ -716,6 +762,775 @@ impl BlockContext<'_> {
          Ok(selection.finish(self, texel_id))
      }
  
@@ -9932,10 +10032,11 @@ index c185806cd3..c036336d1f 100644
 +                }
 +                (global.external_plane_ids, global.external_params_id)
 +            }
-+            crate::Expression::FunctionArgument(_) => {
-+                return Err(Error::FeatureNotImplemented(
-+                    "external texture function-argument lowering",
-+                ));
++            crate::Expression::FunctionArgument(index) => {
++                let external = self.function.external_texture_parameter_ids[index as usize].ok_or(
++                    Error::Validation("external texture argument was not expanded"),
++                )?;
++                (external.plane_ids, external.params_id)
 +            }
 +            _ => return Err(Error::Validation("external texture expression")),
 +        };
@@ -10228,10 +10329,11 @@ index c185806cd3..c036336d1f 100644
 +                }
 +                (global.external_plane_ids, global.external_params_id)
 +            }
-+            crate::Expression::FunctionArgument(_) => {
-+                return Err(Error::FeatureNotImplemented(
-+                    "external texture function-argument lowering",
-+                ));
++            crate::Expression::FunctionArgument(index) => {
++                let external = self.function.external_texture_parameter_ids[index as usize].ok_or(
++                    Error::Validation("external texture argument was not expanded"),
++                )?;
++                (external.plane_ids, external.params_id)
 +            }
 +            _ => return Err(Error::Validation("external texture expression")),
 +        };
@@ -10681,7 +10783,7 @@ index c185806cd3..c036336d1f 100644
      /// Generate code for an `ImageLoad` expression.
      ///
      /// The arguments are the components of an `Expression::ImageLoad` variant.
-@@ -737,6 +1510,10 @@ impl BlockContext<'_> {
+@@ -737,6 +1552,10 @@ impl BlockContext<'_> {
              _ => return Err(Error::Validation("image type")),
          };
  
@@ -10692,7 +10794,7 @@ index c185806cd3..c036336d1f 100644
          let access = Load::from_image_expr(self, image_id, image_class, result_type_id)?;
          let coordinates = self.write_image_coordinates(coordinate, array_index, block)?;
  
-@@ -815,9 +1592,29 @@ impl BlockContext<'_> {
+@@ -815,9 +1634,29 @@ impl BlockContext<'_> {
          block: &mut Block,
      ) -> Result<Word, Error> {
          use super::instructions::SampleLod;
@@ -10723,6 +10825,51 @@ index c185806cd3..c036336d1f 100644
          // SPIR-V doesn't know about our `Depth` class, and it returns
          // `vec4<f32>`, so we need to grab the first component out of it.
          let needs_sub_access = match self.ir_module.types[image_type].inner {
+@@ -1135,6 +1974,44 @@ impl BlockContext<'_> {
+             }
+         };
+ 
++        if class == Ic::External {
++            if !matches!(query, Iq::Size { .. }) {
++                return Err(Error::Validation(
++                    "external textures only support dimension queries",
++                ));
++            }
++            let params_type = self
++                .ir_module
++                .special_types
++                .external_texture_params
++                .ok_or(Error::Validation("external texture parameters type missing"))?;
++            let mut params_id = self.external_texture_params_id(image)?;
++            if self
++                .writer
++                .std140_compat_uniform_types
++                .contains_key(&params_type)
++            {
++                let convert = self.writer.wrapped_functions
++                    [&WrappedFunction::ConvertFromStd140CompatType { r#type: params_type }];
++                let converted_id = self.gen_id();
++                block.body.push(Instruction::function_call(
++                    self.writer.get_handle_type_id(params_type),
++                    converted_id,
++                    convert,
++                    &[params_id],
++                ));
++                params_id = converted_id;
++            }
++            let size_id = self.gen_id();
++            block.body.push(Instruction::composite_extract(
++                result_type_id,
++                size_id,
++                params_id,
++                &[6],
++            ));
++            return Ok(size_id);
++        }
++
+         self.writer
+             .require_any("image queries", &[spirv::Capability::ImageQuery])?;
+ 
 diff --git a/naga/src/back/spv/index.rs b/naga/src/back/spv/index.rs
 index 81f50b44d2..cb76fc9b4e 100644
 --- a/naga/src/back/spv/index.rs
@@ -10951,21 +11098,39 @@ index 81f50b44d2..cb76fc9b4e 100644
          let binding_array_index_id: Option<Word>;
  
 diff --git a/naga/src/back/spv/mod.rs b/naga/src/back/spv/mod.rs
-index df115a83fd..a5f455aa5f 100644
+index df115a83fd..a829e46a73 100644
 --- a/naga/src/back/spv/mod.rs
 +++ b/naga/src/back/spv/mod.rs
-@@ -250,6 +250,10 @@ struct EntryPointContext {
+@@ -250,6 +250,15 @@ struct EntryPointContext {
  struct Function {
      signature: Option<Instruction>,
      parameters: Vec<FunctionArgument>,
 +    /// SPIR-V value IDs corresponding to Naga's source-level parameters.
 +    argument_parameter_ids: Vec<Option<Word>>,
++    /// Loaded SPIR-V handle values corresponding to source-level parameters.
++    handle_parameter_ids: Vec<Option<Word>>,
++    /// Expanded planes and conversion parameters for source-level external
++    /// texture parameters.
++    external_texture_parameter_ids: Vec<Option<ExternalTextureParameterIds>>,
 +    /// Hidden `u32` parameters carrying runtime buffer sizes for buffer pointers.
 +    buffer_length_parameter_ids: Vec<Option<Word>>,
      variables: crate::FastHashMap<Handle<crate::LocalVariable>, LocalVariable>,
      /// Map from a local variable that is a ray query to its u32 tracker.
      ray_query_initialization_tracker_variables:
-@@ -315,12 +319,27 @@ impl Function {
+@@ -303,6 +312,12 @@ struct Function {
+     entry_point_context: Option<EntryPointContext>,
+ }
+ 
++#[derive(Clone, Copy)]
++struct ExternalTextureParameterIds {
++    plane_ids: [Word; 3],
++    params_id: Word,
++}
++
+ impl Function {
+     fn consume(&mut self, mut block: Block, termination: Instruction) {
+         block.body.push(termination);
+@@ -315,12 +330,27 @@ impl Function {
      fn parameter_id(&self, index: u32) -> Word {
          match self.entry_point_context {
              Some(ref context) => context.argument_ids[index as usize],
@@ -10997,7 +11162,7 @@ index df115a83fd..a5f455aa5f 100644
  }
  
  /// Characteristics of a SPIR-V `OpTypeImage` type.
-@@ -384,7 +403,18 @@ impl LocalImageType {
+@@ -384,7 +414,18 @@ impl LocalImageType {
                  flags: make_flags(false, ImageTypeFlags::empty()),
                  image_format: format.into(),
              },
@@ -11017,7 +11182,7 @@ index df115a83fd..a5f455aa5f 100644
          }
      }
  }
-@@ -744,6 +774,17 @@ struct GlobalVariable {
+@@ -744,6 +785,17 @@ struct GlobalVariable {
      ///
      /// [`var_id`]: GlobalVariable::var_id
      access_id: Word,
@@ -11035,7 +11200,7 @@ index df115a83fd..a5f455aa5f 100644
  }
  
  impl GlobalVariable {
-@@ -752,6 +793,11 @@ impl GlobalVariable {
+@@ -752,6 +804,11 @@ impl GlobalVariable {
              var_id: 0,
              handle_id: 0,
              access_id: 0,
@@ -11047,7 +11212,7 @@ index df115a83fd..a5f455aa5f 100644
          }
      }
  
-@@ -760,6 +806,11 @@ impl GlobalVariable {
+@@ -760,6 +817,11 @@ impl GlobalVariable {
              var_id: id,
              handle_id: 0,
              access_id: 0,
@@ -11059,7 +11224,7 @@ index df115a83fd..a5f455aa5f 100644
          }
      }
  
-@@ -767,6 +818,8 @@ impl GlobalVariable {
+@@ -767,6 +829,8 @@ impl GlobalVariable {
      const fn reset_for_function(&mut self) {
          self.handle_id = 0;
          self.access_id = 0;
@@ -11068,7 +11233,7 @@ index df115a83fd..a5f455aa5f 100644
      }
  }
  
-@@ -938,6 +991,7 @@ pub struct Writer {
+@@ -938,6 +1002,7 @@ pub struct Writer {
      //TODO: convert most of these into vectors, addressable by handle indices
      lookup_type: crate::FastHashMap<LookupType, Word>,
      lookup_function: crate::FastHashMap<Handle<crate::Function>, Word>,
@@ -11077,10 +11242,20 @@ index df115a83fd..a5f455aa5f 100644
      /// Operations which have been wrapped in a helper function. The value is
      /// the ID of the function, which should be called instead of emitting code
 diff --git a/naga/src/back/spv/writer.rs b/naga/src/back/spv/writer.rs
-index 5fc74350ca..06f72007bf 100644
+index 5fc74350ca..ddc37b2bd6 100644
 --- a/naga/src/back/spv/writer.rs
 +++ b/naga/src/back/spv/writer.rs
-@@ -99,6 +99,7 @@ impl Writer {
+@@ -8,7 +8,8 @@ use super::{
+     block::DebugInfoInner,
+     helpers::{contains_builtin, global_needs_wrapper, map_storage_class},
+     Block, BlockContext, CachedConstant, CachedExpressions, CooperativeType, DebugInfo,
+-    EntryPointContext, Error, Function, FunctionArgument, GlobalVariable, IdGenerator, Instruction,
++    EntryPointContext, Error, ExternalTextureParameterIds, Function, FunctionArgument,
++    GlobalVariable, IdGenerator, Instruction,
+     LocalImageType, LocalType, LocalVariable, LogicalLayout, LookupFunctionType, LookupType,
+     NumericType, Options, PhysicalLayout, PipelineOptions, ResultMember, Writer, WriterFlags,
+     BITS_PER_BYTE,
+@@ -99,6 +100,7 @@ impl Writer {
              tuple_of_u32s_ty_id: None,
              lookup_type: crate::FastHashMap::default(),
              lookup_function: crate::FastHashMap::default(),
@@ -11088,7 +11263,7 @@ index 5fc74350ca..06f72007bf 100644
              lookup_function_type: crate::FastHashMap::default(),
              wrapped_functions: crate::FastHashMap::default(),
              constant_ids: HandleVec::new(),
-@@ -194,6 +195,7 @@ impl Writer {
+@@ -194,6 +196,7 @@ impl Writer {
              annotations: take(&mut self.annotations).reclaim(),
              lookup_type: take(&mut self.lookup_type).reclaim(),
              lookup_function: take(&mut self.lookup_function).reclaim(),
@@ -11096,7 +11271,7 @@ index 5fc74350ca..06f72007bf 100644
              lookup_function_type: take(&mut self.lookup_function_type).reclaim(),
              wrapped_functions: take(&mut self.wrapped_functions).reclaim(),
              constant_ids: take(&mut self.constant_ids).reclaim(),
-@@ -507,6 +509,7 @@ impl Writer {
+@@ -507,6 +510,7 @@ impl Writer {
              crate::TypeInner::RayQuery { .. } => LocalType::RayQuery,
              crate::TypeInner::Array { .. }
              | crate::TypeInner::Struct { .. }
@@ -11104,12 +11279,13 @@ index 5fc74350ca..06f72007bf 100644
              | crate::TypeInner::BindingArray { .. } => return None,
          })
      }
-@@ -583,6 +586,32 @@ impl Writer {
+@@ -583,6 +587,33 @@ impl Writer {
                          }
                      }
                  }
 +                crate::Expression::ImageLoad { image, .. }
 +                | crate::Expression::ImageSample { image, .. }
++                | crate::Expression::ImageQuery { image, .. }
 +                    if matches!(
 +                        info[image].ty.inner_with(&ir_module.types),
 +                        crate::TypeInner::Image {
@@ -11137,7 +11313,7 @@ index 5fc74350ca..06f72007bf 100644
                  crate::Expression::Access { base, .. } => {
                      if let crate::TypeInner::Pointer {
                          base: base_type,
-@@ -792,21 +821,62 @@ impl Writer {
+@@ -792,21 +823,62 @@ impl Writer {
              composite_one_id,
              rhs_id,
          ));
@@ -11214,7 +11390,7 @@ index 5fc74350ca..06f72007bf 100644
  
          function.consume(block, Instruction::return_value(return_id));
          function.to_words(&mut self.logical_layout.function_definitions);
-@@ -973,11 +1043,13 @@ impl Writer {
+@@ -973,11 +1045,13 @@ impl Writer {
                              ));
                          }
                          _ => {
@@ -11233,7 +11409,7 @@ index 5fc74350ca..06f72007bf 100644
                              match self.std140_compat_uniform_types.get(&member.ty) {
                                  Some(std140_type_info) => {
                                      let std140_member_id = self.id_gen.next();
-@@ -1000,7 +1072,6 @@ impl Writer {
+@@ -1000,7 +1074,6 @@ impl Writer {
                                      next_index += 1;
                                  }
                                  None => {
@@ -11241,7 +11417,7 @@ index 5fc74350ca..06f72007bf 100644
                                      block.body.push(Instruction::composite_extract(
                                          member_type_id,
                                          member_id,
-@@ -1186,12 +1257,153 @@ impl Writer {
+@@ -1186,12 +1259,153 @@ impl Writer {
          Ok(())
      }
  
@@ -11395,12 +11571,14 @@ index 5fc74350ca..06f72007bf 100644
          debug_info: &Option<DebugInfoInner>,
      ) -> Result<Word, Error> {
          self.write_wrapped_functions(ir_function, info, ir_module)?;
-@@ -1213,11 +1425,87 @@ impl Writer {
+@@ -1213,11 +1427,139 @@ impl Writer {
          };
  
          let mut parameter_type_ids = Vec::with_capacity(ir_function.arguments.len());
 +        function.buffer_length_parameter_ids = vec![None; ir_function.arguments.len()];
 +        function.argument_parameter_ids = vec![None; ir_function.arguments.len()];
++        function.handle_parameter_ids = vec![None; ir_function.arguments.len()];
++        function.external_texture_parameter_ids = vec![None; ir_function.arguments.len()];
  
          let mut local_invocation_index_var_id = None;
          let mut local_invocation_index_id = None;
@@ -11481,10 +11659,60 @@ index 5fc74350ca..06f72007bf 100644
 +                continue;
 +            }
 +
++            if matches!(
++                ir_module.types[argument.ty].inner,
++                crate::TypeInner::Image {
++                    class: crate::ImageClass::External,
++                    ..
++                }
++            ) {
++                if interface.is_some() {
++                    return Err(Error::FeatureNotImplemented(
++                        "external texture entry-point parameters",
++                    ));
++                }
++                let plane_type_id = self.get_handle_type_id(argument.ty);
++                let mut plane_ids = [0; 3];
++                for plane_id in &mut plane_ids {
++                    let id = self.id_gen.next();
++                    function.parameters.push(FunctionArgument {
++                        instruction: Instruction::function_parameter(plane_type_id, id),
++                        handle_id: id,
++                    });
++                    parameter_type_ids.push(plane_type_id);
++                    *plane_id = id;
++                }
++                let params_type = ir_module
++                    .special_types
++                    .external_texture_params
++                    .ok_or(Error::Validation("external texture parameters type missing"))?;
++                let params_type_id = if let Some(info) =
++                    self.std140_compat_uniform_types.get(&params_type)
++                {
++                    info.type_id
++                } else {
++                    self.get_handle_type_id(params_type)
++                };
++                let params_id = self.id_gen.next();
++                function.parameters.push(FunctionArgument {
++                    instruction: Instruction::function_parameter(params_type_id, params_id),
++                    handle_id: 0,
++                });
++                parameter_type_ids.push(params_type_id);
++                function.argument_parameter_ids[argument_index] = Some(plane_ids[0]);
++                function.handle_parameter_ids[argument_index] = Some(plane_ids[0]);
++                function.external_texture_parameter_ids[argument_index] =
++                    Some(ExternalTextureParameterIds {
++                        plane_ids,
++                        params_id,
++                    });
++                continue;
++            }
++
              let class = spirv::StorageClass::Input;
              let handle_ty = ir_module.types[argument.ty].inner.is_handle();
              let argument_type_id = if handle_ty {
-@@ -1229,24 +1517,61 @@ impl Writer {
+@@ -1229,24 +1571,61 @@ impl Writer {
              if let Some(ref mut iface) = interface {
                  let id = if let Some(ref binding) = argument.binding {
                      let name = argument.name.as_deref();
@@ -11562,7 +11790,7 @@ index 5fc74350ca..06f72007bf 100644
                      }
  
                      id
-@@ -1259,22 +1584,63 @@ impl Writer {
+@@ -1259,22 +1638,63 @@ impl Writer {
                          let type_id = self.get_handle_type_id(member.ty);
                          let name = member.name.as_deref();
                          let binding = member.binding.as_ref().unwrap();
@@ -11638,11 +11866,15 @@ index 5fc74350ca..06f72007bf 100644
                          }
                      }
                      prelude.body.push(Instruction::composite_construct(
-@@ -1310,10 +1676,47 @@ impl Writer {
+@@ -1310,10 +1730,51 @@ impl Writer {
                          0
                      },
                  });
 +                function.argument_parameter_ids[argument_index] = Some(argument_id);
++                function.handle_parameter_ids[argument_index] = function
++                    .parameters
++                    .last()
++                    .map(|parameter| parameter.handle_id);
                  parameter_type_ids.push(argument_type_id);
              };
          }
@@ -11686,7 +11918,7 @@ index 5fc74350ca..06f72007bf 100644
          let return_type_id = match ir_function.result {
              Some(ref result) => {
                  if let Some(ref mut iface) = interface {
-@@ -1476,7 +1879,35 @@ impl Writer {
+@@ -1476,7 +1937,35 @@ impl Writer {
                  }
                  _ => {
                      // Handle globals are pre-emitted and should be loaded automatically.
@@ -11723,7 +11955,7 @@ index 5fc74350ca..06f72007bf 100644
                          let var_type_id = self.get_handle_type_id(var.ty);
                          let id = self.id_gen.next();
                          prelude
-@@ -1740,6 +2171,7 @@ impl Writer {
+@@ -1740,6 +2229,7 @@ impl Writer {
                  mesh_info: entry_point.mesh_info.clone(),
                  workgroup_size: entry_point.workgroup_size,
              }),
@@ -11731,7 +11963,7 @@ index 5fc74350ca..06f72007bf 100644
              debug_info,
          )?;
  
-@@ -1774,7 +2206,25 @@ impl Writer {
+@@ -1774,7 +2264,25 @@ impl Writer {
                              )?,
                          }
                      }
@@ -11758,7 +11990,7 @@ index 5fc74350ca..06f72007bf 100644
                  }
                  if let Some(ref result) = entry_point.function.result {
                      if contains_builtin(
-@@ -1921,7 +2371,9 @@ impl Writer {
+@@ -1921,7 +2429,9 @@ impl Writer {
                          self.request_image_format_capabilities(format.into())?;
                          false
                      }
@@ -11769,7 +12001,7 @@ index 5fc74350ca..06f72007bf 100644
                  };
  
                  match dim {
-@@ -2130,6 +2582,22 @@ impl Writer {
+@@ -2130,6 +2640,22 @@ impl Writer {
                          }
                      }
                  }
@@ -11792,7 +12024,7 @@ index 5fc74350ca..06f72007bf 100644
                  crate::TypeInner::Struct {
                      ref members,
                      span: _,
-@@ -3139,6 +3607,9 @@ impl Writer {
+@@ -3139,6 +3665,9 @@ impl Writer {
                      Bi::WorkGroupId => BuiltIn::WorkgroupId,
                      Bi::WorkGroupSize => BuiltIn::WorkgroupSize,
                      Bi::NumWorkGroups => BuiltIn::NumWorkgroups,
@@ -11802,7 +12034,7 @@ index 5fc74350ca..06f72007bf 100644
                      // Subgroup
                      Bi::NumSubgroups => {
                          self.require_any(
-@@ -3355,9 +3826,26 @@ impl Writer {
+@@ -3355,9 +3884,26 @@ impl Writer {
          let init_word = global_variable
              .init
              .map(|constant| self.constant_ids[constant]);
@@ -11832,7 +12064,7 @@ index 5fc74350ca..06f72007bf 100644
  
          // generate the wrapping structure if needed
          let pointer_type_id = if global_needs_wrapper(ir_module, global_variable) {
-@@ -3449,6 +3937,75 @@ impl Writer {
+@@ -3449,6 +3995,75 @@ impl Writer {
          Ok(id)
      }
  
@@ -11908,7 +12140,7 @@ index 5fc74350ca..06f72007bf 100644
      /// Write the necessary decorations for a struct member.
      ///
      /// Emit decorations for the `index`'th member of the struct type
-@@ -3626,7 +4183,14 @@ impl Writer {
+@@ -3626,7 +4241,14 @@ impl Writer {
          }
  
          // write all types
@@ -11924,7 +12156,7 @@ index 5fc74350ca..06f72007bf 100644
              self.write_type_declaration_arena(ir_module, handle)?;
          }
  
-@@ -3635,6 +4199,21 @@ impl Writer {
+@@ -3635,6 +4257,21 @@ impl Writer {
              if var.space == crate::AddressSpace::Uniform {
                  self.write_std140_compat_type_declaration(ir_module, var.ty)?;
              }
@@ -11946,7 +12178,7 @@ index 5fc74350ca..06f72007bf 100644
          }
  
          // write all const-expressions as constants
-@@ -3666,7 +4245,22 @@ impl Writer {
+@@ -3666,7 +4303,22 @@ impl Writer {
                  }
                  _ => {
                      let id = self.write_global_variable(ir_module, var)?;
@@ -11970,7 +12202,7 @@ index 5fc74350ca..06f72007bf 100644
                  }
              };
              self.global_variables.insert(handle, gvar);
-@@ -3698,7 +4292,19 @@ impl Writer {
+@@ -3698,7 +4350,19 @@ impl Writer {
                      continue;
                  }
              }
@@ -11991,7 +12223,7 @@ index 5fc74350ca..06f72007bf 100644
              self.lookup_function.insert(handle, id);
          }
  
-@@ -3767,6 +4373,117 @@ impl Writer {
+@@ -3767,6 +4431,117 @@ impl Writer {
      ) -> Result<(), Error> {
          self.reset();
  
@@ -12109,7 +12341,7 @@ index 5fc74350ca..06f72007bf 100644
          // Try to find the entry point and corresponding index
          let ep_index = match pipeline_options {
              Some(po) => {
-@@ -3846,3 +4563,125 @@ fn test_write_physical_layout() {
+@@ -3846,3 +4621,134 @@ fn test_write_physical_layout() {
      writer.write_physical_layout();
      assert_eq!(writer.physical_layout.bound, 3);
  }
@@ -12174,8 +12406,17 @@ index 5fc74350ca..06f72007bf 100644
 +    let module = crate::front::wgsl::parse_str(
 +        "@group(0) @binding(0) var source: texture_external;
 +         @group(0) @binding(4) var source_sampler: sampler;
++         fn sample_external(input: texture_external) -> vec4f {
++             let sampled = textureSampleBaseClampToEdge(input, source_sampler, vec2f(0.5, 0.5));
++             let loaded = textureLoad(input, vec2u(1u, 1u));
++             let dimensions = textureDimensions(input);
++             return sampled + loaded + vec4f(vec2f(dimensions), 0.0, 0.0);
++         }
++         fn forward_external(input: texture_external) -> vec4f {
++             return sample_external(input);
++         }
 +         @fragment fn main() -> @location(0) vec4f {
-+             return textureSampleBaseClampToEdge(source, source_sampler, vec2f(0.5, 0.5));
++             return forward_external(source);
 +         }",
 +    )
 +    .unwrap();

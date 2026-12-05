@@ -382,3 +382,12 @@ for image-sampling expressions. `cargo check -p naga --features spv-out` and
 the Naga integration suite (201/201) pass. The CTS shader-execution run remains
 active without a final result, and runtime pixel sampling still needs
 validation because the available Deno CTS adapter skips `VideoFrames` tests.
+
+The SPIR-V external-texture lowering now also expands function parameters and
+call arguments into three plane handles plus the conversion-parameter struct.
+Regression coverage passes an external texture through two nested helper calls
+and exercises `textureSampleBaseClampToEdge`, `textureLoad`, and
+`textureDimensions`; the generated SPIR-V parses and validates. The complete
+Naga library suite passes 191/191 and the integration suite passes 201/201 with
+SPIRV-Tools on `PATH`. Runtime video-pixel validation and complete WebGPU/WGSL
+conformance remain outstanding.
