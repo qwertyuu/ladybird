@@ -638,3 +638,15 @@ array members) from immediate data. Naga correctly rejects the declaration; all
 The scenario remains excluded in `cts_runner/fail.lst`, with its rationale
 updated, and a dedicated Naga regression test now checks the required rejection.
 See the [WGSL immediate data type rule](https://gpuweb.github.io/gpuweb/wgsl/#var-declarations).
+
+WGSL type-size limit correction (December 5, 2026): the earlier 1 GiB Naga cap
+rejected the CTS-valid `@size(2147483647)` struct member. Naga now supports
+layouts up to 2 GiB, the rounded size required for that case, while still
+rejecting larger types before u32 layout arithmetic can overflow. The Naga
+maximum-size tests now exercise the 2 GiB boundary. CTS
+`webgpu:shader,validation,shader_io,size:*` passes 36/36 on Vulkan, including
+the large-size case. `cargo test -p naga -- --skip
+snapshots::convert_snapshots_spv` passes 191 library tests, 202 integration
+tests, and 6 doctests (24 ignored); the skipped SPIR-V snapshot test requires
+the unavailable `spirv-as` executable. The parser nesting stress tests use an
+8 MiB worker stack so they complete on the Windows test runner.
