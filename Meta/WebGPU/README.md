@@ -602,3 +602,9 @@ API operation CTS cross-backend follow-up (December 5, 2026): all 41 curated
 cases, matching Vulkan. This includes copy operations, compute and render
 passes, drawing, blend behavior, compilation info, and vertex buffer
 correctness. Backend-unsupported and adapter-capability cases are skipped.
+
+Shader execution CTS cross-backend follow-up (December 5, 2026): all 35
+curated `webgpu:shader,execution,*` selectors also completed on DX12 with zero
+failed cases, matching Vulkan. For the exercised texture sampling selector,
+126/144 cases pass and 18 are skipped; boolean conversion passes 64/80 and
+skips 16. f16 and subgroup cases depend on adapter features and remain skipped.
