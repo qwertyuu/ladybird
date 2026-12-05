@@ -25,10 +25,10 @@ index 2426827ef4..890ea39b14 100644
  env_logger = { version = "0.11", git = "https://github.com/rust-cli/env_logger.git", rev = "d550741" }
  libtest-mimic = { version = "0.8", git = "https://github.com/cwfitzgerald/libtest-mimic.git", rev = "9979b3c" }
 diff --git a/cts_runner/fail.lst b/cts_runner/fail.lst
-index 112eba6a5a..86761386e6 100644
+index 112eba6a5a..5741c42d27 100644
 --- a/cts_runner/fail.lst
 +++ b/cts_runner/fail.lst
-@@ -12,171 +12,10 @@
+@@ -12,171 +12,9 @@
  // The `cts_runner` integration test `lst_files_are_sorted` verifies that test selectors
  // appear in this file in order -- including ones in comments.
  
@@ -83,7 +83,6 @@ index 112eba6a5a..86761386e6 100644
 -webgpu:api,validation,render_pipeline,vertex_state:max_vertex_buffer_limit:* // 0%, empty vertex buffers not counted toward limit
 +webgpu:api,validation,capability_checks,limits,maxColorAttachmentBytesPerSample:* // CTS uses 4x samples for rgba32uint attachments, which WebGPU does not guarantee.
 +webgpu:api,validation,encoding,programmable,pipeline_immediate:required_slots_set:scenario="dynamic_indexing";* // CTS uses array<u32> in var<immediate>; WGSL immediate data excludes arrays.
-+webgpu:api,validation,render_pipeline,misc:external_texture:* // SPIR-V backend lacks external texture lowering; CTS expects pipeline creation to succeed.
  webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_contained_in_stride:* // fails on metal in CI https://github.com/gfx-rs/wgpu/issues/8312
  webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_offset_alignment:* // fails on metal in CI
 -webgpu:api,validation,resource_usages,texture,in_pass_encoder:subresources_and_binding_types_combination_for_color:* // 92%, https://github.com/gfx-rs/wgpu/issues/3126

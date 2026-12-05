@@ -368,5 +368,6 @@ interpolation, atomic access modes, shader-stage restrictions, and explicit
 emits trailing spaces after attribute lists. An NVIDIA Vulkan CTS run for
 `webgpu:shader,execution,*` is still in progress and has not produced a final
 result; it is not counted as a pass. The two external-texture CTS checks pass,
-but pixel-level external-texture sampling and full WebGPU/WGSL conformance
-remain outstanding.
+so the render-pipeline external-texture selector was removed from `fail.lst`.
+Pixel-level external-texture sampling and full WebGPU/WGSL conformance remain
+outstanding.
