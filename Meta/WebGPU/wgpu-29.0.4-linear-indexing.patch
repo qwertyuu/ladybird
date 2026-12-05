@@ -250,7 +250,7 @@ index 955f1002c4..17507ad79f 100644
  );
  core.registerErrorBuilder(
 diff --git a/cts_runner/test.lst b/cts_runner/test.lst
-index 331532250d..34c86df3ed 100644
+index 331532250d..8e7cce4218 100644
 --- a/cts_runner/test.lst
 +++ b/cts_runner/test.lst
 @@ -50,7 +50,7 @@ webgpu:api,operation,rendering,depth:*
@@ -391,13 +391,11 @@ index 331532250d..34c86df3ed 100644
  webgpu:api,validation,render_pipeline,fragment_state:targets_blend:*
  webgpu:api,validation,render_pipeline,fragment_state:targets_format_filterable:*
  webgpu:api,validation,render_pipeline,fragment_state:targets_format_is_color_format:*
-@@ -264,11 +288,19 @@ fails-if(vulkan) webgpu:api,validation,render_pipeline,misc:external_texture:*
+@@ -264,11 +288,17 @@ fails-if(vulkan) webgpu:api,validation,render_pipeline,misc:external_texture:*
  webgpu:api,validation,render_pipeline,misc:no_attachment:*
  webgpu:api,validation,render_pipeline,misc:pipeline_layout,device_mismatch:*
  webgpu:api,validation,render_pipeline,misc:vertex_state_only:*
 +webgpu:api,validation,render_pipeline,multisample_state:alpha_to_coverage,count:*
-+webgpu:api,validation,render_pipeline,multisample_state:alpha_to_coverage,first_target_required:*
-+webgpu:api,validation,render_pipeline,multisample_state:alpha_to_coverage,fragment_stage_required:*
 +webgpu:api,validation,render_pipeline,multisample_state:alpha_to_coverage,sample_mask:*
 +webgpu:api,validation,render_pipeline,multisample_state:count:*
 +webgpu:api,validation,render_pipeline,overrides:*
@@ -411,7 +409,7 @@ index 331532250d..34c86df3ed 100644
  fails-if(metal) webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_contained_in_stride:*
  fails-if(metal) webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_offset_alignment:*
  webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_shaderLocation_limit:*
-@@ -284,7 +316,7 @@ webgpu:api,validation,resource_usages,texture,in_pass_encoder:replaced_binding:*
+@@ -284,7 +314,7 @@ webgpu:api,validation,resource_usages,texture,in_pass_encoder:replaced_binding:*
  webgpu:api,validation,resource_usages,texture,in_pass_encoder:scope,*
  webgpu:api,validation,resource_usages,texture,in_pass_encoder:shader_stages_and_visibility,*
  webgpu:api,validation,resource_usages,texture,in_pass_encoder:subresources_and_binding_types_combination_for_aspect:*
@@ -420,7 +418,7 @@ index 331532250d..34c86df3ed 100644
  webgpu:api,validation,resource_usages,texture,in_pass_encoder:unused_bindings_in_pipeline:*
  webgpu:api,validation,resource_usages,texture,in_render_common:subresources,color_attachment_and_bind_group:*
  webgpu:api,validation,resource_usages,texture,in_render_common:subresources,color_attachments:*
-@@ -297,6 +329,7 @@ webgpu:api,validation,shader_module,*
+@@ -297,6 +327,7 @@ webgpu:api,validation,shader_module,*
  webgpu:api,validation,texture,bgra8unorm_storage:*
  webgpu:api,validation,texture,destroy:base:*
  webgpu:api,validation,texture,destroy:invalid_texture:*
@@ -428,7 +426,7 @@ index 331532250d..34c86df3ed 100644
  webgpu:api,validation,texture,destroy:twice:*
  webgpu:api,validation,texture,float32_filterable:create_bind_group:*
  webgpu:api,validation,texture,rg11b10ufloat_renderable:*
-@@ -347,118 +380,8 @@ webgpu:shader,execution,shader_io,fragment_builtins:subgroup_invocation_id:*
+@@ -347,118 +378,8 @@ webgpu:shader,execution,shader_io,fragment_builtins:subgroup_invocation_id:*
  webgpu:shader,execution,shader_io,fragment_builtins:subgroup_size:*
  webgpu:shader,execution,statement,compound:*
  
