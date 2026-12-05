@@ -628,3 +628,13 @@ The full run log is retained outside the repository at
 `C:\Users\USER\full-cts-vulkan-20261205.log`.
 The `webgpu:api,operation,onSubmittedWorkDone:*` selector is now included in
 `cts_runner/test.lst` so CI exercises the ordered-promise behavior.
+
+WGSL immediate-array CTS audit (December 5, 2026): the pinned CTS scenario
+`webgpu:api,validation,encoding,programmable,pipeline_immediate:required_slots_set`
+uses `var<immediate> data: array<u32, 4>` for its `dynamic_indexing` case. The
+current WGSL specification explicitly excludes arrays (and structures with
+array members) from immediate data. Naga correctly rejects the declaration; all
+28 subcases in that CTS scenario consequently fail during shader validation.
+The scenario remains excluded in `cts_runner/fail.lst`, with its rationale
+updated, and a dedicated Naga regression test now checks the required rejection.
+See the [WGSL immediate data type rule](https://gpuweb.github.io/gpuweb/wgsl/#var-declarations).

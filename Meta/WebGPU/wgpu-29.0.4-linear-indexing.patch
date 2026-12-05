@@ -33,7 +33,7 @@ index 2426827ef4..890ea39b14 100644
  env_logger = { version = "0.11", git = "https://github.com/rust-cli/env_logger.git", rev = "d550741" }
  libtest-mimic = { version = "0.8", git = "https://github.com/cwfitzgerald/libtest-mimic.git", rev = "9979b3c" }
 diff --git a/cts_runner/fail.lst b/cts_runner/fail.lst
-index 112eba6a5a..5741c42d27 100644
+index 112eba6a5a..048e92b65a 100644
 --- a/cts_runner/fail.lst
 +++ b/cts_runner/fail.lst
 @@ -12,171 +12,9 @@
@@ -90,7 +90,7 @@ index 112eba6a5a..5741c42d27 100644
 -webgpu:api,validation,render_pipeline,vertex_state:max_vertex_attribute_limit:* // 0%, empty vertex buffers not counted, GPUInternalError no message
 -webgpu:api,validation,render_pipeline,vertex_state:max_vertex_buffer_limit:* // 0%, empty vertex buffers not counted toward limit
 +webgpu:api,validation,capability_checks,limits,maxColorAttachmentBytesPerSample:* // CTS uses 4x samples for rgba32uint attachments, which WebGPU does not guarantee.
-+webgpu:api,validation,encoding,programmable,pipeline_immediate:required_slots_set:scenario="dynamic_indexing";* // CTS uses array<u32> in var<immediate>; WGSL immediate data excludes arrays.
++webgpu:api,validation,encoding,programmable,pipeline_immediate:required_slots_set:scenario="dynamic_indexing";* // CTS scenario declares prohibited array<u32> var<immediate>; WGSL excludes arrays from immediate data.
  webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_contained_in_stride:* // fails on metal in CI https://github.com/gfx-rs/wgpu/issues/8312
  webgpu:api,validation,render_pipeline,vertex_state:vertex_attribute_offset_alignment:* // fails on metal in CI
 -webgpu:api,validation,resource_usages,texture,in_pass_encoder:subresources_and_binding_types_combination_for_color:* // 92%, https://github.com/gfx-rs/wgpu/issues/3126
@@ -25919,7 +25919,7 @@ index 8b4852a081..29f2a14afb 100644
          workgroup_size_overrides: None,
          function: ir::Function::default(),
 diff --git a/naga/tests/naga/wgsl_errors.rs b/naga/tests/naga/wgsl_errors.rs
-index d0ffd36db2..8a529577ce 100644
+index d0ffd36db2..bcf7e9f0d8 100644
 --- a/naga/tests/naga/wgsl_errors.rs
 +++ b/naga/tests/naga/wgsl_errors.rs
 @@ -593,11 +593,11 @@ fn struct_member_size_too_low() {
@@ -25949,20 +25949,30 @@ index d0ffd36db2..8a529577ce 100644
          Err(naga::valid::ValidationError::Function {
              source: naga::valid::FunctionError::Expression {
                  source: naga::valid::ExpressionError::MissingCapabilities(Capabilities::SHADER_FLOAT16_IN_FLOAT32),
-@@ -1398,18 +1398,64 @@ fn float16_in_immediate() {
+@@ -1398,18 +1398,78 @@ fn float16_in_immediate() {
          "enable f16; var<immediate> input: mat4x4<f16>;",
          "enable f16; struct S { a: f16 }; var<immediate> input: S;",
          "enable f16; struct S1 { a: f16 }; struct S2 { a : S1 } var<immediate> input: S2;":
--        Err(naga::valid::ValidationError::GlobalVariable {
--            source: naga::valid::GlobalVariableError::InvalidImmediateType(
++        Ok(_),
++        naga::valid::Capabilities::SHADER_FLOAT16 | naga::valid::Capabilities::IMMEDIATES
++    }
++}
++
++#[test]
++fn array_in_immediate_is_invalid() {
++    check_validation! {
++        "var<immediate> input: array<u32, 4>;":
+         Err(naga::valid::ValidationError::GlobalVariable {
+             source: naga::valid::GlobalVariableError::InvalidImmediateType(
 -                naga::valid::ImmediateError::InvalidScalar(
 -                    naga::Scalar::F16
 -                )
--            ),
--            ..
--        }),
-+        Ok(_),
-         naga::valid::Capabilities::SHADER_FLOAT16 | naga::valid::Capabilities::IMMEDIATES
++                naga::valid::ImmediateError::Array
+             ),
+             ..
+         }),
+-        naga::valid::Capabilities::SHADER_FLOAT16 | naga::valid::Capabilities::IMMEDIATES
++        naga::valid::Capabilities::IMMEDIATES
      }
  }
  
@@ -26022,7 +26032,7 @@ index d0ffd36db2..8a529577ce 100644
  #[test]
  fn float16_in_atomic() {
      check_validation! {
-@@ -1715,61 +1761,29 @@ fn invalid_functions() {
+@@ -1715,61 +1775,29 @@ fn invalid_functions() {
          if function_name == "unacceptable_unsized" && argument_name == "arg"
      }
  
@@ -26091,7 +26101,7 @@ index d0ffd36db2..8a529577ce 100644
      }
  
      check_validation! {
-@@ -1792,22 +1806,17 @@ fn invalid_functions() {
+@@ -1792,22 +1820,17 @@ fn invalid_functions() {
          if function_name == "return_pointer"
      }
  
@@ -26119,7 +26129,7 @@ index d0ffd36db2..8a529577ce 100644
  }
  
  #[test]
-@@ -2671,7 +2680,7 @@ fn host_shareable_types() {
+@@ -2671,7 +2694,7 @@ fn host_shareable_types() {
      for ty in types.split_whitespace() {
          check_one_validation! {
              &format!("struct AStruct {{ member: array<atomic<u32>, 8> }};
@@ -26128,7 +26138,7 @@ index d0ffd36db2..8a529577ce 100644
              Ok(_module)
          }
      }
-@@ -2761,23 +2770,13 @@ fn break_if_bad_condition() {
+@@ -2761,23 +2784,13 @@ fn break_if_bad_condition() {
  
  #[test]
  fn swizzle_assignment() {
@@ -26153,7 +26163,7 @@ index d0ffd36db2..8a529577ce 100644
      );
  }
  
-@@ -3939,15 +3938,19 @@ fn too_many_arguments_2() {
+@@ -3939,15 +3952,19 @@ fn too_many_arguments_2() {
    │                    ^^^^^^^^              ^^ argument #2 has type `i32`
    │
    = note: `distance` accepts the following types for argument #2:
@@ -26173,7 +26183,7 @@ index d0ffd36db2..8a529577ce 100644
    = note: allowed type: vec4<f32>
    = note: allowed type: vec4<f16>
    = note: allowed type: vec4<f64>
-@@ -4363,29 +4366,8 @@ fn invalid_clip_distances() {
+@@ -4363,29 +4380,8 @@ fn invalid_clip_distances() {
  }
  
  #[test]
