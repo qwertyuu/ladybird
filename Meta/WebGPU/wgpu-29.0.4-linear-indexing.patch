@@ -9925,7 +9925,7 @@ index df115a83fd..6f598e98ad 100644
      /// Operations which have been wrapped in a helper function. The value is
      /// the ID of the function, which should be called instead of emitting code
 diff --git a/naga/src/back/spv/writer.rs b/naga/src/back/spv/writer.rs
-index 5fc74350ca..e4d5c256f9 100644
+index 5fc74350ca..f3c0d4595b 100644
 --- a/naga/src/back/spv/writer.rs
 +++ b/naga/src/back/spv/writer.rs
 @@ -99,6 +99,7 @@ impl Writer {
@@ -9952,7 +9952,84 @@ index 5fc74350ca..e4d5c256f9 100644
              | crate::TypeInner::BindingArray { .. } => return None,
          })
      }
-@@ -1186,12 +1189,153 @@ impl Writer {
+@@ -792,21 +795,62 @@ impl Writer {
+             composite_one_id,
+             rhs_id,
+         ));
+-        let op = match (op, scalar.kind) {
+-            (crate::BinaryOperator::Divide, crate::ScalarKind::Sint) => spirv::Op::SDiv,
+-            (crate::BinaryOperator::Divide, crate::ScalarKind::Uint) => spirv::Op::UDiv,
+-            (crate::BinaryOperator::Modulo, crate::ScalarKind::Sint) => spirv::Op::SRem,
+-            (crate::BinaryOperator::Modulo, crate::ScalarKind::Uint) => spirv::Op::UMod,
+-            _ => unreachable!(),
+-        };
+         let return_id = self.id_gen.next();
+-        block.body.push(Instruction::binary(
+-            op,
+-            return_type_id,
+-            return_id,
+-            lhs_id,
+-            divisor_id,
+-        ));
++        match (op, scalar.kind) {
++            (crate::BinaryOperator::Divide, crate::ScalarKind::Sint) => {
++                block.body.push(Instruction::binary(
++                    spirv::Op::SDiv,
++                    return_type_id,
++                    return_id,
++                    lhs_id,
++                    divisor_id,
++                ));
++            }
++            (crate::BinaryOperator::Divide, crate::ScalarKind::Uint)
++            | (crate::BinaryOperator::Modulo, crate::ScalarKind::Uint) => {
++                block.body.push(Instruction::binary(
++                    if op == crate::BinaryOperator::Divide {
++                        spirv::Op::UDiv
++                    } else {
++                        spirv::Op::UMod
++                    },
++                    return_type_id,
++                    return_id,
++                    lhs_id,
++                    divisor_id,
++                ));
++            }
++            (crate::BinaryOperator::Modulo, crate::ScalarKind::Sint) => {
++                // Spell signed remainder as a - trunc(a / b) * b. This is
++                // equivalent to WGSL's signed remainder semantics and avoids
++                // relying on OpSRem, which some Vulkan drivers execute as an
++                // unsigned remainder for negative operands.
++                let quotient_id = self.id_gen.next();
++                block.body.push(Instruction::binary(
++                    spirv::Op::SDiv,
++                    return_type_id,
++                    quotient_id,
++                    lhs_id,
++                    divisor_id,
++                ));
++                let product_id = self.id_gen.next();
++                block.body.push(Instruction::binary(
++                    spirv::Op::IMul,
++                    return_type_id,
++                    product_id,
++                    quotient_id,
++                    divisor_id,
++                ));
++                block.body.push(Instruction::binary(
++                    spirv::Op::ISub,
++                    return_type_id,
++                    return_id,
++                    lhs_id,
++                    product_id,
++                ));
++            }
++            _ => unreachable!(),
++        }
+ 
+         function.consume(block, Instruction::return_value(return_id));
+         function.to_words(&mut self.logical_layout.function_definitions);
+@@ -1186,12 +1230,153 @@ impl Writer {
          Ok(())
      }
  
@@ -10106,7 +10183,7 @@ index 5fc74350ca..e4d5c256f9 100644
          debug_info: &Option<DebugInfoInner>,
      ) -> Result<Word, Error> {
          self.write_wrapped_functions(ir_function, info, ir_module)?;
-@@ -1213,11 +1357,87 @@ impl Writer {
+@@ -1213,11 +1398,87 @@ impl Writer {
          };
  
          let mut parameter_type_ids = Vec::with_capacity(ir_function.arguments.len());
@@ -10195,7 +10272,7 @@ index 5fc74350ca..e4d5c256f9 100644
              let class = spirv::StorageClass::Input;
              let handle_ty = ir_module.types[argument.ty].inner.is_handle();
              let argument_type_id = if handle_ty {
-@@ -1229,24 +1449,61 @@ impl Writer {
+@@ -1229,24 +1490,61 @@ impl Writer {
              if let Some(ref mut iface) = interface {
                  let id = if let Some(ref binding) = argument.binding {
                      let name = argument.name.as_deref();
@@ -10273,7 +10350,7 @@ index 5fc74350ca..e4d5c256f9 100644
                      }
  
                      id
-@@ -1259,22 +1516,63 @@ impl Writer {
+@@ -1259,22 +1557,63 @@ impl Writer {
                          let type_id = self.get_handle_type_id(member.ty);
                          let name = member.name.as_deref();
                          let binding = member.binding.as_ref().unwrap();
@@ -10349,7 +10426,7 @@ index 5fc74350ca..e4d5c256f9 100644
                          }
                      }
                      prelude.body.push(Instruction::composite_construct(
-@@ -1310,10 +1608,47 @@ impl Writer {
+@@ -1310,10 +1649,47 @@ impl Writer {
                          0
                      },
                  });
@@ -10397,7 +10474,7 @@ index 5fc74350ca..e4d5c256f9 100644
          let return_type_id = match ir_function.result {
              Some(ref result) => {
                  if let Some(ref mut iface) = interface {
-@@ -1740,6 +2075,7 @@ impl Writer {
+@@ -1740,6 +2116,7 @@ impl Writer {
                  mesh_info: entry_point.mesh_info.clone(),
                  workgroup_size: entry_point.workgroup_size,
              }),
@@ -10405,7 +10482,7 @@ index 5fc74350ca..e4d5c256f9 100644
              debug_info,
          )?;
  
-@@ -1774,7 +2110,25 @@ impl Writer {
+@@ -1774,7 +2151,25 @@ impl Writer {
                              )?,
                          }
                      }
@@ -10432,7 +10509,7 @@ index 5fc74350ca..e4d5c256f9 100644
                  }
                  if let Some(ref result) = entry_point.function.result {
                      if contains_builtin(
-@@ -1921,7 +2275,9 @@ impl Writer {
+@@ -1921,7 +2316,9 @@ impl Writer {
                          self.request_image_format_capabilities(format.into())?;
                          false
                      }
@@ -10443,7 +10520,7 @@ index 5fc74350ca..e4d5c256f9 100644
                  };
  
                  match dim {
-@@ -2130,6 +2486,22 @@ impl Writer {
+@@ -2130,6 +2527,22 @@ impl Writer {
                          }
                      }
                  }
@@ -10466,7 +10543,7 @@ index 5fc74350ca..e4d5c256f9 100644
                  crate::TypeInner::Struct {
                      ref members,
                      span: _,
-@@ -3139,6 +3511,9 @@ impl Writer {
+@@ -3139,6 +3552,9 @@ impl Writer {
                      Bi::WorkGroupId => BuiltIn::WorkgroupId,
                      Bi::WorkGroupSize => BuiltIn::WorkgroupSize,
                      Bi::NumWorkGroups => BuiltIn::NumWorkgroups,
@@ -10476,7 +10553,7 @@ index 5fc74350ca..e4d5c256f9 100644
                      // Subgroup
                      Bi::NumSubgroups => {
                          self.require_any(
-@@ -3355,9 +3730,26 @@ impl Writer {
+@@ -3355,9 +3771,26 @@ impl Writer {
          let init_word = global_variable
              .init
              .map(|constant| self.constant_ids[constant]);
@@ -10506,7 +10583,7 @@ index 5fc74350ca..e4d5c256f9 100644
  
          // generate the wrapping structure if needed
          let pointer_type_id = if global_needs_wrapper(ir_module, global_variable) {
-@@ -3626,7 +4018,14 @@ impl Writer {
+@@ -3626,7 +4059,14 @@ impl Writer {
          }
  
          // write all types
@@ -10522,7 +10599,7 @@ index 5fc74350ca..e4d5c256f9 100644
              self.write_type_declaration_arena(ir_module, handle)?;
          }
  
-@@ -3698,7 +4097,19 @@ impl Writer {
+@@ -3698,7 +4138,19 @@ impl Writer {
                      continue;
                  }
              }
@@ -10543,7 +10620,7 @@ index 5fc74350ca..e4d5c256f9 100644
              self.lookup_function.insert(handle, id);
          }
  
-@@ -3767,6 +4178,117 @@ impl Writer {
+@@ -3767,6 +4219,117 @@ impl Writer {
      ) -> Result<(), Error> {
          self.reset();
  
@@ -10661,7 +10738,7 @@ index 5fc74350ca..e4d5c256f9 100644
          // Try to find the entry point and corresponding index
          let ep_index = match pipeline_options {
              Some(po) => {
-@@ -3846,3 +4368,58 @@ fn test_write_physical_layout() {
+@@ -3846,3 +4409,58 @@ fn test_write_physical_layout() {
      writer.write_physical_layout();
      assert_eq!(writer.physical_layout.bound, 3);
  }
