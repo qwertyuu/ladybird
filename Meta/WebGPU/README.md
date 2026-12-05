@@ -542,3 +542,16 @@ group (36/36) on both Vulkan and DX12, and the full validation rerun has zero
 failures. References:
 [WGSL limits](https://www.w3.org/TR/WGSL/#limits),
 [WGSL `@size`](https://www.w3.org/TR/WGSL/#size-attribute).
+
+API validation CTS follow-up (December 5, 2026): the curated Vulkan
+`webgpu:api,validation,*` sweep ran all 265 selected CTS selectors after
+correcting guaranteed Tier 1 texture-format usages. The previous run had 27
+`createTexture:texture_usage` failures where the guaranteed feature table
+omitted `TRANSIENT_ATTACHMENT` for normalized 8-bit SNORM and 16-bit UNORM/SNORM
+formats. The feature table now includes the usage for those formats, and the
+complete rerun reports zero failed cases across its selector summaries; cases
+for unsupported adapter capabilities are skipped. The focused
+`createTexture:texture_usage:*` group passes 226 cases, skips 104, and has no
+failures. A `wgpu-types` unit test covers the nine Tier 1 formats. References:
+[WebGPU texture usage flags](https://www.w3.org/TR/webgpu/#texture-usage),
+[WebGPU texture format capabilities](https://www.w3.org/TR/webgpu/#texture-format-caps).

@@ -80892,7 +80892,7 @@ index 122d1a474d..97b29a1e67 100644
      ///     max_dynamic_uniform_buffers_per_pipeline_layout: 8,
      ///     max_dynamic_storage_buffers_per_pipeline_layout: 0, // +
 diff --git a/wgpu-types/src/texture/format.rs b/wgpu-types/src/texture/format.rs
-index 2f2219744d..0e7cd18707 100644
+index 2f2219744d..930b047cef 100644
 --- a/wgpu-types/src/texture/format.rs
 +++ b/wgpu-types/src/texture/format.rs
 @@ -949,7 +949,7 @@ impl TextureFormat {
@@ -80904,7 +80904,7 @@ index 2f2219744d..0e7cd18707 100644
          ) = match *self {
              Self::R8Unorm =>              (msaa_resolve, attachment),
              Self::R8Snorm =>              (        none,      basic),
-@@ -1039,6 +1039,43 @@ impl TextureFormat {
+@@ -1039,6 +1039,45 @@ impl TextureFormat {
              Self::Astc { .. } =>          (        none,      basic),
          };
  
@@ -80916,11 +80916,13 @@ index 2f2219744d..0e7cd18707 100644
 +                | Self::Rg16Snorm
 +                | Self::Rgba16Unorm
 +                | Self::Rgba16Snorm => {
-+                    allowed_usages |= TextureUsages::RENDER_ATTACHMENT;
++                    allowed_usages |=
++                        TextureUsages::RENDER_ATTACHMENT | TextureUsages::TRANSIENT;
 +                }
 +                Self::R8Snorm | Self::Rg8Snorm | Self::Rgba8Snorm => {
-+                    allowed_usages |=
-+                        TextureUsages::RENDER_ATTACHMENT | TextureUsages::STORAGE_BINDING;
++                    allowed_usages |= TextureUsages::RENDER_ATTACHMENT
++                        | TextureUsages::STORAGE_BINDING
++                        | TextureUsages::TRANSIENT;
 +                    flags |= msaa_resolve | s_ro_wo;
 +                }
 +                Self::R8Unorm
@@ -80948,6 +80950,36 @@ index 2f2219744d..0e7cd18707 100644
          // Get whether the format is filterable, taking features into account
          let sample_type1 = self.sample_type(None, Some(device_features));
          let is_filterable = sample_type1 == Some(TextureSampleType::Float { filterable: true });
+@@ -2657,6 +2696,29 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn texture_formats_tier1_render_attachments_allow_transient_usage() {
++        let formats = [
++            TextureFormat::R16Unorm,
++            TextureFormat::R16Snorm,
++            TextureFormat::Rg16Unorm,
++            TextureFormat::Rg16Snorm,
++            TextureFormat::Rgba16Unorm,
++            TextureFormat::Rgba16Snorm,
++            TextureFormat::R8Snorm,
++            TextureFormat::Rg8Snorm,
++            TextureFormat::Rgba8Snorm,
++        ];
++
++        for format in formats {
++            let usages = format
++                .guaranteed_format_features(Features::TEXTURE_FORMATS_TIER1)
++                .allowed_usages;
++            assert!(usages.contains(TextureUsages::RENDER_ATTACHMENT), "{format:?}");
++            assert!(usages.contains(TextureUsages::TRANSIENT), "{format:?}");
++        }
++    }
++
+     /// test if `TextureFormat::has_color_aspect` is behaving correctly
+     #[test]
+     fn has_color_aspect() {
 diff --git a/wgpu-types/src/vertex.rs b/wgpu-types/src/vertex.rs
 index 4a3bc405c8..925471c2b4 100644
 --- a/wgpu-types/src/vertex.rs
