@@ -566,3 +566,12 @@ skipped. In particular, `command_buffer,image_copy:offsets_and_sizes` passes
 2; and vertex offset/stride correctness passes 82/82 across its two selectors.
 This operation sweep complements the API validation CTS sweep above; neither
 covers the complete WebGPU CTS.
+
+Shader execution CTS follow-up (December 5, 2026): all 35 curated
+`webgpu:shader,execution,*` selectors completed on Vulkan with zero failed
+cases. The sweep exercises `atan2`, `dot`, texture sampling, workgroup uniform
+loads, boolean conversion, control flow, vertex robust access, and fragment
+built-ins. Unsupported f16, subgroup, and backend-specific cases are skipped;
+for example, the available `textureSample` selector passes 126/144 and skips
+18, while `bool_conversion` passes 64/80 and skips 16. This is partial curated
+execution coverage, not the full WGSL execution CTS.
