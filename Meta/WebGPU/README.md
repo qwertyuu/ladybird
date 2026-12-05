@@ -468,3 +468,17 @@ the full Vulkan `shader_io,*` partition now gives 443 passed, 594 skipped, and
 WGSL permits either the full raster coverage mask or just the current sample
 bit for that input, so those tests do not establish a spec violation. Full
 WebGPU/WGSL conformance remains outstanding.
+
+Texture-store CTS follow-up (December 5, 2026): `textureDimensions` passes
+157/196 and `textureLoad` passes 1,284/1,611 on Vulkan, with no failures.
+The `textureStore:texel_formats` cases show 20 failures for `rgb10a2unorm` on
+both Vulkan and DX12. The tested value `0.5` scales to 511.5 for a 10-bit
+UNORM channel; the backend stores 511, while the CTS insists on 512. Vulkan
+defines conversion as either of the two closest integer codes (nearest is a
+recommendation), and WGSL defines the inverse transfer as clamping without
+specifying tie direction. This is a CTS expectation mismatch, not evidence of
+a WebGPU violation. The affected parameter selector is annotated
+`fails-if(dx12,vulkan)` in the curated CTS list. References:
+[WGSL texel formats](https://www.w3.org/TR/2026/CRD-WGSL-20261128/),
+[Vulkan fixed-point conversion](https://docs.vulkan.org/spec/latest/chapters/fundamentals.html).
+Full WebGPU/WGSL conformance remains outstanding.

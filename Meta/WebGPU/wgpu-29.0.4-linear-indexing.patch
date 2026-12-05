@@ -257,7 +257,7 @@ index 955f1002c4..17507ad79f 100644
  );
  core.registerErrorBuilder(
 diff --git a/cts_runner/test.lst b/cts_runner/test.lst
-index 331532250d..4aa9ebd650 100644
+index 331532250d..55b6ee623a 100644
 --- a/cts_runner/test.lst
 +++ b/cts_runner/test.lst
 @@ -50,7 +50,7 @@ webgpu:api,operation,rendering,depth:*
@@ -440,7 +440,16 @@ index 331532250d..4aa9ebd650 100644
  webgpu:api,validation,texture,destroy:twice:*
  webgpu:api,validation,texture,float32_filterable:create_bind_group:*
  webgpu:api,validation,texture,rg11b10ufloat_renderable:*
-@@ -339,7 +371,6 @@ fails-if(metal) webgpu:shader,execution,robust_access_vertex:vertex_buffer_acces
+@@ -317,6 +349,8 @@ webgpu:shader,execution,expression,call,builtin,dot:u32_vec4:*
+ // - Fails with `vec3` & `f16` cases on macOS because of <https://github.com/gfx-rs/wgpu/issues/5262>.
+ webgpu:shader,execution,expression,call,builtin,textureSample:sampled_1d_coords:*
+ webgpu:shader,execution,expression,call,builtin,textureSampleBaseClampToEdge:2d_coords:stage="c";textureType="texture_2d<f32>";*
++// For rgb10a2unorm the CTS requires ties to round upward, but normalized conversion allows either nearest code.
++fails-if(dx12,vulkan) webgpu:shader,execution,expression,call,builtin,textureStore:texel_formats:format="rgb10a2unorm";*
+ // NOTE: This is supposed to be an exhaustive listing underneath
+ // `webgpu:shader,execution,expression,call,builtin,workgroupUniformLoad:*`, so exceptions can be
+ // worked around.
+@@ -339,7 +373,6 @@ fails-if(metal) webgpu:shader,execution,robust_access_vertex:vertex_buffer_acces
  webgpu:shader,execution,shader_io,fragment_builtins:inputs,front_facing:*
  webgpu:shader,execution,shader_io,fragment_builtins:inputs,interStage,centroid:*
  fails-if(vulkan) webgpu:shader,execution,shader_io,fragment_builtins:inputs,interStage:*
@@ -448,7 +457,7 @@ index 331532250d..4aa9ebd650 100644
  webgpu:shader,execution,shader_io,fragment_builtins:inputs,sample_index:*
  fails-if(dx12,vulkan) webgpu:shader,execution,shader_io,fragment_builtins:inputs,sample_mask:*
  webgpu:shader,execution,shader_io,fragment_builtins:primitive_index,*
-@@ -347,118 +378,8 @@ webgpu:shader,execution,shader_io,fragment_builtins:subgroup_invocation_id:*
+@@ -347,118 +380,8 @@ webgpu:shader,execution,shader_io,fragment_builtins:subgroup_invocation_id:*
  webgpu:shader,execution,shader_io,fragment_builtins:subgroup_size:*
  webgpu:shader,execution,statement,compound:*
  
