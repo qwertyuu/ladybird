@@ -79967,7 +79967,7 @@ index 6e27081aac..3a17cafa5c 100644
          Vf::Float64 | Vf::Float64x2 | Vf::Float64x3 | Vf::Float64x4 => unimplemented!(),
      }
 diff --git a/wgpu-hal/src/dx12/adapter.rs b/wgpu-hal/src/dx12/adapter.rs
-index 1e54cec016..21a23cc06c 100644
+index 1e54cec016..8b6a472ae7 100644
 --- a/wgpu-hal/src/dx12/adapter.rs
 +++ b/wgpu-hal/src/dx12/adapter.rs
 @@ -879,6 +879,7 @@ impl super::Adapter {
@@ -79978,6 +79978,19 @@ index 1e54cec016..21a23cc06c 100644
                      // No real limit.
                      max_bindings_per_bind_group: u32::MAX,
                      max_sampled_textures_per_shader_stage,
+@@ -907,9 +908,9 @@ impl super::Adapter {
+                     // 2048
+                     max_vertex_buffer_array_stride: Direct3D12::D3D12_SO_BUFFER_MAX_STRIDE_IN_BYTES,
+                     // 31
+-                    max_inter_stage_shader_variables: Direct3D12::D3D12_VS_OUTPUT_REGISTER_COUNT
+-                        .min(Direct3D12::D3D12_PS_INPUT_REGISTER_COUNT)
+-                        - 1, // - 1 for position
++                    max_inter_stage_shader_variables: (Direct3D12::D3D12_VS_OUTPUT_REGISTER_COUNT
++                        - 1)
++                        .min(Direct3D12::D3D12_PS_INPUT_REGISTER_COUNT - 2), // Position plus a fragment system-value register
+                     max_immediate_size,
+                     max_bind_groups,
+                     max_dynamic_uniform_buffers_per_pipeline_layout,
 diff --git a/wgpu-hal/src/dx12/device.rs b/wgpu-hal/src/dx12/device.rs
 index dcc66c6a87..efccb276b3 100644
 --- a/wgpu-hal/src/dx12/device.rs

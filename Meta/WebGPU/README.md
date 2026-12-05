@@ -430,3 +430,17 @@ passes 82/82 on both backends, including the cases previously skipped when
 Tier 1 was not exposed. The Vulkan `shader,execution,*` CTS run is still
 active without a final result. Full WebGPU/WGSL conformance remains in
 progress.
+
+CTS follow-up (December 5, 2026): fixed the D3D12 inter-stage variable limit to reserve
+both the vertex position output and a fragment system-value input. The limit now follows
+the WebGPU correspondence mapping for D3D12:
+`min(VS_OUTPUT_REGISTER_COUNT - 1, PS_INPUT_REGISTER_COUNT - 2)` (30 on current D3D12
+limits). Reference: https://gpuweb.github.io/gpuweb/correspondence/ . The complete
+`webgpu:api,validation,render_pipeline,*` selector now passes on DX12: 6,055 passed,
+184 skipped, 0 failed (6,239 total); this resolves the two `inter_stage:max_variables_count,input`
+failures from the previous run. That focused inter-stage selector passes 6/6 on both DX12
+and Vulkan. The fragment `primitive_index` execution tests pass 4/4 on both backends.
+The Naga WGSL-to-HLSL snapshot regeneration test passes. A broad Vulkan
+`webgpu:shader,execution,*` run ended in a V8 out-of-memory failure, so it has no conformance
+result and needs to be split into smaller CTS groups. Full WebGPU/WGSL conformance remains
+outstanding.
