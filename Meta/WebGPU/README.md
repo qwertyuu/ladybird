@@ -400,10 +400,9 @@ now exercises both source forms through the JavaScript API, samples a known
 RGBA pixel with `textureSampleBaseClampToEdge` and `textureLoad`, checks
 `textureDimensions`, and passes the external texture and sampler through WGSL
 helper functions. It checks the GPU readback within one 8-bit channel step. All
-five `cts_runner` integration tests pass, including
-this Vulkan test; the separate lower-level wgpu smoke example passes too. The
-pixel integration test also passes with DX12 explicitly selected and Fxc as
-the shader compiler. The official CTS `createBindGroup:external_texture` group
+five `cts_runner` integration tests pass on both Vulkan and DX12 (with Fxc
+selected as the DX12 shader compiler); the separate lower-level wgpu smoke
+example passes too. The official CTS `createBindGroup:external_texture` group
 passes 76/82 cases on both Vulkan and DX12; six skip because
 `texture-formats-tier1` is not exposed. The render-pipeline `external_texture`
 group passes 2/2 on both backends, so its stale `fails-if(vulkan)` annotation
