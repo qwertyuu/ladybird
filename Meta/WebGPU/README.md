@@ -444,3 +444,16 @@ The Naga WGSL-to-HLSL snapshot regeneration test passes. A broad Vulkan
 `webgpu:shader,execution,*` run ended in a V8 out-of-memory failure, so it has no conformance
 result and needs to be split into smaller CTS groups. Full WebGPU/WGSL conformance remains
 outstanding.
+
+WGSL execution follow-up (December 5, 2026): inferred `var` and `let` declarations now
+concretize abstract `frexp`/`modf` result structs when needed, including the exponent field
+to `i32`. The WGSL spec defines abstract `frexp` results and requires concrete types for
+runtime declarations and increment operands (https://www.w3.org/TR/2026/CRD-WGSL-20261021/).
+A Naga regression test verifies the inferred field type and validates the shader; the Naga
+library suite passes 191/191. CTS `statement,*` passes 62/63 with one skipped and no failures
+on both DX12 and Vulkan. CTS `frexp,*` passes 40/72 with 32 skipped for unsupported
+`shader-f16` and no failures on both backends. Partitioning the previously oversized shader
+execution run yields `flow_control,*` 140/140 on Vulkan and `memory_model,*` 66 passed,
+92 skipped, 0 failed. The `shader_io,*` partition currently has 439 passed, 594 skipped, and
+8 failures in multisample interpolation/fragment builtins; those are under investigation.
+Full WebGPU/WGSL conformance remains outstanding.
