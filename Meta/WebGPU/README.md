@@ -588,3 +588,11 @@ curated `webgpu:api,validation,createTexture:*` selector passes on DX12 with
 2,331/3,109 cases, skips 778 unsupported-capability cases, and has zero
 failures. This matches the Vulkan result and verifies the transient-attachment
 format capability correction on both backends.
+
+API validation CTS cross-backend follow-up (December 5, 2026): the complete
+curated `webgpu:api,validation,*` sweep also completed on DX12 across all 265
+selected selectors with zero failed cases. Unsupported adapter capabilities
+are skipped, as on Vulkan. Together with the full WGSL validation and
+`createTexture` selectors, this confirms consistent results across both
+backends for the tested validation coverage; it does not constitute complete
+WebGPU CTS coverage.
