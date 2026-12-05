@@ -11242,7 +11242,7 @@ index df115a83fd..a829e46a73 100644
      /// Operations which have been wrapped in a helper function. The value is
      /// the ID of the function, which should be called instead of emitting code
 diff --git a/naga/src/back/spv/writer.rs b/naga/src/back/spv/writer.rs
-index 5fc74350ca..ddc37b2bd6 100644
+index 5fc74350ca..ca2108c8de 100644
 --- a/naga/src/back/spv/writer.rs
 +++ b/naga/src/back/spv/writer.rs
 @@ -8,7 +8,8 @@ use super::{
@@ -12406,17 +12406,17 @@ index 5fc74350ca..ddc37b2bd6 100644
 +    let module = crate::front::wgsl::parse_str(
 +        "@group(0) @binding(0) var source: texture_external;
 +         @group(0) @binding(4) var source_sampler: sampler;
-+         fn sample_external(input: texture_external) -> vec4f {
-+             let sampled = textureSampleBaseClampToEdge(input, source_sampler, vec2f(0.5, 0.5));
++         fn sample_external(input: texture_external, input_sampler: sampler) -> vec4f {
++             let sampled = textureSampleBaseClampToEdge(input, input_sampler, vec2f(0.5, 0.5));
 +             let loaded = textureLoad(input, vec2u(1u, 1u));
 +             let dimensions = textureDimensions(input);
 +             return sampled + loaded + vec4f(vec2f(dimensions), 0.0, 0.0);
 +         }
-+         fn forward_external(input: texture_external) -> vec4f {
-+             return sample_external(input);
++         fn forward_external(input: texture_external, input_sampler: sampler) -> vec4f {
++             return sample_external(input, input_sampler);
 +         }
 +         @fragment fn main() -> @location(0) vec4f {
-+             return forward_external(source);
++             return forward_external(source, source_sampler);
 +         }",
 +    )
 +    .unwrap();
