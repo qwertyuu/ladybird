@@ -675,3 +675,16 @@ and accounts for each column's full stride. Apply
 `wgpu-29.0.4-linear-indexing.patch`. A dedicated Naga layout test passes, and
 all 916 `expression,binary` f16 CTS selectors pass on DX12 with no skips or
 failures. The patch applies cleanly on top of the existing backport.
+
+WGSL abstract-type HLSL emission correction (December 5, 2026): the fully
+forced DX12 CTS audit exposed abstract floating-point expressions left in Naga
+IR. HLSL output now preserves their WGSL evaluation precision using `double`
+and `int64_t`, and emits abstract literals with matching HLSL suffixes. Naga's
+abstract-type HLSL snapshots now include runtime expressions and a regression
+shader using `frexp`. With the Windows SDK 10.0.22000 DXC directory on `PATH`,
+all 155 selectors across the 11 `expression,binary,af_*` groups pass on DX12
+with zero skips or failures. Naga's complete test command passes 192 library,
+206 integration, and 6 doc tests (24 ignored); SPIR-V snapshot conversion was
+explicitly skipped because `spirv-as` is unavailable. Apply
+`naga-29.0.4-hlsl-abstract-types.patch` after
+`naga-29.0.4-hlsl-f16-layout.patch`.
