@@ -402,11 +402,13 @@ RGBA pixel with `textureSampleBaseClampToEdge` and `textureLoad`, checks
 helper functions. It checks the GPU readback within one 8-bit channel step. All
 five `cts_runner` integration tests pass, including
 this Vulkan test; the separate lower-level wgpu smoke example passes too. The
-official CTS `createBindGroup:external_texture` group passes 76/82 cases; six
-skip because `texture-formats-tier1` is not exposed. The render-pipeline
-`external_texture` group passes 2/2 on Vulkan, so its stale `fails-if(vulkan)`
-annotation was removed and the bind-group selector was added to the curated
-test list. Video-source color conversion remains outstanding. The current
+pixel integration test also passes with DX12 explicitly selected and Fxc as
+the shader compiler. The official CTS `createBindGroup:external_texture` group
+passes 76/82 cases on both Vulkan and DX12; six skip because
+`texture-formats-tier1` is not exposed. The render-pipeline `external_texture`
+group passes 2/2 on both backends, so its stale `fails-if(vulkan)` annotation
+was removed and the bind-group selector was added to the curated test list.
+Video-source color conversion remains outstanding. The current
 cumulative patch includes the wrapper, regression test, CTS list update, and
 applies cleanly in both directions against its target source revision. Full
 WebGPU/WGSL conformance remains in progress.
