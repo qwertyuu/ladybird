@@ -11384,7 +11384,7 @@ index f8408695e7..184b793c04 100644
          }
      }
 diff --git a/naga/src/front/wgsl/lower/mod.rs b/naga/src/front/wgsl/lower/mod.rs
-index e7fb73e875..84057af6b2 100644
+index e7fb73e875..8d92478d2c 100644
 --- a/naga/src/front/wgsl/lower/mod.rs
 +++ b/naga/src/front/wgsl/lower/mod.rs
 @@ -3,15 +3,18 @@ use alloc::{
@@ -12667,7 +12667,7 @@ index e7fb73e875..84057af6b2 100644
                  "atomicLoad" => {
                      let mut args = ctx.prepare_args(arguments, 1, function_span);
                      let (pointer, _scalar) = self.atomic_pointer(args.next()?, ctx)?;
-@@ -4023,6 +4915,29 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4023,6 +4915,33 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              lowered_arguments.push(lowered);
          }
  
@@ -12683,7 +12683,11 @@ index e7fb73e875..84057af6b2 100644
 +                    }
 +                    _ => false,
 +                };
-+                if has_abstract_float {
++                // A runtime expression context can still contain a constant
++                // abstract-float argument. Preserve that overload so the
++                // constant evaluator can produce the abstract result (which
++                // may be outside the range of f32).
++                if has_abstract_float && !ctx.is_const(*argument) {
 +                    *argument = ctx.try_automatic_conversion_for_leaf_scalar(
 +                        *argument,
 +                        ir::Scalar::F32,
@@ -12697,7 +12701,7 @@ index e7fb73e875..84057af6b2 100644
          let fun_overloads = fun.overloads();
          let rule = self.resolve_overloads(span, fun, fun_overloads, &lowered_arguments, ctx)?;
          self.apply_automatic_conversions_for_call(&rule, &mut lowered_arguments, ctx)?;
-@@ -4344,6 +5259,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4344,6 +5263,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          let image;
          let image_span;
          let gather;
@@ -12705,7 +12709,7 @@ index e7fb73e875..84057af6b2 100644
          match fun {
              Texture::Gather => {
                  let image_or_component = args.next()?;
-@@ -4359,6 +5275,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4359,6 +5279,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                          image = lowered_image_or_component;
                          image_span = image_or_component_span;
                          gather = Some(ir::SwizzleComponent::X);
@@ -12713,7 +12717,7 @@ index e7fb73e875..84057af6b2 100644
                      }
                      _ => {
                          (image, image_span) = get_image_and_span(self, &mut args, ctx)?;
-@@ -4367,17 +5284,20 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4367,17 +5288,20 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                              image_or_component_span,
                              span,
                          )?);
@@ -12734,7 +12738,7 @@ index e7fb73e875..84057af6b2 100644
              }
          };
  
-@@ -4387,6 +5307,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4387,6 +5311,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          let clamp_to_edge = matches!(fun, Texture::SampleBaseClampToEdge);
  
          let (class, arrayed) = ctx.image_data(image, image_span)?;
@@ -12744,7 +12748,7 @@ index e7fb73e875..84057af6b2 100644
          let array_index = arrayed
              .then(|| self.expression(args.next()?, ctx))
              .transpose()?;
-@@ -4411,6 +5334,22 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4411,6 +5338,22 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
              }
              Texture::SampleBias => {
                  let bias = self.expression_with_leaf_scalar(args.next()?, ir::Scalar::F32, ctx)?;
@@ -12767,7 +12771,7 @@ index e7fb73e875..84057af6b2 100644
                  level = ir::SampleLevel::Bias(bias);
                  depth_ref = None;
              }
-@@ -4525,7 +5464,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4525,7 +5468,7 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          let mode = if let Sg::BroadcastFirst = mode {
              ir::GatherMode::BroadcastFirst
          } else {
@@ -12776,7 +12780,7 @@ index e7fb73e875..84057af6b2 100644
              match mode {
                  Sg::BroadcastFirst => unreachable!(),
                  Sg::Broadcast => ir::GatherMode::Broadcast(index),
-@@ -4569,6 +5508,16 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4569,6 +5512,16 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          for member in s.members.iter() {
              let ty = self.resolve_ast_type(&member.ty, &mut ctx.as_const())?;
  
@@ -12793,7 +12797,7 @@ index e7fb73e875..84057af6b2 100644
              ctx.layouter.update(ctx.module.to_ctx()).map_err(|err| {
                  let LayoutErrorInner::TooLarge = err.inner else {
                      unreachable!("unexpected layout error: {err:?}");
-@@ -4670,6 +5619,27 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4670,6 +5623,27 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          Ok(handle)
      }
  
@@ -12821,7 +12825,7 @@ index e7fb73e875..84057af6b2 100644
      fn const_u32(
          &mut self,
          expr: Handle<ast::Expression<'source>>,
-@@ -4690,6 +5660,37 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4690,6 +5664,37 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
          Ok((value, span))
      }
  
@@ -12859,7 +12863,7 @@ index e7fb73e875..84057af6b2 100644
      fn array_size(
          &mut self,
          expr: Handle<ast::Expression<'source>>,
-@@ -4796,6 +5797,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4796,6 +5801,9 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
      ) -> Result<'source, Option<ir::Binding>> {
          Ok(match *binding {
              Some(ast::Binding::BuiltIn(b)) => Some(ir::Binding::BuiltIn(b)),
@@ -12869,7 +12873,7 @@ index e7fb73e875..84057af6b2 100644
              Some(ast::Binding::Location {
                  location,
                  interpolation,
-@@ -4816,7 +5820,12 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
+@@ -4816,7 +5824,12 @@ impl<'source, 'temp> Lowerer<'source, 'temp> {
                      blend_src,
                      per_primitive,
                  };
