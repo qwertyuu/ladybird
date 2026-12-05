@@ -509,10 +509,12 @@ Full WebGPU/WGSL conformance remains outstanding.
 Texture-gather-compare CTS follow-up (December 5, 2026): on Vulkan,
 `textureGatherCompare:sampled_2d_coords:*` passes 180/180 and
 `textureGatherCompare:array_2d_coords:*` passes 540/540, with no skipped or
-failed cases. These groups exercise depth comparisons, filtering, address
-modes, offsets, shader stages, and array layers. This is focused texture
-sampling coverage; it does not resolve the outstanding `textureSampleGrad`
-failures or establish full WebGPU/WGSL conformance. Reference:
+failed cases. The cube-array `textureGatherCompare:array_3d_coords:*` group
+also passes 90/90, with no skips or failures. These groups exercise depth
+comparisons, filtering, address modes, offsets, shader stages, and array
+layers. This is focused texture sampling coverage; it does not resolve the
+outstanding `textureSampleGrad` failures or establish full WebGPU/WGSL
+conformance. Reference:
 [WGSL `textureGatherCompare`](https://www.w3.org/TR/WGSL/#texturegathercompare).
 
 The CTS sampled `textureGather` groups pass on Vulkan:
