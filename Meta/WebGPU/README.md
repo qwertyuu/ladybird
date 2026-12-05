@@ -371,3 +371,14 @@ result; it is not counted as a pass. The two external-texture CTS checks pass,
 so the render-pipeline external-texture selector was removed from `fail.lst`.
 Pixel-level external-texture sampling and full WebGPU/WGSL conformance remain
 outstanding.
+
+CTS follow-up (December 5, 2026): the SPIR-V backend now lowers
+`textureSampleBaseClampToEdge` for module-scope external textures. A focused
+Naga regression test confirms that the emitted SPIR-V contains image-sampling
+instructions, that the external texture's plane and parameter bindings are
+expanded, and that the generated module parses and validates. This also adds
+the external-texture parameter conversion wrapper to SPIR-V wrapper discovery
+for image-sampling expressions. `cargo check -p naga --features spv-out` and
+the Naga integration suite (201/201) pass. The CTS shader-execution run remains
+active without a final result, and runtime pixel sampling still needs
+validation because the available Deno CTS adapter skips `VideoFrames` tests.
