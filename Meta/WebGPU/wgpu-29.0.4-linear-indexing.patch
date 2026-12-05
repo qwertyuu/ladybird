@@ -16355,7 +16355,7 @@ index c4b003aced..8a5d0b8c18 100644
      }
  }
 diff --git a/naga/src/front/wgsl/parse/lexer.rs b/naga/src/front/wgsl/parse/lexer.rs
-index e11d1815c5..35542f548b 100644
+index e11d1815c5..b8db8d2e46 100644
 --- a/naga/src/front/wgsl/parse/lexer.rs
 +++ b/naga/src/front/wgsl/parse/lexer.rs
 @@ -301,6 +301,12 @@ fn consume_token(
@@ -16392,7 +16392,32 @@ index e11d1815c5..35542f548b 100644
                  }
                  Some('=') => (Token::AssignmentOperation(cur), chars.as_str()),
                  _ => (Token::Operation(cur), og_chars),
-@@ -777,11 +786,9 @@ fn test_numbers() {
+@@ -654,6 +663,24 @@ impl<'a> Lexer<'a> {
+         }
+     }
+ 
++    /// In an expression context, a `--` token can be the adjacent binary
++    /// subtraction and unary negation operators. The binary parser consumes
++    /// the first character and puts the second back for unary-expression
++    /// parsing.
++    pub(in crate::front::wgsl) fn put_back_second_minus(&mut self, span: Span) {
++        let range = span
++            .to_range()
++            .expect("decrement operator should have a source span");
++        debug_assert_eq!(range.end - range.start, 2);
++        self.tokens.push((
++            (
++                Token::Operation('-'),
++                Span::new((range.start + 1) as u32, range.end as u32),
++            ),
++            self.input,
++        ));
++    }
++
+     pub(in crate::front::wgsl) fn expect_span(&mut self, expected: Token<'a>) -> Result<'a, Span> {
+         let next = self.next();
+         if next.0 == expected {
+@@ -777,11 +804,9 @@ fn test_numbers() {
              Token::Number(Ok(Number::AbstractFloat(43.75))),
              Token::Number(Ok(Number::F32(16.))),
              Token::Number(Ok(Number::AbstractFloat(0.1875))),
@@ -16406,7 +16431,7 @@ index e11d1815c5..35542f548b 100644
          ],
      );
  
-@@ -896,6 +903,16 @@ fn test_numbers() {
+@@ -896,6 +921,16 @@ fn test_numbers() {
              Token::Number(Err(NumberError::NotRepresentable)),
          ],
      );
@@ -16424,7 +16449,7 @@ index e11d1815c5..35542f548b 100644
  
  #[test]
 diff --git a/naga/src/front/wgsl/parse/mod.rs b/naga/src/front/wgsl/parse/mod.rs
-index 7da8f4db14..ac6a373853 100644
+index 7da8f4db14..2e38902a53 100644
 --- a/naga/src/front/wgsl/parse/mod.rs
 +++ b/naga/src/front/wgsl/parse/mod.rs
 @@ -1,4 +1,4 @@
@@ -16493,12 +16518,15 @@ index 7da8f4db14..ac6a373853 100644
      fn parse_binary_op(
          &mut self,
          lexer: &mut Lexer<'a>,
-@@ -92,9 +145,20 @@ impl<'a> ExpressionContext<'a, '_, '_> {
+@@ -92,9 +145,23 @@ impl<'a> ExpressionContext<'a, '_, '_> {
          let start = lexer.start_byte_offset();
          let mut accumulator = parser(lexer, self)?;
          while let Some(op) = classifier(lexer.peek().0) {
-+            let (_, operator_span) = lexer.peek();
++            let (token, operator_span) = lexer.peek();
              let _ = lexer.next();
++            if token == Token::DecrementOperation {
++                lexer.put_back_second_minus(operator_span);
++            }
              let left = accumulator;
              let right = parser(lexer, self)?;
 +            let left_op = Self::unparenthesized_binary_operator(&self.expressions[left]);
@@ -16514,7 +16542,7 @@ index 7da8f4db14..ac6a373853 100644
              accumulator = self.expressions.append(
                  ast::Expression::Binary { op, left, right },
                  lexer.span_from(start),
-@@ -162,6 +226,7 @@ impl<T> ParsedAttribute<T> {
+@@ -162,6 +229,7 @@ impl<T> ParsedAttribute<T> {
  struct BindingParser<'a> {
      location: ParsedAttribute<Handle<ast::Expression<'a>>>,
      built_in: ParsedAttribute<crate::BuiltIn>,
@@ -16522,7 +16550,7 @@ index 7da8f4db14..ac6a373853 100644
      interpolation: ParsedAttribute<crate::Interpolation>,
      sampling: ParsedAttribute<crate::Sampling>,
      invariant: ParsedAttribute<bool>,
-@@ -189,11 +254,27 @@ impl<'a> BindingParser<'a> {
+@@ -189,11 +257,27 @@ impl<'a> BindingParser<'a> {
              "builtin" => {
                  lexer.expect(Token::Paren('('))?;
                  let (raw, span) = lexer.next_ident_with_span()?;
@@ -16555,7 +16583,7 @@ index 7da8f4db14..ac6a373853 100644
                  lexer.expect(Token::Paren(')'))?;
              }
              "interpolate" => {
-@@ -201,7 +282,9 @@ impl<'a> BindingParser<'a> {
+@@ -201,7 +285,9 @@ impl<'a> BindingParser<'a> {
                  let (raw, span) = lexer.next_ident_with_span()?;
                  self.interpolation
                      .set(conv::map_interpolation(raw, span)?, name_span)?;
@@ -16566,7 +16594,7 @@ index 7da8f4db14..ac6a373853 100644
                      let (raw, span) = lexer.next_ident_with_span()?;
                      self.sampling
                          .set(conv::map_sampling(raw, span)?, name_span)?;
-@@ -241,14 +324,24 @@ impl<'a> BindingParser<'a> {
+@@ -241,14 +327,24 @@ impl<'a> BindingParser<'a> {
          match (
              self.location.value,
              self.built_in.value,
@@ -16593,7 +16621,7 @@ index 7da8f4db14..ac6a373853 100644
                  // Before handing over the completed `Module`, we call
                  // `apply_default_interpolation` to ensure that the interpolation and
                  // sampling have been explicitly specified on all vertex shader output and fragment
-@@ -261,15 +354,25 @@ impl<'a> BindingParser<'a> {
+@@ -261,15 +357,25 @@ impl<'a> BindingParser<'a> {
                      per_primitive: per_primitive.is_some(),
                  }))
              }
@@ -16626,7 +16654,7 @@ index 7da8f4db14..ac6a373853 100644
          }
      }
  }
-@@ -295,6 +398,7 @@ impl Options {
+@@ -295,6 +401,7 @@ impl Options {
  pub struct Parser {
      rules: Vec<(Rule, usize)>,
      recursion_depth: u32,
@@ -16634,7 +16662,7 @@ index 7da8f4db14..ac6a373853 100644
  }
  
  impl Parser {
-@@ -302,12 +406,18 @@ impl Parser {
+@@ -302,12 +409,18 @@ impl Parser {
          Parser {
              rules: Vec::new(),
              recursion_depth: 0,
@@ -16653,7 +16681,7 @@ index 7da8f4db14..ac6a373853 100644
      }
  
      fn push_rule_span(&mut self, rule: Rule, lexer: &mut Lexer<'_>) {
-@@ -432,11 +542,13 @@ impl Parser {
+@@ -432,11 +545,13 @@ impl Parser {
          }
  
          let expr = match token {
@@ -16669,7 +16697,7 @@ index 7da8f4db14..ac6a373853 100644
              }
              (Token::Word("true"), _) => ast::Expression::Literal(ast::Literal::Bool(true)),
              (Token::Word("false"), _) => ast::Expression::Literal(ast::Literal::Bool(false)),
-@@ -507,7 +619,7 @@ impl Parser {
+@@ -507,7 +622,7 @@ impl Parser {
                  return Err(Box::new(Error::Unexpected(
                      other.1,
                      ExpectedToken::PrimaryExpression,
@@ -16678,7 +16706,7 @@ index 7da8f4db14..ac6a373853 100644
              }
          };
  
-@@ -655,15 +767,20 @@ impl Parser {
+@@ -655,15 +770,20 @@ impl Parser {
                      this.component_or_swizzle_specifier(span, lexer, ctx, expr)?
                  }
                  (Token::Word(word), span) => {
@@ -16707,7 +16735,16 @@ index 7da8f4db14..ac6a373853 100644
                  }
                  (_, span) => {
                      return Err(Box::new(Error::Unexpected(span, expected_token)));
-@@ -1036,13 +1153,24 @@ impl Parser {
+@@ -751,7 +871,7 @@ impl Parser {
+                                     lexer,
+                                     |token| match token {
+                                         Token::Operation('+') => Some(crate::BinaryOperator::Add),
+-                                        Token::Operation('-') => {
++                                        Token::Operation('-') | Token::DecrementOperation => {
+                                             Some(crate::BinaryOperator::Subtract)
+                                         }
+                                         _ => None,
+@@ -1036,13 +1156,24 @@ impl Parser {
                  block.stmts.push(ast::Statement {
                      kind: ast::StatementKind::Phony(expr),
                      span,
@@ -16732,7 +16769,7 @@ index 7da8f4db14..ac6a373853 100644
          let (op, value) = match lexer.next() {
              (Token::Operation('='), _) => {
                  let value = self.expression(lexer, ctx)?;
-@@ -1075,20 +1203,22 @@ impl Parser {
+@@ -1075,20 +1206,22 @@ impl Parser {
                      _ => unreachable!(),
                  };
  
@@ -16757,7 +16794,7 @@ index 7da8f4db14..ac6a373853 100644
          });
          Ok(())
      }
-@@ -1120,12 +1250,30 @@ impl Parser {
+@@ -1120,12 +1253,30 @@ impl Parser {
          let arguments = self.arguments(lexer, context)?;
          let span = lexer.span_with_start(name_span);
  
@@ -16788,7 +16825,7 @@ index 7da8f4db14..ac6a373853 100644
          });
  
          self.pop_rule_span(lexer);
-@@ -1201,6 +1349,8 @@ impl Parser {
+@@ -1201,6 +1352,8 @@ impl Parser {
                      if class_str != "function" {
                          return Err(Box::new(Error::InvalidLocalVariableAddressSpace(span)));
                      }
@@ -16797,7 +16834,7 @@ index 7da8f4db14..ac6a373853 100644
                      lexer.expect(Token::TemplateArgsEnd)?;
                  }
  
-@@ -1236,6 +1386,7 @@ impl Parser {
+@@ -1236,6 +1389,7 @@ impl Parser {
          block.stmts.push(ast::Statement {
              kind: ast::StatementKind::LocalDecl(local_decl),
              span,
@@ -16805,7 +16842,7 @@ index 7da8f4db14..ac6a373853 100644
          });
  
          Ok(())
-@@ -1247,10 +1398,38 @@ impl Parser {
+@@ -1247,10 +1401,38 @@ impl Parser {
          ctx: &mut ExpressionContext<'a, '_, '_>,
          block: &mut ast::Block<'a>,
          brace_nesting_level: u8,
@@ -16844,7 +16881,7 @@ index 7da8f4db14..ac6a373853 100644
              // We peek here instead of eagerly getting the next token since
              // `Parser::block` expects its first token to be `{`.
              //
-@@ -1258,10 +1437,14 @@ impl Parser {
+@@ -1258,10 +1440,14 @@ impl Parser {
              // `statement` is the only exception where there are multiple choices.
              match lexer.peek() {
                  (token, _) if is_start_of_compound_statement(token) => {
@@ -16860,7 +16897,7 @@ index 7da8f4db14..ac6a373853 100644
                      });
                      this.pop_rule_span(lexer);
                      return Ok(());
-@@ -1271,6 +1454,12 @@ impl Parser {
+@@ -1271,6 +1457,12 @@ impl Parser {
  
              let kind = match lexer.next() {
                  (Token::Separator(';'), _) => {
@@ -16873,7 +16910,7 @@ index 7da8f4db14..ac6a373853 100644
                      this.pop_rule_span(lexer);
                      return Ok(());
                  }
-@@ -1322,6 +1511,7 @@ impl Parser {
+@@ -1322,6 +1514,7 @@ impl Parser {
                          reject.stmts.push(ast::Statement {
                              kind: sub_stmt,
                              span,
@@ -16881,7 +16918,7 @@ index 7da8f4db14..ac6a373853 100644
                          })
                      }
  
-@@ -1333,6 +1523,21 @@ impl Parser {
+@@ -1333,6 +1526,21 @@ impl Parser {
                  }
                  (Token::Word("switch"), _) => {
                      let selector = this.expression(lexer, ctx)?;
@@ -16903,7 +16940,7 @@ index 7da8f4db14..ac6a373853 100644
                      let brace_span = lexer.expect_span(Token::Paren('{'))?;
                      let brace_nesting_level =
                          Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
-@@ -1387,12 +1592,16 @@ impl Parser {
+@@ -1387,12 +1595,16 @@ impl Parser {
                                  return Err(Box::new(Error::Unexpected(
                                      span,
                                      ExpectedToken::SwitchItem,
@@ -16922,7 +16959,7 @@ index 7da8f4db14..ac6a373853 100644
                  }
                  (Token::Word("loop"), _) => this.r#loop(lexer, ctx, brace_nesting_level)?,
                  (Token::Word("while"), _) => {
-@@ -1404,6 +1613,7 @@ impl Parser {
+@@ -1404,6 +1616,7 @@ impl Parser {
                      reject.stmts.push(ast::Statement {
                          kind: ast::StatementKind::Break,
                          span,
@@ -16930,7 +16967,7 @@ index 7da8f4db14..ac6a373853 100644
                      });
  
                      body.stmts.push(ast::Statement {
-@@ -1413,12 +1623,14 @@ impl Parser {
+@@ -1413,12 +1626,14 @@ impl Parser {
                              reject,
                          },
                          span,
@@ -16945,7 +16982,7 @@ index 7da8f4db14..ac6a373853 100644
                      });
  
                      ast::StatementKind::Loop {
-@@ -1455,6 +1667,7 @@ impl Parser {
+@@ -1455,6 +1670,7 @@ impl Parser {
                          reject.stmts.push(ast::Statement {
                              kind: ast::StatementKind::Break,
                              span,
@@ -16953,7 +16990,7 @@ index 7da8f4db14..ac6a373853 100644
                          });
                          body.stmts.push(ast::Statement {
                              kind: ast::StatementKind::If {
-@@ -1463,6 +1676,7 @@ impl Parser {
+@@ -1463,6 +1679,7 @@ impl Parser {
                                  reject,
                              },
                              span,
@@ -16961,7 +16998,7 @@ index 7da8f4db14..ac6a373853 100644
                          });
                      };
  
-@@ -1483,6 +1697,7 @@ impl Parser {
+@@ -1483,6 +1700,7 @@ impl Parser {
                      body.stmts.push(ast::Statement {
                          kind: ast::StatementKind::Block(block),
                          span,
@@ -16969,7 +17006,7 @@ index 7da8f4db14..ac6a373853 100644
                      });
  
                      ctx.local_table.pop_scope();
-@@ -1527,6 +1742,12 @@ impl Parser {
+@@ -1527,6 +1745,12 @@ impl Parser {
                      ast::StatementKind::ConstAssert(condition)
                  }
                  token => {
@@ -16982,7 +17019,7 @@ index 7da8f4db14..ac6a373853 100644
                      this.variable_or_value_or_func_call_or_variable_updating_statement(
                          lexer,
                          ctx,
-@@ -1540,8 +1761,26 @@ impl Parser {
+@@ -1540,8 +1764,26 @@ impl Parser {
                  }
              };
  
@@ -17010,7 +17047,7 @@ index 7da8f4db14..ac6a373853 100644
  
              Ok(())
          })
-@@ -1557,6 +1796,21 @@ impl Parser {
+@@ -1557,6 +1799,21 @@ impl Parser {
          let mut continuing = ast::Block::default();
          let mut break_if = None;
  
@@ -17032,7 +17069,7 @@ index 7da8f4db14..ac6a373853 100644
          let brace_span = lexer.expect_span(Token::Paren('{'))?;
          let brace_nesting_level = Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
  
-@@ -1566,6 +1820,25 @@ impl Parser {
+@@ -1566,6 +1823,25 @@ impl Parser {
              if lexer.next_if(Token::Word("continuing")) {
                  // Branch for the `continuing` block, this must be
                  // the last thing in the loop body
@@ -17058,7 +17095,7 @@ index 7da8f4db14..ac6a373853 100644
  
                  // Expect a opening brace to start the continuing block
                  let brace_span = lexer.expect_span(Token::Paren('{'))?;
-@@ -1605,6 +1878,7 @@ impl Parser {
+@@ -1605,6 +1881,7 @@ impl Parser {
                  // Since the continuing block must be the last part of the loop body,
                  // we expect to see a closing brace to end the loop body
                  lexer.expect(Token::Paren('}'))?;
@@ -17066,7 +17103,7 @@ index 7da8f4db14..ac6a373853 100644
                  break;
              }
              if lexer.next_if(Token::Paren('}')) {
-@@ -1656,15 +1930,6 @@ impl Parser {
+@@ -1656,15 +1933,6 @@ impl Parser {
          }
          self.pop_rule_span(lexer);
  
@@ -17082,7 +17119,7 @@ index 7da8f4db14..ac6a373853 100644
          let brace_span = lexer.expect_span(Token::Paren('{'))?;
          let brace_nesting_level = Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
          let mut block = ast::Block::default();
-@@ -1675,7 +1940,13 @@ impl Parser {
+@@ -1675,7 +1943,13 @@ impl Parser {
          ctx.local_table.pop_scope();
  
          let span = self.pop_rule_span(lexer);
@@ -17097,7 +17134,7 @@ index 7da8f4db14..ac6a373853 100644
      }
  
      fn varying_binding<'a>(
-@@ -1997,7 +2268,7 @@ impl Parser {
+@@ -1997,7 +2271,7 @@ impl Parser {
                                  return Err(Box::new(Error::Unexpected(
                                      other.1,
                                      ExpectedToken::WorkgroupSizeSeparator,
@@ -17106,7 +17143,7 @@ index 7da8f4db14..ac6a373853 100644
                              }
                          }
                      }
-@@ -2038,7 +2309,7 @@ impl Parser {
+@@ -2038,7 +2312,7 @@ impl Parser {
                  });
              }
              (Some(_), None) => {
@@ -17115,7 +17152,7 @@ index 7da8f4db14..ac6a373853 100644
              }
              (None, Some(_)) => return Err(Box::new(Error::MissingAttribute("group", attrib_span))),
              (None, None) => {}
-@@ -2084,6 +2355,17 @@ impl Parser {
+@@ -2084,6 +2358,17 @@ impl Parser {
              }
              (Token::Word("const"), _) => {
                  ensure_no_diag_attrs("`const`s".into(), diagnostic_filters)?;
@@ -17133,7 +17170,7 @@ index 7da8f4db14..ac6a373853 100644
  
                  let (name, ty) = self.optionally_typed_ident(lexer, &mut ctx)?;
  
-@@ -2120,6 +2402,17 @@ impl Parser {
+@@ -2120,6 +2405,17 @@ impl Parser {
              }
              (Token::Word("var"), _) => {
                  ensure_no_diag_attrs("`var`s".into(), diagnostic_filters)?;
@@ -17151,7 +17188,7 @@ index 7da8f4db14..ac6a373853 100644
  
                  let mut var = self.variable_decl(lexer, &mut ctx)?;
                  var.binding = binding.take();
-@@ -2141,6 +2434,15 @@ impl Parser {
+@@ -2141,6 +2437,15 @@ impl Parser {
                      out,
                      &mut dependencies,
                  )?;
@@ -17167,7 +17204,7 @@ index 7da8f4db14..ac6a373853 100644
                  Some(ast::GlobalDeclKind::Fn(ast::Function {
                      entry_point: if let Some(stage) = stage.value {
                          if stage.compute_like() && workgroup_size.value.is_none() {
-@@ -2194,7 +2496,7 @@ impl Parser {
+@@ -2194,7 +2499,7 @@ impl Parser {
                  return Err(Box::new(Error::Unexpected(
                      other.1,
                      ExpectedToken::GlobalItem,
@@ -17176,7 +17213,7 @@ index 7da8f4db14..ac6a373853 100644
              }
          };
  
-@@ -2254,10 +2556,9 @@ impl Parser {
+@@ -2254,10 +2559,9 @@ impl Parser {
                              let extension = match kind {
                                  EnableExtension::Implemented(kind) => kind,
                                  EnableExtension::Unimplemented(kind) => {
@@ -17190,7 +17227,7 @@ index 7da8f4db14..ac6a373853 100644
                                  }
                              };
                              // Check if the required capability is supported
-@@ -2275,11 +2576,10 @@ impl Parser {
+@@ -2275,11 +2579,10 @@ impl Parser {
                      DirectiveKind::Requires => {
                          self.directive_ident_list(&mut lexer, |ident, span| {
                              match LanguageExtension::from_ident(ident) {
@@ -17206,7 +17243,7 @@ index 7da8f4db14..ac6a373853 100644
                                      Ok(())
                                  }
                                  Some(LanguageExtension::Unimplemented(kind)) => {
-@@ -2336,7 +2636,7 @@ impl Parser {
+@@ -2336,7 +2639,7 @@ impl Parser {
          Ok(brace_nesting_level + 1)
      }
  
@@ -17215,7 +17252,7 @@ index 7da8f4db14..ac6a373853 100644
          lexer.expect(Token::Paren('('))?;
  
          let (severity_control_name, severity_control_name_span) = lexer.next_ident_with_span()?;
-@@ -2359,6 +2659,13 @@ impl Parser {
+@@ -2359,6 +2662,13 @@ impl Parser {
              {
                  FilterableTriggeringRule::Standard(triggering_rule)
              } else {
@@ -26609,10 +26646,10 @@ index 8b4852a081..9979ec5b99 100644
          workgroup_size_overrides: None,
          function: ir::Function::default(),
 diff --git a/naga/tests/naga/wgsl_errors.rs b/naga/tests/naga/wgsl_errors.rs
-index d0ffd36db2..3651d87332 100644
+index d0ffd36db2..3a1b5b0e9c 100644
 --- a/naga/tests/naga/wgsl_errors.rs
 +++ b/naga/tests/naga/wgsl_errors.rs
-@@ -56,6 +56,28 @@ fn check_success(input: &str) {
+@@ -56,6 +56,37 @@ fn check_success(input: &str) {
      }
  }
  
@@ -26638,10 +26675,19 @@ index d0ffd36db2..3651d87332 100644
 +        .expect("WGSL validation should succeed");
 +}
 +
++#[test]
++fn adjacent_subtraction_and_negation_are_disambiguated() {
++    let module = naga::front::wgsl::parse_str("fn f() -> i32 { return 3i--7i; }")
++        .expect("adjacent subtraction and negation should parse");
++    valid::Validator::new(valid::ValidationFlags::all(), Capabilities::all())
++        .validate(&module)
++        .expect("adjacent subtraction and negation should validate");
++}
++
  #[test]
  fn very_negative_integers() {
      // wgpu#4492
-@@ -593,11 +615,11 @@ fn struct_member_size_too_low() {
+@@ -593,11 +624,11 @@ fn struct_member_size_too_low() {
                  @size(0) data: array<f32>
              }
          "#,
@@ -26655,7 +26701,7 @@ index d0ffd36db2..3651d87332 100644
  
  "#,
      );
-@@ -1377,9 +1399,9 @@ fn float16_capability_and_enable() {
+@@ -1377,9 +1408,9 @@ fn float16_capability_and_enable() {
  
      // Functions that operate on `f16`-precision values stored in `f32`s.
      check_validation! {
@@ -26668,7 +26714,7 @@ index d0ffd36db2..3651d87332 100644
          Err(naga::valid::ValidationError::Function {
              source: naga::valid::FunctionError::Expression {
                  source: naga::valid::ExpressionError::MissingCapabilities(Capabilities::SHADER_FLOAT16_IN_FLOAT32),
-@@ -1398,16 +1420,76 @@ fn float16_in_immediate() {
+@@ -1398,16 +1429,76 @@ fn float16_in_immediate() {
          "enable f16; var<immediate> input: mat4x4<f16>;",
          "enable f16; struct S { a: f16 }; var<immediate> input: S;",
          "enable f16; struct S1 { a: f16 }; struct S2 { a : S1 } var<immediate> input: S2;":
@@ -26710,7 +26756,7 @@ index d0ffd36db2..3651d87332 100644
 +        "#:
 +        Ok(_),
 +        naga::valid::Capabilities::empty()
-     }
++    }
 +
 +    check_validation! {
 +        r#"
@@ -26735,7 +26781,7 @@ index d0ffd36db2..3651d87332 100644
 +        "#:
 +        Ok(_),
 +        naga::valid::Capabilities::empty()
-+    }
+     }
 +
 +    let source = r#"requires swizzle_assignment; @compute @workgroup_size(1) fn main() {
 +            var value = vec4<u32>(1u, 2u, 3u, 4u); value.xx = vec2<u32>(9u, 8u);
@@ -26749,7 +26795,7 @@ index d0ffd36db2..3651d87332 100644
  }
  
  #[test]
-@@ -1715,61 +1797,29 @@ fn invalid_functions() {
+@@ -1715,61 +1806,29 @@ fn invalid_functions() {
          if function_name == "unacceptable_unsized" && argument_name == "arg"
      }
  
@@ -26818,7 +26864,7 @@ index d0ffd36db2..3651d87332 100644
      }
  
      check_validation! {
-@@ -1792,22 +1842,17 @@ fn invalid_functions() {
+@@ -1792,22 +1851,17 @@ fn invalid_functions() {
          if function_name == "return_pointer"
      }
  
@@ -26846,7 +26892,7 @@ index d0ffd36db2..3651d87332 100644
  }
  
  #[test]
-@@ -2671,7 +2716,7 @@ fn host_shareable_types() {
+@@ -2671,7 +2725,7 @@ fn host_shareable_types() {
      for ty in types.split_whitespace() {
          check_one_validation! {
              &format!("struct AStruct {{ member: array<atomic<u32>, 8> }};
@@ -26855,7 +26901,7 @@ index d0ffd36db2..3651d87332 100644
              Ok(_module)
          }
      }
-@@ -2761,23 +2806,13 @@ fn break_if_bad_condition() {
+@@ -2761,23 +2815,13 @@ fn break_if_bad_condition() {
  
  #[test]
  fn swizzle_assignment() {
@@ -26880,7 +26926,7 @@ index d0ffd36db2..3651d87332 100644
      );
  }
  
-@@ -3388,15 +3423,41 @@ fn limit_braced_statement_nesting() {
+@@ -3388,15 +3432,41 @@ fn limit_braced_statement_nesting() {
  
  "###;
  
@@ -26931,7 +26977,7 @@ index d0ffd36db2..3651d87332 100644
  }
  
  #[test]
-@@ -3546,7 +3607,7 @@ fn too_many_unclosed_loops() {
+@@ -3546,7 +3616,7 @@ fn too_many_unclosed_loops() {
      // depending on the platform and the `RUST_MIN_STACK` env. var. Use a thread with a custom
      // stack size that works on all platforms.
      std::thread::Builder::new()
@@ -26940,7 +26986,7 @@ index d0ffd36db2..3651d87332 100644
          .spawn(|| check(too_many_braces, expected_diagnostic))
          .unwrap()
          .join()
-@@ -3939,15 +4000,19 @@ fn too_many_arguments_2() {
+@@ -3939,15 +4009,19 @@ fn too_many_arguments_2() {
    │                    ^^^^^^^^              ^^ argument #2 has type `i32`
    │
    = note: `distance` accepts the following types for argument #2:
@@ -26960,7 +27006,7 @@ index d0ffd36db2..3651d87332 100644
    = note: allowed type: vec4<f32>
    = note: allowed type: vec4<f16>
    = note: allowed type: vec4<f64>
-@@ -4363,29 +4428,8 @@ fn invalid_clip_distances() {
+@@ -4363,29 +4437,8 @@ fn invalid_clip_distances() {
  }
  
  #[test]
@@ -26992,7 +27038,7 @@ index d0ffd36db2..3651d87332 100644
  }
  
  #[test]
-@@ -4393,7 +4437,7 @@ fn max_type_size_large_array() {
+@@ -4393,7 +4446,7 @@ fn max_type_size_large_array() {
      // The total size of an array is not resolved until validation. Type aliases
      // don't get spans so the error isn't very helpful.
      check_validation! {
@@ -27001,7 +27047,7 @@ index d0ffd36db2..3651d87332 100644
          Err(naga::valid::ValidationError::Layouter(
                  naga::proc::LayoutError {
                      inner: naga::proc::LayoutErrorInner::TooLarge,
-@@ -4409,9 +4453,9 @@ fn max_type_size_array_of_arrays() {
+@@ -4409,9 +4462,9 @@ fn max_type_size_array_of_arrays() {
      // during lowering. Anonymous types don't get spans so this error isn't very
      // helpful.
      check(
@@ -27013,7 +27059,7 @@ index d0ffd36db2..3651d87332 100644
  
  "#,
      );
-@@ -4438,7 +4482,7 @@ fn max_type_size_override_array() {
+@@ -4438,7 +4491,7 @@ fn max_type_size_override_array() {
          .validate(&module)
          .expect("module should validate");
  
@@ -27022,7 +27068,7 @@ index d0ffd36db2..3651d87332 100644
      let err = naga::back::pipeline_constants::process_overrides(&module, &info, None, &overrides)
          .unwrap_err();
      let naga::back::pipeline_constants::PipelineConstantError::ValidationError(err) = err else {
-@@ -4460,16 +4504,16 @@ fn max_type_size_array_in_struct() {
+@@ -4460,16 +4513,16 @@ fn max_type_size_array_in_struct() {
      check(
          r#"
              struct ContainsLargeArray {
@@ -27042,7 +27088,7 @@ index d0ffd36db2..3651d87332 100644
  
  "#,
      );
-@@ -4482,20 +4526,20 @@ fn max_type_size_two_arrays_in_struct() {
+@@ -4482,20 +4535,20 @@ fn max_type_size_two_arrays_in_struct() {
      check(
          r#"
              struct TwoArrays {
@@ -27068,7 +27114,7 @@ index d0ffd36db2..3651d87332 100644
  
  ",
      );
-@@ -4510,7 +4554,7 @@ fn max_type_size_array_of_structs() {
+@@ -4510,7 +4563,7 @@ fn max_type_size_array_of_structs() {
              struct NotVeryBigStruct {
                  data: u32,
              }
