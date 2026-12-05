@@ -357,3 +357,16 @@ lowering.
 The CTS WGSL `functions,alias_analysis` validation group passes 644/644. Naga now tracks memory reads and writes through pointer parameters and helper calls, compares pointer roots against each other and module-scope accesses, and ignores address formation when deciding whether a pointer is actually accessed. The Naga library suite passes 168/168.
 
 The CTS WGSL uniformity suite passes all available tests: 610/810 passed, 200 were skipped because the adapter does not support `subgroups`, and none failed. This includes `functions` (40/40), `function_variables` (246/246), `pointers` (58/58), and `function_pointer_parameters` (22/22). Naga tracks local values across branches and loops, propagates writes and uniformity requirements through function calls, and retains dynamic pointer-address uniformity when loading or storing local data. Runtime short-circuit expressions preserve uniformity dependencies even when one operand is a constant. The Naga library suite passes 168/168. This covers the uniformity CTS group, not complete WebGPU/WGSL conformance.
+
+CTS follow-up (December 5, 2026): the Naga integration suite passes 201/201 and
+the Naga library suite passes 191/191 with `spv-out`. The integration run now
+assembles and validates the SPIR-V snapshots using Khronos SPIRV-Tools v2026.5
+and the SPIRV-Headers revision pinned by SPIRV-Tools. The WGSL fixtures and
+snapshots were refreshed for the current validator rules, including integer
+interpolation, atomic access modes, shader-stage restrictions, and explicit
+`f32` inputs to runtime `modf`/`frexp` examples. Naga's WGSL writer no longer
+emits trailing spaces after attribute lists. An NVIDIA Vulkan CTS run for
+`webgpu:shader,execution,*` is still in progress and has not produced a final
+result; it is not counted as a pass. The two external-texture CTS checks pass,
+but pixel-level external-texture sampling and full WebGPU/WGSL conformance
+remain outstanding.
