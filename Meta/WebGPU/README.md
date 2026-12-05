@@ -575,3 +575,10 @@ built-ins. Unsupported f16, subgroup, and backend-specific cases are skipped;
 for example, the available `textureSample` selector passes 126/144 and skips
 18, while `bool_conversion` passes 64/80 and skips 16. This is partial curated
 execution coverage, not the full WGSL execution CTS.
+
+WGSL validation CTS cross-backend follow-up (December 5, 2026): the complete
+`webgpu:shader,validation,*` selector also passes on DX12 with 32,266/46,476
+cases, skips 14,210 cases for unsupported adapter features, and has zero
+failures. This exactly matches the Vulkan run, including the large `@size`
+case and the corrected Naga type-size ceiling. Full conformance remains
+outstanding.
