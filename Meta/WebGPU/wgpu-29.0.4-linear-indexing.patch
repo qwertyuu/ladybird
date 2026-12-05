@@ -16424,7 +16424,7 @@ index e11d1815c5..35542f548b 100644
  
  #[test]
 diff --git a/naga/src/front/wgsl/parse/mod.rs b/naga/src/front/wgsl/parse/mod.rs
-index 7da8f4db14..316d3e28bd 100644
+index 7da8f4db14..ac6a373853 100644
 --- a/naga/src/front/wgsl/parse/mod.rs
 +++ b/naga/src/front/wgsl/parse/mod.rs
 @@ -1,4 +1,4 @@
@@ -17032,10 +17032,14 @@ index 7da8f4db14..316d3e28bd 100644
          let brace_span = lexer.expect_span(Token::Paren('{'))?;
          let brace_nesting_level = Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
  
-@@ -1567,6 +1821,22 @@ impl Parser {
+@@ -1566,6 +1820,25 @@ impl Parser {
+             if lexer.next_if(Token::Word("continuing")) {
                  // Branch for the `continuing` block, this must be
                  // the last thing in the loop body
- 
++                // The continuing block can refer to declarations in the loop
++                // body, but declarations in continuing have their own scope.
++                ctx.local_table.push_scope();
++
 +                while lexer.next_if(Token::Attribute) {
 +                    let (name, name_span) = lexer.next_ident_with_span()?;
 +                    if DirectiveKind::from_ident(name) != Some(DirectiveKind::Diagnostic) {
@@ -17051,11 +17055,18 @@ index 7da8f4db14..316d3e28bd 100644
 +                        .add(filter, span, ShouldConflictOnFullDuplicate::Yes)
 +                        .map_err(|e| Box::new(e.into()))?;
 +                }
-+
+ 
                  // Expect a opening brace to start the continuing block
                  let brace_span = lexer.expect_span(Token::Paren('{'))?;
-                 let brace_nesting_level =
-@@ -1656,15 +1926,6 @@ impl Parser {
+@@ -1605,6 +1878,7 @@ impl Parser {
+                 // Since the continuing block must be the last part of the loop body,
+                 // we expect to see a closing brace to end the loop body
+                 lexer.expect(Token::Paren('}'))?;
++                ctx.local_table.pop_scope();
+                 break;
+             }
+             if lexer.next_if(Token::Paren('}')) {
+@@ -1656,15 +1930,6 @@ impl Parser {
          }
          self.pop_rule_span(lexer);
  
@@ -17071,7 +17082,7 @@ index 7da8f4db14..316d3e28bd 100644
          let brace_span = lexer.expect_span(Token::Paren('{'))?;
          let brace_nesting_level = Self::increase_brace_nesting(brace_nesting_level, brace_span)?;
          let mut block = ast::Block::default();
-@@ -1675,7 +1936,13 @@ impl Parser {
+@@ -1675,7 +1940,13 @@ impl Parser {
          ctx.local_table.pop_scope();
  
          let span = self.pop_rule_span(lexer);
@@ -17086,7 +17097,7 @@ index 7da8f4db14..316d3e28bd 100644
      }
  
      fn varying_binding<'a>(
-@@ -1997,7 +2264,7 @@ impl Parser {
+@@ -1997,7 +2268,7 @@ impl Parser {
                                  return Err(Box::new(Error::Unexpected(
                                      other.1,
                                      ExpectedToken::WorkgroupSizeSeparator,
@@ -17095,7 +17106,7 @@ index 7da8f4db14..316d3e28bd 100644
                              }
                          }
                      }
-@@ -2038,7 +2305,7 @@ impl Parser {
+@@ -2038,7 +2309,7 @@ impl Parser {
                  });
              }
              (Some(_), None) => {
@@ -17104,7 +17115,7 @@ index 7da8f4db14..316d3e28bd 100644
              }
              (None, Some(_)) => return Err(Box::new(Error::MissingAttribute("group", attrib_span))),
              (None, None) => {}
-@@ -2084,6 +2351,17 @@ impl Parser {
+@@ -2084,6 +2355,17 @@ impl Parser {
              }
              (Token::Word("const"), _) => {
                  ensure_no_diag_attrs("`const`s".into(), diagnostic_filters)?;
@@ -17122,7 +17133,7 @@ index 7da8f4db14..316d3e28bd 100644
  
                  let (name, ty) = self.optionally_typed_ident(lexer, &mut ctx)?;
  
-@@ -2120,6 +2398,17 @@ impl Parser {
+@@ -2120,6 +2402,17 @@ impl Parser {
              }
              (Token::Word("var"), _) => {
                  ensure_no_diag_attrs("`var`s".into(), diagnostic_filters)?;
@@ -17140,7 +17151,7 @@ index 7da8f4db14..316d3e28bd 100644
  
                  let mut var = self.variable_decl(lexer, &mut ctx)?;
                  var.binding = binding.take();
-@@ -2141,6 +2430,15 @@ impl Parser {
+@@ -2141,6 +2434,15 @@ impl Parser {
                      out,
                      &mut dependencies,
                  )?;
@@ -17156,7 +17167,7 @@ index 7da8f4db14..316d3e28bd 100644
                  Some(ast::GlobalDeclKind::Fn(ast::Function {
                      entry_point: if let Some(stage) = stage.value {
                          if stage.compute_like() && workgroup_size.value.is_none() {
-@@ -2194,7 +2492,7 @@ impl Parser {
+@@ -2194,7 +2496,7 @@ impl Parser {
                  return Err(Box::new(Error::Unexpected(
                      other.1,
                      ExpectedToken::GlobalItem,
@@ -17165,7 +17176,7 @@ index 7da8f4db14..316d3e28bd 100644
              }
          };
  
-@@ -2254,10 +2552,9 @@ impl Parser {
+@@ -2254,10 +2556,9 @@ impl Parser {
                              let extension = match kind {
                                  EnableExtension::Implemented(kind) => kind,
                                  EnableExtension::Unimplemented(kind) => {
@@ -17179,7 +17190,7 @@ index 7da8f4db14..316d3e28bd 100644
                                  }
                              };
                              // Check if the required capability is supported
-@@ -2275,11 +2572,10 @@ impl Parser {
+@@ -2275,11 +2576,10 @@ impl Parser {
                      DirectiveKind::Requires => {
                          self.directive_ident_list(&mut lexer, |ident, span| {
                              match LanguageExtension::from_ident(ident) {
@@ -17195,7 +17206,7 @@ index 7da8f4db14..316d3e28bd 100644
                                      Ok(())
                                  }
                                  Some(LanguageExtension::Unimplemented(kind)) => {
-@@ -2336,7 +2632,7 @@ impl Parser {
+@@ -2336,7 +2636,7 @@ impl Parser {
          Ok(brace_nesting_level + 1)
      }
  
@@ -17204,7 +17215,7 @@ index 7da8f4db14..316d3e28bd 100644
          lexer.expect(Token::Paren('('))?;
  
          let (severity_control_name, severity_control_name_span) = lexer.next_ident_with_span()?;
-@@ -2359,6 +2655,13 @@ impl Parser {
+@@ -2359,6 +2659,13 @@ impl Parser {
              {
                  FilterableTriggeringRule::Standard(triggering_rule)
              } else {
@@ -26598,10 +26609,39 @@ index 8b4852a081..9979ec5b99 100644
          workgroup_size_overrides: None,
          function: ir::Function::default(),
 diff --git a/naga/tests/naga/wgsl_errors.rs b/naga/tests/naga/wgsl_errors.rs
-index d0ffd36db2..acf90687a2 100644
+index d0ffd36db2..3651d87332 100644
 --- a/naga/tests/naga/wgsl_errors.rs
 +++ b/naga/tests/naga/wgsl_errors.rs
-@@ -593,11 +593,11 @@ fn struct_member_size_too_low() {
+@@ -56,6 +56,28 @@ fn check_success(input: &str) {
+     }
+ }
+ 
++#[test]
++fn loop_continuing_has_a_nested_declaration_scope() {
++    let source = r#"
++        fn f() {
++            var counter = 0u;
++            loop {
++                let step = 1u;
++                var my_idx = 500u;
++                continuing {
++                    var my_idx = 600u;
++                    counter = counter + step + my_idx;
++                    break if counter == 1101u;
++                }
++            }
++        }
++    "#;
++    let module = naga::front::wgsl::parse_str(source).expect("WGSL parse should succeed");
++    valid::Validator::new(valid::ValidationFlags::all(), Capabilities::all())
++        .validate(&module)
++        .expect("WGSL validation should succeed");
++}
++
+ #[test]
+ fn very_negative_integers() {
+     // wgpu#4492
+@@ -593,11 +615,11 @@ fn struct_member_size_too_low() {
                  @size(0) data: array<f32>
              }
          "#,
@@ -26615,7 +26655,7 @@ index d0ffd36db2..acf90687a2 100644
  
  "#,
      );
-@@ -1377,9 +1377,9 @@ fn float16_capability_and_enable() {
+@@ -1377,9 +1399,9 @@ fn float16_capability_and_enable() {
  
      // Functions that operate on `f16`-precision values stored in `f32`s.
      check_validation! {
@@ -26628,7 +26668,7 @@ index d0ffd36db2..acf90687a2 100644
          Err(naga::valid::ValidationError::Function {
              source: naga::valid::FunctionError::Expression {
                  source: naga::valid::ExpressionError::MissingCapabilities(Capabilities::SHADER_FLOAT16_IN_FLOAT32),
-@@ -1398,16 +1398,76 @@ fn float16_in_immediate() {
+@@ -1398,16 +1420,76 @@ fn float16_in_immediate() {
          "enable f16; var<immediate> input: mat4x4<f16>;",
          "enable f16; struct S { a: f16 }; var<immediate> input: S;",
          "enable f16; struct S1 { a: f16 }; struct S2 { a : S1 } var<immediate> input: S2;":
@@ -26670,7 +26710,7 @@ index d0ffd36db2..acf90687a2 100644
 +        "#:
 +        Ok(_),
 +        naga::valid::Capabilities::empty()
-+    }
+     }
 +
 +    check_validation! {
 +        r#"
@@ -26682,7 +26722,7 @@ index d0ffd36db2..acf90687a2 100644
 +        "#:
 +        Ok(_),
 +        naga::valid::Capabilities::empty()
-     }
++    }
 +
 +    check_validation! {
 +        r#"
@@ -26709,7 +26749,7 @@ index d0ffd36db2..acf90687a2 100644
  }
  
  #[test]
-@@ -1715,61 +1775,29 @@ fn invalid_functions() {
+@@ -1715,61 +1797,29 @@ fn invalid_functions() {
          if function_name == "unacceptable_unsized" && argument_name == "arg"
      }
  
@@ -26778,7 +26818,7 @@ index d0ffd36db2..acf90687a2 100644
      }
  
      check_validation! {
-@@ -1792,22 +1820,17 @@ fn invalid_functions() {
+@@ -1792,22 +1842,17 @@ fn invalid_functions() {
          if function_name == "return_pointer"
      }
  
@@ -26806,7 +26846,7 @@ index d0ffd36db2..acf90687a2 100644
  }
  
  #[test]
-@@ -2671,7 +2694,7 @@ fn host_shareable_types() {
+@@ -2671,7 +2716,7 @@ fn host_shareable_types() {
      for ty in types.split_whitespace() {
          check_one_validation! {
              &format!("struct AStruct {{ member: array<atomic<u32>, 8> }};
@@ -26815,7 +26855,7 @@ index d0ffd36db2..acf90687a2 100644
              Ok(_module)
          }
      }
-@@ -2761,23 +2784,13 @@ fn break_if_bad_condition() {
+@@ -2761,23 +2806,13 @@ fn break_if_bad_condition() {
  
  #[test]
  fn swizzle_assignment() {
@@ -26840,7 +26880,7 @@ index d0ffd36db2..acf90687a2 100644
      );
  }
  
-@@ -3388,15 +3401,41 @@ fn limit_braced_statement_nesting() {
+@@ -3388,15 +3423,41 @@ fn limit_braced_statement_nesting() {
  
  "###;
  
@@ -26891,7 +26931,7 @@ index d0ffd36db2..acf90687a2 100644
  }
  
  #[test]
-@@ -3546,7 +3585,7 @@ fn too_many_unclosed_loops() {
+@@ -3546,7 +3607,7 @@ fn too_many_unclosed_loops() {
      // depending on the platform and the `RUST_MIN_STACK` env. var. Use a thread with a custom
      // stack size that works on all platforms.
      std::thread::Builder::new()
@@ -26900,7 +26940,7 @@ index d0ffd36db2..acf90687a2 100644
          .spawn(|| check(too_many_braces, expected_diagnostic))
          .unwrap()
          .join()
-@@ -3939,15 +3978,19 @@ fn too_many_arguments_2() {
+@@ -3939,15 +4000,19 @@ fn too_many_arguments_2() {
    │                    ^^^^^^^^              ^^ argument #2 has type `i32`
    │
    = note: `distance` accepts the following types for argument #2:
@@ -26920,7 +26960,7 @@ index d0ffd36db2..acf90687a2 100644
    = note: allowed type: vec4<f32>
    = note: allowed type: vec4<f16>
    = note: allowed type: vec4<f64>
-@@ -4363,29 +4406,8 @@ fn invalid_clip_distances() {
+@@ -4363,29 +4428,8 @@ fn invalid_clip_distances() {
  }
  
  #[test]
@@ -26952,7 +26992,7 @@ index d0ffd36db2..acf90687a2 100644
  }
  
  #[test]
-@@ -4393,7 +4415,7 @@ fn max_type_size_large_array() {
+@@ -4393,7 +4437,7 @@ fn max_type_size_large_array() {
      // The total size of an array is not resolved until validation. Type aliases
      // don't get spans so the error isn't very helpful.
      check_validation! {
@@ -26961,7 +27001,7 @@ index d0ffd36db2..acf90687a2 100644
          Err(naga::valid::ValidationError::Layouter(
                  naga::proc::LayoutError {
                      inner: naga::proc::LayoutErrorInner::TooLarge,
-@@ -4409,9 +4431,9 @@ fn max_type_size_array_of_arrays() {
+@@ -4409,9 +4453,9 @@ fn max_type_size_array_of_arrays() {
      // during lowering. Anonymous types don't get spans so this error isn't very
      // helpful.
      check(
@@ -26973,7 +27013,7 @@ index d0ffd36db2..acf90687a2 100644
  
  "#,
      );
-@@ -4438,7 +4460,7 @@ fn max_type_size_override_array() {
+@@ -4438,7 +4482,7 @@ fn max_type_size_override_array() {
          .validate(&module)
          .expect("module should validate");
  
@@ -26982,7 +27022,7 @@ index d0ffd36db2..acf90687a2 100644
      let err = naga::back::pipeline_constants::process_overrides(&module, &info, None, &overrides)
          .unwrap_err();
      let naga::back::pipeline_constants::PipelineConstantError::ValidationError(err) = err else {
-@@ -4460,16 +4482,16 @@ fn max_type_size_array_in_struct() {
+@@ -4460,16 +4504,16 @@ fn max_type_size_array_in_struct() {
      check(
          r#"
              struct ContainsLargeArray {
@@ -27002,7 +27042,7 @@ index d0ffd36db2..acf90687a2 100644
  
  "#,
      );
-@@ -4482,20 +4504,20 @@ fn max_type_size_two_arrays_in_struct() {
+@@ -4482,20 +4526,20 @@ fn max_type_size_two_arrays_in_struct() {
      check(
          r#"
              struct TwoArrays {
@@ -27028,7 +27068,7 @@ index d0ffd36db2..acf90687a2 100644
  
  ",
      );
-@@ -4510,7 +4532,7 @@ fn max_type_size_array_of_structs() {
+@@ -4510,7 +4554,7 @@ fn max_type_size_array_of_structs() {
              struct NotVeryBigStruct {
                  data: u32,
              }
