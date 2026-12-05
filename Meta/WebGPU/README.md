@@ -514,3 +514,8 @@ modes, offsets, shader stages, and array layers. This is focused texture
 sampling coverage; it does not resolve the outstanding `textureSampleGrad`
 failures or establish full WebGPU/WGSL conformance. Reference:
 [WGSL `textureGatherCompare`](https://www.w3.org/TR/WGSL/#texturegathercompare).
+
+The CTS `textureGather:sampled_3d_coords:*` group passes 819/1,503 on Vulkan;
+684 cases are skipped because the adapter does not support their texture
+formats, and none fail. This group covers cube and 3D sampling paths. The
+result is limited to this selector and adapter.
