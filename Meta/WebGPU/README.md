@@ -519,3 +519,9 @@ The CTS `textureGather:sampled_3d_coords:*` group passes 819/1,503 on Vulkan;
 684 cases are skipped because the adapter does not support their texture
 formats, and none fail. This group covers cube and 3D sampling paths. The
 result is limited to this selector and adapter.
+
+The remaining depth variants of `textureGather` pass on Vulkan:
+`depth_2d_coords` 270/270, `depth_array_2d_coords` 270/270,
+`depth_3d_coords` 45/45, and `depth_array_3d_coords` 45/45, with no skips or
+failures. Along with the sampled 2D and array 2D results above, this covers the
+depth gather dimensions and array forms in the CTS on this adapter.
