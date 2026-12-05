@@ -596,3 +596,9 @@ are skipped, as on Vulkan. Together with the full WGSL validation and
 `createTexture` selectors, this confirms consistent results across both
 backends for the tested validation coverage; it does not constitute complete
 WebGPU CTS coverage.
+
+API operation CTS cross-backend follow-up (December 5, 2026): all 41 curated
+`webgpu:api,operation,*` selectors also completed on DX12 with zero failed
+cases, matching Vulkan. This includes copy operations, compute and render
+passes, drawing, blend behavior, compilation info, and vertex buffer
+correctness. Backend-unsupported and adapter-capability cases are skipped.
