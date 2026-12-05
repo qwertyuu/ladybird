@@ -482,3 +482,26 @@ a WebGPU violation. The affected parameter selector is annotated
 [WGSL texel formats](https://www.w3.org/TR/2026/CRD-WGSL-20261128/),
 [Vulkan fixed-point conversion](https://docs.vulkan.org/spec/latest/chapters/fundamentals.html).
 Full WebGPU/WGSL conformance remains outstanding.
+
+Texture-sampling CTS follow-up (December 5, 2026): on Vulkan,
+`textureSampleBaseClampToEdge:*` passes 54/108 (54 skipped, 0 failed) and
+`textureSampleLevel:*` passes 12,207/26,775 (14,568 skipped, 0 failed).
+`textureSampleGrad:*` passes 24,748/52,920 (28,170 skipped) and has two
+failures. Both exact failing selectors reproduce on DX12 with the same values:
+an `rgba16float` compute-stage case reports a LOD/filter-weight difference, and
+an `r8snorm` fragment-stage case with offset reports 0.62966 where the CTS
+software filter expects 0.56721. Debug output shows the explicit gradients and
+offset reaching the native sample operation. Naga emits SPIR-V
+`OpImageSampleExplicitLod` with `Grad`; Chromium's Dawn/Tint SPIR-V lowering
+also maps `textureSampleGrad` to `ImageSampleExplicitLod` with the supplied
+gradients and offset. The WebGPU sampler section says precise filtering
+behavior is implementation-dependent, while Vulkan specifies an accuracy
+requirement for LOD computation. The two cases remain unresolved: more
+reference-runtime comparison is needed to determine whether these are CTS
+tolerance issues or backend/driver conformance failures. No test annotation or
+code workaround has been added. References:
+[WebGPU sampler rules](https://www.w3.org/TR/2026/CRD-webgpu-20260109/#samplers),
+[WGSL `textureSampleGrad`](https://gpuweb.github.io/gpuweb/wgsl/#texturesamplegrad),
+[Vulkan sampling rules](https://docs.vulkan.org/spec/latest/chapters/textures.html),
+[Dawn/Tint SPIR-V lowering](https://chromium.googlesource.com/experimental/external/gob/dawn/dawn/+/e832cc40921516a63c286dfe5966c2ceb82bb7d3/src/tint/lang/spirv/writer/raise/builtin_polyfill.cc).
+Full WebGPU/WGSL conformance remains outstanding.
