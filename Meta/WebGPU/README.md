@@ -555,3 +555,14 @@ for unsupported adapter capabilities are skipped. The focused
 failures. A `wgpu-types` unit test covers the nine Tier 1 formats. References:
 [WebGPU texture usage flags](https://www.w3.org/TR/webgpu/#texture-usage),
 [WebGPU texture format capabilities](https://www.w3.org/TR/webgpu/#texture-format-caps).
+
+API operation CTS follow-up (December 5, 2026): the Vulkan run of all 41
+curated `webgpu:api,operation,*` selectors completed with zero failed cases.
+This includes adapter enumeration, buffer and texture copies, compute and
+render passes, drawing, compilation info, device loss, blend state, and vertex
+buffer correctness. Some format-dependent and backend-unsupported cases are
+skipped. In particular, `command_buffer,image_copy:offsets_and_sizes` passes
+471/669, skipping 198 format cases; `rendering,draw` passes 786/788, skipping
+2; and vertex offset/stride correctness passes 82/82 across its two selectors.
+This operation sweep complements the API validation CTS sweep above; neither
+covers the complete WebGPU CTS.
