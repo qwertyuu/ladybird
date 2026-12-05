@@ -553,6 +553,135 @@ index 331532250d..8e7cce4218 100644
 -webgpu:shader,validation,statement,statement_behavior:invalid_statements:body="switch1"
 -webgpu:shader,validation,statement,while:*
  webgpu:util,texture,texture_ok:*
+diff --git a/cts_runner/tests/integration.rs b/cts_runner/tests/integration.rs
+index 4c2d2b294a..a1dd96162a 100644
+--- a/cts_runner/tests/integration.rs
++++ b/cts_runner/tests/integration.rs
+@@ -31,6 +31,14 @@ fn exec_cts_runner(script_file: impl AsRef<OsStr>) -> Output {
+         .unwrap()
+ }
+ 
++fn exec_cts_runner_with_external_texture(script_file: impl AsRef<OsStr>) -> Output {
++    Command::new(cts_runner_exe_path())
++        .arg("--enable-external-texture")
++        .arg(script_file)
++        .output()
++        .unwrap()
++}
++
+ // The idea here is that if the test outputs something on stderr, we want to
+ // print it verbatim, not as a quoted string with escape sequences.
+ struct Error(String);
+@@ -90,6 +98,30 @@ fn exec_js(script: &str) -> Result<(), Error> {
+     check_js_stderr(script, "")
+ }
+ 
++fn exec_js_with_external_texture(script: &str) -> Result<(), Error> {
++    let mut tempfile = NamedTempFile::new().unwrap();
++    tempfile.write_all(script.as_bytes()).unwrap();
++    tempfile.flush().unwrap();
++    let output = exec_cts_runner_with_external_texture(tempfile.path());
++    if !output.stdout.is_empty() {
++        return Err(Error(format!(
++            "unexpected output on stdout: {}",
++            str::from_utf8(&output.stdout).unwrap(),
++        )));
++    }
++    let stderr = str::from_utf8(&output.stderr).unwrap();
++    if !stderr.is_empty() {
++        return Err(Error(format!("unexpected output on stderr: {stderr}")));
++    }
++    if !output.status.success() {
++        return Err(Error(format!(
++            "process exited unsuccessfully: {}",
++            output.status
++        )));
++    }
++    Ok(())
++}
++
+ #[test]
+ fn hello_compute_example() -> Result<(), Error> {
+     exec_js_file("examples/hello-compute.js")
+@@ -129,6 +161,78 @@ fn features() -> Result<(), Error> {
+     Ok(())
+ }
+ 
++#[test]
++fn import_external_texture_from_gpu_texture_and_view_samples_rgba() -> Result<(), Error> {
++    exec_js_with_external_texture(
++        r#"
++      const adapter = await navigator.gpu.requestAdapter();
++      const device = await adapter.requestDevice();
++      const texture = device.createTexture({
++        size: [1, 1, 1],
++        format: "rgba8unorm",
++        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
++      });
++      const expected = [23, 91, 207, 255];
++      device.queue.writeTexture(
++        { texture }, new Uint8Array(expected),
++        { bytesPerRow: 4, rowsPerImage: 1 },
++        { width: 1, height: 1, depthOrArrayLayers: 1 },
++      );
++      const sampler = device.createSampler();
++      const layout = device.createBindGroupLayout({ entries: [
++        { binding: 0, visibility: GPUShaderStage.COMPUTE, externalTexture: {} },
++        { binding: 1, visibility: GPUShaderStage.COMPUTE, sampler: { type: "filtering" } },
++        { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
++      ] });
++      const output = device.createBuffer({
++        size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
++      });
++      const readback = device.createBuffer({
++        size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
++      });
++      const module = device.createShaderModule({ code: `
++        @group(0) @binding(0) var image: texture_external;
++        @group(0) @binding(1) var image_sampler: sampler;
++        @group(0) @binding(2) var<storage, read_write> result: array<vec4f>;
++        @compute @workgroup_size(1) fn main() {
++          result[0] = textureSampleBaseClampToEdge(image, image_sampler, vec2f(0.5));
++        }
++      ` });
++      const pipeline = device.createComputePipeline({
++        layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
++        compute: { module, entryPoint: "main" },
++      });
++      async function sample(source) {
++        const externalTexture = device.importExternalTexture({ source });
++        const bindGroup = device.createBindGroup({ layout, entries: [
++          { binding: 0, resource: externalTexture },
++          { binding: 1, resource: sampler },
++          { binding: 2, resource: { buffer: output } },
++        ] });
++        const encoder = device.createCommandEncoder();
++        const pass = encoder.beginComputePass();
++        pass.setPipeline(pipeline);
++        pass.setBindGroup(0, bindGroup);
++        pass.dispatchWorkgroups(1);
++        pass.end();
++        encoder.copyBufferToBuffer(output, 0, readback, 0, 16);
++        device.queue.submit([encoder.finish()]);
++        await readback.mapAsync(GPUMapMode.READ);
++        const sampled = new Float32Array(readback.getMappedRange());
++        for (let i = 0; i < 4; i++) {
++          if (Math.abs(sampled[i] * 255 - expected[i]) > 1) {
++            throw new Error(`external texture channel ${i}: ${sampled[i]}`);
++          }
++        }
++        readback.unmap();
++        externalTexture.destroy();
++      }
++      await sample(texture);
++      await sample(texture.createView());
++    "#,
++    )
++}
++
+ #[test]
+ fn uncaptured_error() -> Result<(), Error> {
+     check_js_stderr(
 diff --git a/deno_webgpu/01_webgpu.js b/deno_webgpu/01_webgpu.js
 index 3e5f98a051..14f1a126c7 100644
 --- a/deno_webgpu/01_webgpu.js

@@ -395,11 +395,12 @@ conformance remain outstanding.
 Follow-up: the Deno WebGPU adapter now exposes `GPUDevice.importExternalTexture`
 for both `GPUTexture` and `GPUTextureView` RGBA sources, and external-texture
 objects release their core handle on collection and implement `destroy()`. The
-wrapper passes `cargo check -p deno_webgpu`. A Vulkan smoke example exercises
-the wgpu API, samples a known RGBA pixel through `texture_external`, and reads
-back the exact `[23, 91, 207, 255]` value. This verifies GPU execution and the
-SPIR-V lowering path, but does not yet run the browser CTS cases through
-Ladybird's JavaScript adapter or cover video color conversion. The current
-cumulative patch includes these wrapper changes and applies cleanly in both
+wrapper passes `cargo check -p deno_webgpu`. A `cts_runner` integration test
+now exercises both source forms through the JavaScript API, samples a known
+RGBA pixel through `texture_external`, and checks the GPU readback within one
+8-bit channel step. The test passes on Vulkan, alongside the lower-level wgpu
+smoke example. This directed runtime test does not replace the browser CTS
+cases, and video color conversion remains outstanding. The current cumulative
+patch includes the wrapper and regression test and applies cleanly in both
 directions against its target source revision. Full WebGPU/WGSL conformance
 remains in progress.
