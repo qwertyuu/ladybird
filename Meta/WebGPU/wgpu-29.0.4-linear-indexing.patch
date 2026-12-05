@@ -24768,7 +24768,7 @@ index 98924cbc5c..e4f3c7ce9f 100644
                      if !matches!(
                          ep.stage,
 diff --git a/naga/src/valid/mod.rs b/naga/src/valid/mod.rs
-index d772bf04f9..8bf8ac40e4 100644
+index d772bf04f9..ae9f682633 100644
 --- a/naga/src/valid/mod.rs
 +++ b/naga/src/valid/mod.rs
 @@ -7,6 +7,7 @@ mod compose;
@@ -24788,7 +24788,7 @@ index d772bf04f9..8bf8ac40e4 100644
  };
  
  //TODO: analyze the model at the same time as we validate it,
-@@ -30,6 +31,7 @@ pub use compose::ComposeError;
+@@ -30,13 +31,16 @@ pub use compose::ComposeError;
  pub use expression::{check_literal_value, LiteralError};
  pub use expression::{ConstExpressionError, ExpressionError};
  pub use function::{CallError, FunctionError, LocalVariableError, SubgroupError};
@@ -24796,7 +24796,17 @@ index d772bf04f9..8bf8ac40e4 100644
  pub use interface::{EntryPointError, GlobalVariableError, VaryingError};
  pub use r#type::{Disalignment, ImmediateError, TypeError, TypeFlags, WidthError};
  
-@@ -214,6 +216,12 @@ bitflags::bitflags! {
+ use self::handles::InvalidHandleError;
+ 
+ /// Maximum size of a type, in bytes.
+-pub const MAX_TYPE_SIZE: u32 = 0x4000_0000; // 1GB
++// Keep enough headroom for `Alignment::round_up` while accepting every
++// creation-fixed type size representable by the IR's u32 layout fields.
++pub const MAX_TYPE_SIZE: u32 = u32::MAX - 15;
+ 
+ bitflags::bitflags! {
+     /// Validation flags.
+@@ -214,6 +218,12 @@ bitflags::bitflags! {
          const MEMORY_DECORATION_COHERENT = 1 << 41;
          /// Support for the `@volatile` memory decoration on storage buffers.
          const MEMORY_DECORATION_VOLATILE = 1 << 42;
@@ -24809,7 +24819,7 @@ index d772bf04f9..8bf8ac40e4 100644
      }
  }
  
-@@ -327,10 +335,36 @@ bitflags::bitflags! {
+@@ -327,10 +337,36 @@ bitflags::bitflags! {
  pub struct ModuleInfo {
      type_flags: Vec<TypeFlags>,
      functions: Vec<FunctionInfo>,
@@ -24846,7 +24856,7 @@ index d772bf04f9..8bf8ac40e4 100644
  impl ops::Index<Handle<crate::Type>> for ModuleInfo {
      type Output = TypeFlags;
      fn index(&self, handle: Handle<crate::Type>) -> &Self::Output {
-@@ -524,6 +558,14 @@ impl crate::TypeInner {
+@@ -524,6 +560,14 @@ impl crate::TypeInner {
              | Self::Pointer { .. }
              | Self::ValuePointer { .. }
              | Self::Struct { .. } => true,
@@ -24861,7 +24871,7 @@ index d772bf04f9..8bf8ac40e4 100644
              Self::Array { .. }
              | Self::Image { .. }
              | Self::Sampler { .. }
-@@ -757,7 +799,9 @@ impl Validator {
+@@ -757,7 +801,9 @@ impl Validator {
          let mut mod_info = ModuleInfo {
              type_flags: Vec::with_capacity(module.types.len()),
              functions: Vec::with_capacity(module.functions.len()),
@@ -24871,7 +24881,7 @@ index d772bf04f9..8bf8ac40e4 100644
              const_expression_types: vec![placeholder; module.global_expressions.len()]
                  .into_boxed_slice(),
          };
-@@ -847,9 +891,41 @@ impl Validator {
+@@ -847,9 +893,41 @@ impl Validator {
                  })?;
          }
  
@@ -24915,7 +24925,7 @@ index d772bf04f9..8bf8ac40e4 100644
                  Err(error) => {
                      return Err(error.and_then(|source| {
                          ValidationError::Function {
-@@ -858,7 +934,7 @@ impl Validator {
+@@ -858,7 +936,7 @@ impl Validator {
                              source,
                          }
                          .with_span_handle(handle, &module.functions)
@@ -24924,7 +24934,7 @@ index d772bf04f9..8bf8ac40e4 100644
                  }
              }
          }
-@@ -875,7 +951,37 @@ impl Validator {
+@@ -875,7 +953,37 @@ impl Validator {
              }
  
              match self.validate_entry_point(ep, module, &mod_info) {
@@ -24963,7 +24973,7 @@ index d772bf04f9..8bf8ac40e4 100644
                  Err(error) => {
                      return Err(error.and_then(|source| {
                          ValidationError::EntryPoint {
-@@ -893,6 +999,193 @@ impl Validator {
+@@ -893,6 +1001,193 @@ impl Validator {
      }
  }
  
@@ -25157,7 +25167,7 @@ index d772bf04f9..8bf8ac40e4 100644
  fn validate_atomic_compare_exchange_struct(
      types: &crate::UniqueArena<crate::Type>,
      members: &[crate::StructMember],
-@@ -904,3 +1197,57 @@ fn validate_atomic_compare_exchange_struct(
+@@ -904,3 +1199,57 @@ fn validate_atomic_compare_exchange_struct(
          && members[1].name.as_deref() == Some("exchanged")
          && types[members[1].ty].inner == crate::TypeInner::Scalar(crate::Scalar::BOOL)
  }

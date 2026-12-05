@@ -528,3 +528,17 @@ The remaining depth variants of `textureGather` pass on Vulkan:
 `depth_3d_coords` 45/45, and `depth_array_3d_coords` 45/45, with no skips or
 failures. Together with the sampled groups above, these results cover every
 `textureGather` CTS dimension and array form on this adapter.
+
+WGSL validation CTS follow-up (December 5, 2026): the full Vulkan
+`webgpu:shader,validation,*` selector passes 32,266/46,476 cases, skips 14,210
+for unsupported adapter features, and has no failures. The first run exposed
+one regression: Naga rejected `@size(2147483647)` while parsing a storage
+buffer struct because its internal 1 GiB type-size ceiling was below what WGSL
+permits. WGSL defines no such general ceiling for this storage type; the size
+attribute must be positive and at least the member type's size. Naga now keeps
+layout sizes representable in its `u32` IR fields while preserving alignment
+headroom. The specific case passes, as does the complete `shader_io,size` CTS
+group (36/36) on both Vulkan and DX12, and the full validation rerun has zero
+failures. References:
+[WGSL limits](https://www.w3.org/TR/WGSL/#limits),
+[WGSL `@size`](https://www.w3.org/TR/WGSL/#size-attribute).
