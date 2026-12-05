@@ -885,7 +885,7 @@ index 3e5f98a051..14f1a126c7 100644
  
  const GPUTextureViewPrototype = GPUTextureView.prototype;
 diff --git a/deno_webgpu/adapter.rs b/deno_webgpu/adapter.rs
-index 4de33c6986..75e333a34a 100644
+index 4de33c6986..d605e16ee3 100644
 --- a/deno_webgpu/adapter.rs
 +++ b/deno_webgpu/adapter.rs
 @@ -1,5 +1,6 @@
@@ -1046,7 +1046,17 @@ index 4de33c6986..75e333a34a 100644
  
      // Associate external memory with the device to encourage V8 to garbage
      // collect devices promptly.
-@@ -201,10 +307,14 @@ impl GPUAdapter {
+@@ -189,6 +295,9 @@ impl GPUAdapter {
+       GPUQueue {
+         instance: self.instance.clone(),
+         error_handler: error_handler.clone(),
++        on_submitted_work_done_lock: std::sync::Arc::new(
++          tokio::sync::Mutex::new(()),
++        ),
+         label: descriptor.label.clone(),
+         id: queue,
+         device,
+@@ -201,10 +310,14 @@ impl GPUAdapter {
        id: device,
        label: descriptor.label,
        queue_obj,
@@ -1062,7 +1072,7 @@ index 4de33c6986..75e333a34a 100644
        limits: SameObject::new(),
        features: SameObject::new(),
        weak: std::sync::OnceLock::new(),
-@@ -245,9 +355,15 @@ impl GPUAdapter {
+@@ -245,9 +358,15 @@ impl GPUAdapter {
  
  #[derive(Debug, thiserror::Error, deno_error::JsError)]
  pub enum CreateDeviceError {
@@ -1078,7 +1088,7 @@ index 4de33c6986..75e333a34a 100644
    #[class(inherit)]
    #[error(transparent)]
    Serde(#[from] serde_json::Error),
-@@ -297,11 +413,14 @@ impl GPUSupportedLimits {
+@@ -297,11 +416,14 @@ impl GPUSupportedLimits {
      self.0.max_bind_groups
    }
  
@@ -1095,7 +1105,7 @@ index 4de33c6986..75e333a34a 100644
    }
  
    #[getter]
-@@ -400,6 +519,11 @@ impl GPUSupportedLimits {
+@@ -400,6 +522,11 @@ impl GPUSupportedLimits {
      self.0.max_buffer_size
    }
  
@@ -1107,7 +1117,7 @@ index 4de33c6986..75e333a34a 100644
    #[getter]
    fn maxVertexAttributes(&self) -> u32 {
      self.0.max_vertex_attributes
-@@ -471,10 +595,21 @@ impl GPUSupportedFeatures {
+@@ -471,10 +598,21 @@ impl GPUSupportedFeatures {
    ) -> Self {
      let set = v8::Set::new(scope);
  
@@ -2445,10 +2455,16 @@ index 5b5e7dd8f1..2e2827f57f 100644
    }
  
 diff --git a/deno_webgpu/queue.rs b/deno_webgpu/queue.rs
-index dee47927f4..6752949352 100644
+index dee47927f4..afe56ec16d 100644
 --- a/deno_webgpu/queue.rs
 +++ b/deno_webgpu/queue.rs
-@@ -7,6 +7,7 @@ use std::time::Duration;
+@@ -2,11 +2,13 @@
+ 
+ use std::cell::RefCell;
+ use std::rc::Rc;
++use std::sync::Arc;
+ use std::time::Duration;
+ 
  use deno_core::cppgc::Ptr;
  use deno_core::futures::channel::oneshot;
  use deno_core::op2;
@@ -2456,7 +2472,7 @@ index dee47927f4..6752949352 100644
  use deno_core::GarbageCollected;
  use deno_core::WebIDL;
  use deno_error::JsErrorBox;
-@@ -20,6 +21,104 @@ use crate::webidl::GPUExtent3D;
+@@ -20,10 +22,113 @@ use crate::webidl::GPUExtent3D;
  use crate::webidl::GPUOrigin3D;
  use crate::Instance;
  
@@ -2561,9 +2577,21 @@ index dee47927f4..6752949352 100644
  pub struct GPUQueue {
    pub instance: Instance,
    pub error_handler: super::error::ErrorHandler,
-@@ -87,9 +186,14 @@ impl GPUQueue {
+ 
++  // `onSubmittedWorkDone()` promises for one queue must settle in call order.
++  // The queue completion callbacks are ordered in wgpu-core, but independently
++  // polled async methods can otherwise wake their JS promises out of order.
++  pub on_submitted_work_done_lock: Arc<tokio::sync::Mutex<()>>,
++
+   pub label: String,
+ 
+   pub id: wgpu_core::id::QueueId,
+@@ -86,10 +191,17 @@ impl GPUQueue {
+   // https://github.com/denoland/deno/issues/29603
    #[async_method]
    async fn on_submitted_work_done(&self) -> Result<(), JsErrorBox> {
++    let _completion_guard = self.on_submitted_work_done_lock.lock().await;
++
      let (sender, receiver) = oneshot::channel::<()>();
 +    let completion_sender =
 +      std::sync::Arc::new(std::sync::Mutex::new(Some(sender)));
@@ -2577,7 +2605,7 @@ index dee47927f4..6752949352 100644
      });
  
      self
-@@ -98,13 +202,21 @@ impl GPUQueue {
+@@ -98,13 +210,21 @@ impl GPUQueue {
  
      let done = Rc::new(RefCell::new(false));
      let done_ = done.clone();
@@ -2603,7 +2631,7 @@ index dee47927f4..6752949352 100644
          }
          tokio::time::sleep(Duration::from_millis(10)).await;
        }
-@@ -120,45 +232,161 @@ impl GPUQueue {
+@@ -120,45 +240,161 @@ impl GPUQueue {
        Ok::<(), JsErrorBox>(())
      };
  
@@ -2648,8 +2676,7 @@ index dee47927f4..6752949352 100644
 +          ),
 +        );
 +        return undefined_value(scope);
-       }
--      None => &buf[(data_offset as usize)..],
++      }
 +      let element_size = if buf.is_typed_array() {
 +        if buf.is_big_int64_array()
 +          || buf.is_big_uint64_array()
@@ -2693,7 +2720,8 @@ index dee47927f4..6752949352 100644
 +            bytes.len(),
 +          );
 +        }
-+      }
+       }
+-      None => &buf[(data_offset as usize)..],
 +      (bytes, 1)
 +    } else {
 +      throw_js_error(
@@ -2775,7 +2803,7 @@ index dee47927f4..6752949352 100644
      let destination = wgpu_types::TexelCopyTextureInfo {
        texture: destination.texture.id,
        mip_level: destination.mip_level,
-@@ -184,6 +412,7 @@ impl GPUQueue {
+@@ -184,6 +420,7 @@ impl GPUQueue {
        .err();
  
      self.error_handler.push_error(err);

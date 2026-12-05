@@ -608,3 +608,21 @@ curated `webgpu:shader,execution,*` selectors also completed on DX12 with zero
 failed cases, matching Vulkan. For the exercised texture sampling selector,
 126/144 cases pass and 18 are skipped; boolean conversion passes 64/80 and
 skips 16. f16 and subgroup cases depend on adapter features and remain skipped.
+
+Full CTS audit and queue-order correction (December 5, 2026): running the
+pinned CTS global selector `webgpu:*` on Vulkan executed 27,889 cases: 22,120
+passed, 5,738 were skipped, and 31 failed. Thirty failures are from
+`webgpu:api,validation,capability_checks,limits,maxColorAttachmentBytesPerSample`
+with 4x multisampling and `rgba32uint`-based attachment combinations; wgpu
+already records this selector in `cts_runner/fail.lst` because WebGPU does not
+guarantee multisampling support for `rgba32uint`. The remaining failure,
+`webgpu:api,operation,onSubmittedWorkDone:many,parallel_order`, exposed that
+independently polled Deno promises could settle out of order despite the
+wgpu-core completion callbacks being queued in call order. The Deno GPUQueue
+binding now serializes completion waits per queue. The focused
+`onSubmittedWorkDone:*` group passes all 5/5 tests on both Vulkan and DX12,
+including the reproduced ordering case. The full CTS global selector has not
+yet been rerun after this correction. The ordering requirement is in the
+[WebGPU Promise Ordering section](https://www.w3.org/TR/webgpu/#promise-ordering).
+The full run log is retained outside the repository at
+`C:\Users\USER\full-cts-vulkan-20261205.log`.
