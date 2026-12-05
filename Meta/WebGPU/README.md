@@ -398,9 +398,13 @@ objects release their core handle on collection and implement `destroy()`. The
 wrapper passes `cargo check -p deno_webgpu`. A `cts_runner` integration test
 now exercises both source forms through the JavaScript API, samples a known
 RGBA pixel through `texture_external`, and checks the GPU readback within one
-8-bit channel step. The test passes on Vulkan, alongside the lower-level wgpu
-smoke example. This directed runtime test does not replace the browser CTS
-cases, and video color conversion remains outstanding. The current cumulative
-patch includes the wrapper and regression test and applies cleanly in both
-directions against its target source revision. Full WebGPU/WGSL conformance
-remains in progress.
+8-bit channel step. All five `cts_runner` integration tests pass, including
+this Vulkan test; the separate lower-level wgpu smoke example passes too. The
+official CTS `createBindGroup:external_texture` group passes 76/82 cases; six
+skip because `texture-formats-tier1` is not exposed. The render-pipeline
+`external_texture` group passes 2/2 on Vulkan, so its stale `fails-if(vulkan)`
+annotation was removed and the bind-group selector was added to the curated
+test list. Video-source color conversion remains outstanding. The current
+cumulative patch includes the wrapper, regression test, CTS list update, and
+applies cleanly in both directions against its target source revision. Full
+WebGPU/WGSL conformance remains in progress.
