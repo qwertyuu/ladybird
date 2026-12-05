@@ -3436,6 +3436,22 @@ index 7fb30e7929..8706d34677 100644
  }
  
  @group(0) @binding(0)
+diff --git a/naga/src/arena/handle.rs b/naga/src/arena/handle.rs
+index 5b9c2441e4..2d073f0368 100644
+--- a/naga/src/arena/handle.rs
++++ b/naga/src/arena/handle.rs
+@@ -44,7 +44,10 @@ impl BadHandle {
+ pub struct Handle<T> {
+     index: Index,
+     #[cfg_attr(any(feature = "serialize", feature = "deserialize"), serde(skip))]
+-    marker: PhantomData<T>,
++    // Handles are indices and do not own the arena value. Keep the type
++    // parameter covariant without propagating its auto-trait requirements;
++    // this also permits arenas with parent-linked nodes.
++    marker: PhantomData<fn() -> T>,
+ }
+ 
+ impl<T> Clone for Handle<T> {
 diff --git a/naga/src/back/dot/mod.rs b/naga/src/back/dot/mod.rs
 index 9c617a3b1e..37ee609999 100644
 --- a/naga/src/back/dot/mod.rs
@@ -75143,10 +75159,18 @@ index fdad0477d6..24b2fb34d2 100644
      let _e3 = w_mem.arr;
      output = _e3;
 diff --git a/player/src/lib.rs b/player/src/lib.rs
-index 7e2100aa6c..afdf977394 100644
+index 7e2100aa6c..facab62977 100644
 --- a/player/src/lib.rs
 +++ b/player/src/lib.rs
-@@ -1264,6 +1264,8 @@ impl Player {
+@@ -1114,6 +1114,7 @@ impl Player {
+                 offset,
+                 size,
+             },
++            C::ClearVertexBuffer { slot } => C::ClearVertexBuffer { slot },
+             C::SetBlendConstant(color) => C::SetBlendConstant(color),
+             C::SetStencilReference(val) => C::SetStencilReference(val),
+             C::SetViewport {
+@@ -1264,6 +1265,8 @@ impl Player {
              view: self.resolve_texture_view_id(attachment.view),
              depth: attachment.depth,
              stencil: attachment.stencil,
@@ -80097,6 +80121,26 @@ index 025f2d3248..32fe884d60 100644
      // `VK_ATTACHMENT_STORE_OP_NONE` provided by `VK_VERSION_1_3`.
      store_op_none: bool,
  
+diff --git a/wgpu-info/src/human.rs b/wgpu-info/src/human.rs
+index c666e5107d..20e5ff9f97 100644
+--- a/wgpu-info/src/human.rs
++++ b/wgpu-info/src/human.rs
+@@ -148,6 +148,7 @@ fn print_adapter(output: &mut impl io::Write, report: &AdapterReport, idx: usize
+         max_texture_dimension_3d,
+         max_texture_array_layers,
+         max_bind_groups,
++        max_bind_groups_plus_vertex_buffers,
+         max_bindings_per_bind_group,
+         max_dynamic_uniform_buffers_per_pipeline_layout,
+         max_dynamic_storage_buffers_per_pipeline_layout,
+@@ -203,6 +204,7 @@ fn print_adapter(output: &mut impl io::Write, report: &AdapterReport, idx: usize
+     writeln!(output, "\t\t                           Max Texture Dimension 3d: {max_texture_dimension_3d}")?;
+     writeln!(output, "\t\t                           Max Texture Array Layers: {max_texture_array_layers}")?;
+     writeln!(output, "\t\t                                    Max Bind Groups: {max_bind_groups}")?;
++    writeln!(output, "\t\t            Max Bind Groups Plus Vertex Buffers: {max_bind_groups_plus_vertex_buffers}")?;
+     writeln!(output, "\t\t                        Max Bindings Per Bind Group: {max_bindings_per_bind_group}")?;
+     writeln!(output, "\t\t    Max Dynamic Uniform Buffers Per Pipeline Layout: {max_dynamic_uniform_buffers_per_pipeline_layout}")?;
+     writeln!(output, "\t\t    Max Dynamic Storage Buffers Per Pipeline Layout: {max_dynamic_storage_buffers_per_pipeline_layout}")?;
 diff --git a/wgpu-naga-bridge/src/lib.rs b/wgpu-naga-bridge/src/lib.rs
 index 91a200bdff..e0ad171569 100644
 --- a/wgpu-naga-bridge/src/lib.rs

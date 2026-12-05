@@ -411,3 +411,9 @@ Video-source color conversion remains outstanding. The current
 cumulative patch includes the wrapper, regression test, CTS list update, and
 applies cleanly in both directions against its target source revision. Full
 WebGPU/WGSL conformance remains in progress.
+
+Workspace build follow-up: `cargo check --workspace` now passes after carrying
+the new bind-group-plus-vertex-buffer limit through `wgpu-info`, handling the
+`ClearVertexBuffer` render command in `player`, and making Naga's non-owning
+arena handles safe for parent-linked diagnostic-filter nodes. Naga's 191
+library tests pass with SPIR-V output enabled.
