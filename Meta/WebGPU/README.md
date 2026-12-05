@@ -457,3 +457,14 @@ execution run yields `flow_control,*` 140/140 on Vulkan and `memory_model,*` 66 
 92 skipped, 0 failed. The `shader_io,*` partition currently has 439 passed, 594 skipped, and
 8 failures in multisample interpolation/fragment builtins; those are under investigation.
 Full WebGPU/WGSL conformance remains outstanding.
+
+Fragment-position follow-up (December 5, 2026): the SPIR-V backend now centers
+fragment `@builtin(position).xy` using `floor(xy) + 0.5`, matching WebGPU when
+Vulkan sample shading reports per-sample `FragCoord` locations. The CTS
+`fragment_builtins:inputs,position:*` selector passes 32/32 on both Vulkan and
+DX12, so its stale `fails-if(dx12,vulkan)` annotation was removed. Re-running
+the full Vulkan `shader_io,*` partition now gives 443 passed, 594 skipped, and
+4 failed; all four remaining failures are multisample `sample_mask` cases.
+WGSL permits either the full raster coverage mask or just the current sample
+bit for that input, so those tests do not establish a spec violation. Full
+WebGPU/WGSL conformance remains outstanding.

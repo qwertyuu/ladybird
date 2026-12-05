@@ -257,7 +257,7 @@ index 955f1002c4..17507ad79f 100644
  );
  core.registerErrorBuilder(
 diff --git a/cts_runner/test.lst b/cts_runner/test.lst
-index 331532250d..d40c23eda6 100644
+index 331532250d..4aa9ebd650 100644
 --- a/cts_runner/test.lst
 +++ b/cts_runner/test.lst
 @@ -50,7 +50,7 @@ webgpu:api,operation,rendering,depth:*
@@ -440,7 +440,15 @@ index 331532250d..d40c23eda6 100644
  webgpu:api,validation,texture,destroy:twice:*
  webgpu:api,validation,texture,float32_filterable:create_bind_group:*
  webgpu:api,validation,texture,rg11b10ufloat_renderable:*
-@@ -347,118 +379,8 @@ webgpu:shader,execution,shader_io,fragment_builtins:subgroup_invocation_id:*
+@@ -339,7 +371,6 @@ fails-if(metal) webgpu:shader,execution,robust_access_vertex:vertex_buffer_acces
+ webgpu:shader,execution,shader_io,fragment_builtins:inputs,front_facing:*
+ webgpu:shader,execution,shader_io,fragment_builtins:inputs,interStage,centroid:*
+ fails-if(vulkan) webgpu:shader,execution,shader_io,fragment_builtins:inputs,interStage:*
+-fails-if(dx12,vulkan) webgpu:shader,execution,shader_io,fragment_builtins:inputs,position:*
+ webgpu:shader,execution,shader_io,fragment_builtins:inputs,sample_index:*
+ fails-if(dx12,vulkan) webgpu:shader,execution,shader_io,fragment_builtins:inputs,sample_mask:*
+ webgpu:shader,execution,shader_io,fragment_builtins:primitive_index,*
+@@ -347,118 +378,8 @@ webgpu:shader,execution,shader_io,fragment_builtins:subgroup_invocation_id:*
  webgpu:shader,execution,shader_io,fragment_builtins:subgroup_size:*
  webgpu:shader,execution,statement,compound:*
  
@@ -11750,7 +11758,7 @@ index df115a83fd..a829e46a73 100644
      /// Operations which have been wrapped in a helper function. The value is
      /// the ID of the function, which should be called instead of emitting code
 diff --git a/naga/src/back/spv/writer.rs b/naga/src/back/spv/writer.rs
-index 5fc74350ca..fd795d1c2b 100644
+index 5fc74350ca..eb80106d73 100644
 --- a/naga/src/back/spv/writer.rs
 +++ b/naga/src/back/spv/writer.rs
 @@ -8,10 +8,10 @@ use super::{
@@ -12218,7 +12226,7 @@ index 5fc74350ca..fd795d1c2b 100644
              let class = spirv::StorageClass::Input;
              let handle_ty = ir_module.types[argument.ty].inner.is_handle();
              let argument_type_id = if handle_ty {
-@@ -1229,24 +1563,61 @@ impl Writer {
+@@ -1229,24 +1563,70 @@ impl Writer {
              if let Some(ref mut iface) = interface {
                  let id = if let Some(ref binding) = argument.binding {
                      let name = argument.name.as_deref();
@@ -12229,14 +12237,6 @@ index 5fc74350ca..fd795d1c2b 100644
 -                        class,
 -                        name,
 -                        argument.ty,
--                        binding,
--                    )?;
--                    iface.varying_ids.push(varying_id);
--                    let id = self.load_io_with_f16_polyfill(
--                        &mut prelude.body,
--                        varying_id,
--                        argument_type_id,
--                    );
 +                    let mut varying_id_for_argument = None;
 +
 +                    let id = match *binding {
@@ -12289,6 +12289,21 @@ index 5fc74350ca..fd795d1c2b 100644
 +                            )
 +                        }
 +                    };
++                    let is_position = matches!(
+                         binding,
+-                    )?;
+-                    iface.varying_ids.push(varying_id);
+-                    let id = self.load_io_with_f16_polyfill(
+-                        &mut prelude.body,
+-                        varying_id,
+-                        argument_type_id,
++                        crate::Binding::BuiltIn(crate::BuiltIn::Position { .. })
+                     );
++                    let id = if iface.stage == crate::ShaderStage::Fragment && is_position {
++                        self.center_fragment_position(&mut prelude.body, id)
++                    } else {
++                        id
++                    };
                      if binding == &crate::Binding::BuiltIn(crate::BuiltIn::LocalInvocationIndex) {
                          local_invocation_index_id = Some(id);
 -                        local_invocation_index_var_id = Some(varying_id);
@@ -12296,7 +12311,7 @@ index 5fc74350ca..fd795d1c2b 100644
                      }
  
                      id
-@@ -1259,22 +1630,63 @@ impl Writer {
+@@ -1259,22 +1639,72 @@ impl Writer {
                          let type_id = self.get_handle_type_id(member.ty);
                          let name = member.name.as_deref();
                          let binding = member.binding.as_ref().unwrap();
@@ -12363,6 +12378,15 @@ index 5fc74350ca..fd795d1c2b 100644
 +                                )
 +                            }
 +                        };
++                        let id = if iface.stage == crate::ShaderStage::Fragment
++                            && matches!(
++                                binding,
++                                crate::Binding::BuiltIn(crate::BuiltIn::Position { .. })
++                            ) {
++                            self.center_fragment_position(&mut prelude.body, id)
++                        } else {
++                            id
++                        };
                          constituent_ids.push(id);
                          if binding == &crate::Binding::BuiltIn(crate::BuiltIn::LocalInvocationIndex)
                          {
@@ -12372,7 +12396,7 @@ index 5fc74350ca..fd795d1c2b 100644
                          }
                      }
                      prelude.body.push(Instruction::composite_construct(
-@@ -1310,10 +1722,51 @@ impl Writer {
+@@ -1310,10 +1740,51 @@ impl Writer {
                          0
                      },
                  });
@@ -12424,7 +12448,7 @@ index 5fc74350ca..fd795d1c2b 100644
          let return_type_id = match ir_function.result {
              Some(ref result) => {
                  if let Some(ref mut iface) = interface {
-@@ -1476,7 +1929,38 @@ impl Writer {
+@@ -1476,7 +1947,38 @@ impl Writer {
                  }
                  _ => {
                      // Handle globals are pre-emitted and should be loaded automatically.
@@ -12464,7 +12488,7 @@ index 5fc74350ca..fd795d1c2b 100644
                          let var_type_id = self.get_handle_type_id(var.ty);
                          let id = self.id_gen.next();
                          prelude
-@@ -1740,6 +2224,7 @@ impl Writer {
+@@ -1740,6 +2242,7 @@ impl Writer {
                  mesh_info: entry_point.mesh_info.clone(),
                  workgroup_size: entry_point.workgroup_size,
              }),
@@ -12472,7 +12496,7 @@ index 5fc74350ca..fd795d1c2b 100644
              debug_info,
          )?;
  
-@@ -1774,7 +2259,25 @@ impl Writer {
+@@ -1774,7 +2277,25 @@ impl Writer {
                              )?,
                          }
                      }
@@ -12499,7 +12523,7 @@ index 5fc74350ca..fd795d1c2b 100644
                  }
                  if let Some(ref result) = entry_point.function.result {
                      if contains_builtin(
-@@ -1921,7 +2424,9 @@ impl Writer {
+@@ -1921,7 +2442,9 @@ impl Writer {
                          self.request_image_format_capabilities(format.into())?;
                          false
                      }
@@ -12510,7 +12534,7 @@ index 5fc74350ca..fd795d1c2b 100644
                  };
  
                  match dim {
-@@ -2130,6 +2635,22 @@ impl Writer {
+@@ -2130,6 +2653,22 @@ impl Writer {
                          }
                      }
                  }
@@ -12533,7 +12557,7 @@ index 5fc74350ca..fd795d1c2b 100644
                  crate::TypeInner::Struct {
                      ref members,
                      span: _,
-@@ -3139,6 +3660,9 @@ impl Writer {
+@@ -3139,6 +3678,9 @@ impl Writer {
                      Bi::WorkGroupId => BuiltIn::WorkgroupId,
                      Bi::WorkGroupSize => BuiltIn::WorkgroupSize,
                      Bi::NumWorkGroups => BuiltIn::NumWorkgroups,
@@ -12543,7 +12567,67 @@ index 5fc74350ca..fd795d1c2b 100644
                      // Subgroup
                      Bi::NumSubgroups => {
                          self.require_any(
-@@ -3355,9 +3879,26 @@ impl Writer {
+@@ -3258,6 +3800,59 @@ impl Writer {
+         }
+     }
+ 
++    /// WebGPU defines fragment `position.xy` at the pixel center. With Vulkan
++    /// sample shading enabled, SPIR-V `FragCoord.xy` may instead contain the
++    /// current sample location, so round it back to the pixel center.
++    fn center_fragment_position(&mut self, body: &mut Vec<Instruction>, position: Word) -> Word {
++        let f32_type = self.get_f32_type_id();
++        let vec2_type = self.get_vec2f_type_id();
++        let vec4_type = self.get_numeric_type_id(NumericType::Vector {
++            size: crate::VectorSize::Quad,
++            scalar: crate::Scalar::F32,
++        });
++        let xy_type = vec2_type;
++        let x = self.id_gen.next();
++        body.push(Instruction::composite_extract(f32_type, x, position, &[0]));
++        let y = self.id_gen.next();
++        body.push(Instruction::composite_extract(f32_type, y, position, &[1]));
++        let xy = self.id_gen.next();
++        body.push(Instruction::composite_construct(xy_type, xy, &[x, y]));
++        let floor = self.id_gen.next();
++        body.push(Instruction::ext_inst_gl_op(
++            self.gl450_ext_inst_id,
++            spirv::GlslStd450Op::Floor,
++            xy_type,
++            floor,
++            &[xy],
++        ));
++        let half = self.get_constant_scalar(crate::Literal::F32(0.5));
++        let half_vec = self.id_gen.next();
++        body.push(Instruction::composite_construct(
++            vec2_type,
++            half_vec,
++            &[half, half],
++        ));
++        let centered_xy = self.id_gen.next();
++        body.push(Instruction::binary(
++            spirv::Op::FAdd,
++            vec2_type,
++            centered_xy,
++            floor,
++            half_vec,
++        ));
++        let z = self.id_gen.next();
++        body.push(Instruction::composite_extract(f32_type, z, position, &[2]));
++        let w = self.id_gen.next();
++        body.push(Instruction::composite_extract(f32_type, w, position, &[3]));
++        let result = self.id_gen.next();
++        body.push(Instruction::composite_construct(
++            vec4_type,
++            result,
++            &[centered_xy, z, w],
++        ));
++        result
++    }
++
+     /// Store an IO variable, converting from `f16` to `f32` if polyfill is active.
+     pub(super) fn store_io_with_f16_polyfill(
+         &mut self,
+@@ -3355,9 +3950,26 @@ impl Writer {
          let init_word = global_variable
              .init
              .map(|constant| self.constant_ids[constant]);
@@ -12573,7 +12657,7 @@ index 5fc74350ca..fd795d1c2b 100644
  
          // generate the wrapping structure if needed
          let pointer_type_id = if global_needs_wrapper(ir_module, global_variable) {
-@@ -3449,6 +3990,80 @@ impl Writer {
+@@ -3449,6 +4061,80 @@ impl Writer {
          Ok(id)
      }
  
@@ -12654,7 +12738,7 @@ index 5fc74350ca..fd795d1c2b 100644
      /// Write the necessary decorations for a struct member.
      ///
      /// Emit decorations for the `index`'th member of the struct type
-@@ -3626,7 +4241,14 @@ impl Writer {
+@@ -3626,7 +4312,14 @@ impl Writer {
          }
  
          // write all types
@@ -12670,7 +12754,7 @@ index 5fc74350ca..fd795d1c2b 100644
              self.write_type_declaration_arena(ir_module, handle)?;
          }
  
-@@ -3635,6 +4257,22 @@ impl Writer {
+@@ -3635,6 +4328,22 @@ impl Writer {
              if var.space == crate::AddressSpace::Uniform {
                  self.write_std140_compat_type_declaration(ir_module, var.ty)?;
              }
@@ -12693,7 +12777,7 @@ index 5fc74350ca..fd795d1c2b 100644
          }
  
          // write all const-expressions as constants
-@@ -3666,7 +4304,22 @@ impl Writer {
+@@ -3666,7 +4375,22 @@ impl Writer {
                  }
                  _ => {
                      let id = self.write_global_variable(ir_module, var)?;
@@ -12717,7 +12801,7 @@ index 5fc74350ca..fd795d1c2b 100644
                  }
              };
              self.global_variables.insert(handle, gvar);
-@@ -3698,7 +4351,19 @@ impl Writer {
+@@ -3698,7 +4422,19 @@ impl Writer {
                      continue;
                  }
              }
@@ -12738,7 +12822,7 @@ index 5fc74350ca..fd795d1c2b 100644
              self.lookup_function.insert(handle, id);
          }
  
-@@ -3767,6 +4432,117 @@ impl Writer {
+@@ -3767,6 +4503,117 @@ impl Writer {
      ) -> Result<(), Error> {
          self.reset();
  
@@ -12856,7 +12940,7 @@ index 5fc74350ca..fd795d1c2b 100644
          // Try to find the entry point and corresponding index
          let ep_index = match pipeline_options {
              Some(po) => {
-@@ -3846,3 +4622,137 @@ fn test_write_physical_layout() {
+@@ -3846,3 +4693,137 @@ fn test_write_physical_layout() {
      writer.write_physical_layout();
      assert_eq!(writer.physical_layout.bound, 3);
  }
@@ -80122,7 +80206,7 @@ index 6e27081aac..3a17cafa5c 100644
          Vf::Float64 | Vf::Float64x2 | Vf::Float64x3 | Vf::Float64x4 => unimplemented!(),
      }
 diff --git a/wgpu-hal/src/dx12/adapter.rs b/wgpu-hal/src/dx12/adapter.rs
-index 1e54cec016..8b6a472ae7 100644
+index 1e54cec016..40810e48d4 100644
 --- a/wgpu-hal/src/dx12/adapter.rs
 +++ b/wgpu-hal/src/dx12/adapter.rs
 @@ -879,6 +879,7 @@ impl super::Adapter {
@@ -80142,7 +80226,7 @@ index 1e54cec016..8b6a472ae7 100644
 -                        - 1, // - 1 for position
 +                    max_inter_stage_shader_variables: (Direct3D12::D3D12_VS_OUTPUT_REGISTER_COUNT
 +                        - 1)
-+                        .min(Direct3D12::D3D12_PS_INPUT_REGISTER_COUNT - 2), // Position plus a fragment system-value register
++                    .min(Direct3D12::D3D12_PS_INPUT_REGISTER_COUNT - 2), // Position plus a fragment system-value register
                      max_immediate_size,
                      max_bind_groups,
                      max_dynamic_uniform_buffers_per_pipeline_layout,
