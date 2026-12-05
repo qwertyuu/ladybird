@@ -1,0 +1,186 @@
+diff --git a/naga/src/back/hlsl/help.rs b/naga/src/back/hlsl/help.rs
+index 8083d15e86..0a1e712287 100644
+--- a/naga/src/back/hlsl/help.rs
++++ b/naga/src/back/hlsl/help.rs
+@@ -1977,10 +1977,10 @@ impl<W: Write> super::Writer<'_, W> {
+                         let member = &members[index as usize];
+ 
+                         match module.types[member.ty].inner {
+-                            crate::TypeInner::Matrix {
+-                                rows: crate::VectorSize::Bi,
+-                                ..
+-                            } if member.binding.is_none() => {
++                            crate::TypeInner::Matrix { rows, scalar, .. }
++                                if member.binding.is_none()
++                                    && (rows == crate::VectorSize::Bi || scalar.width == 2) =>
++                            {
+                                 let ty = base_ty_handle.unwrap();
+                                 let access = WrappedStructMatrixAccess { ty, index };
+ 
+diff --git a/naga/src/back/hlsl/writer.rs b/naga/src/back/hlsl/writer.rs
+index 50e4a79f97..5b9a54102c 100644
+--- a/naga/src/back/hlsl/writer.rs
++++ b/naga/src/back/hlsl/writer.rs
+@@ -1474,16 +1474,51 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+         let mut last_offset = 0;
+         for (index, member) in members.iter().enumerate() {
+             if member.binding.is_none() && member.offset > last_offset {
+-                // using int as padding should work as long as the backend
+-                // doesn't support a type that's less than 4 bytes in size
+-                // (Error::UnsupportedScalar catches this)
+-                let padding = (member.offset - last_offset) / 4;
+-                for i in 0..padding {
+-                    writeln!(self.out, "{}int _pad{}_{};", back::INDENT, index, i)?;
++                // HLSL constant buffers can contain 16-bit values when f16 is enabled.
++                // Preserve the byte layout with half-sized padding fields as needed.
++                let padding_bytes = member.offset - last_offset;
++                let mut remaining = padding_bytes;
++                let mut offset = last_offset;
++                let mut field_index = 0;
++                while remaining >= 2 {
++                    if offset % 4 == 2 || remaining < 4 {
++                        writeln!(
++                            self.out,
++                            "{}half _pad{}_half{};",
++                            back::INDENT,
++                            index,
++                            field_index
++                        )?;
++                        offset += 2;
++                        remaining -= 2;
++                    } else {
++                        writeln!(
++                            self.out,
++                            "{}int _pad{}_{};",
++                            back::INDENT,
++                            index,
++                            field_index
++                        )?;
++                        offset += 4;
++                        remaining -= 4;
++                    }
++                    field_index += 1;
+                 }
+             }
+             let ty_inner = &module.types[member.ty].inner;
+-            last_offset = member.offset + ty_inner.size_hlsl(module.to_ctx())?;
++            let member_size = match *ty_inner {
++                TypeInner::Matrix {
++                    columns,
++                    rows: crate::VectorSize::Tri,
++                    scalar,
++                } if member.binding.is_none() && scalar.width == 2 => {
++                    // The split HLSL columns include their WGSL stride padding.
++                    columns as u32
++                        * (proc::Alignment::from(crate::VectorSize::Tri) * scalar.width as u32)
++                }
++                _ => ty_inner.size_hlsl(module.to_ctx())?,
++            };
++            last_offset = member.offset + member_size;
+ 
+             // The indentation is only for readability
+             write!(self.out, "{}", back::INDENT)?;
+@@ -1509,7 +1544,9 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+                     rows,
+                     columns,
+                     scalar,
+-                } if member.binding.is_none() && rows == crate::VectorSize::Bi => {
++                } if member.binding.is_none()
++                    && (rows == crate::VectorSize::Bi || scalar.width == 2) =>
++                {
+                     let vec_ty = TypeInner::Vector { size: rows, scalar };
+                     let field_name_key = NameKey::StructMember(handle, index as u32);
+ 
+@@ -1519,6 +1556,12 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+                         }
+                         self.write_value_type(module, &vec_ty)?;
+                         write!(self.out, " {}_{}", &self.names[&field_name_key], i)?;
++                        // WGSL matCx3<f16> columns have an 8-byte stride. HLSL
++                        // constant-buffer matrix packing does not preserve it, so
++                        // represent the columns directly and fill their 2-byte gaps.
++                        if scalar.width == 2 && rows == crate::VectorSize::Tri {
++                            write!(self.out, "; half _pad_mat{}_{}", index, i)?;
++                        }
+                     }
+                 }
+                 _ => {
+@@ -1550,9 +1593,26 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+ 
+         // add padding at the end since sizes of types don't get rounded up to their alignment in HLSL
+         if members.last().unwrap().binding.is_none() && span > last_offset {
+-            let padding = (span - last_offset) / 4;
+-            for i in 0..padding {
+-                writeln!(self.out, "{}int _end_pad_{};", back::INDENT, i)?;
++            let padding_bytes = span - last_offset;
++            let mut remaining = padding_bytes;
++            let mut offset = last_offset;
++            let mut field_index = 0;
++            while remaining >= 2 {
++                if offset % 4 == 2 || remaining < 4 {
++                    writeln!(
++                        self.out,
++                        "{}half _end_pad_half{};",
++                        back::INDENT,
++                        field_index
++                    )?;
++                    offset += 2;
++                    remaining -= 2;
++                } else {
++                    writeln!(self.out, "{}int _end_pad_{};", back::INDENT, field_index)?;
++                    offset += 4;
++                    remaining -= 4;
++                }
++                field_index += 1;
+             }
+         }
+ 
+@@ -3425,10 +3485,10 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+                         let member = &members[index as usize];
+ 
+                         match module.types[member.ty].inner {
+-                            TypeInner::Matrix {
+-                                rows: crate::VectorSize::Bi,
+-                                ..
+-                            } if member.binding.is_none() => {
++                            TypeInner::Matrix { rows, scalar, .. }
++                                if member.binding.is_none()
++                                    && (rows == crate::VectorSize::Bi || scalar.width == 2) =>
++                            {
+                                 let ty = base_ty_handle.unwrap();
+                                 self.write_wrapped_struct_matrix_get_function_name(
+                                     WrappedStructMatrixAccess { ty, index },
+@@ -4849,6 +4909,34 @@ mod linear_indexing_tests {
+         assert!(output.contains("2u * 3u"));
+         assert!(output.contains("_NagaConstants.first_vertex"));
+     }
++
++    #[test]
++    fn f16_uniform_struct_padding_preserves_half_offsets() {
++        let module = crate::front::wgsl::parse_str(
++            "enable f16;
++             struct Inputs { scalar: f16, vector: vec3<f16>, matrix: mat2x3<f16>, }
++             @group(0) @binding(0) var<uniform> inputs: Inputs;
++             @compute @workgroup_size(1)
++             fn main() { let value = inputs.scalar + inputs.vector.x + inputs.matrix[0][0]; }",
++        )
++        .unwrap();
++        let info = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all())
++            .validate(&module)
++            .unwrap();
++
++        let mut output = String::new();
++        let options = Options::default();
++        let pipeline_options = PipelineOptions::default();
++        let mut writer = super::super::Writer::new(&mut output, &options, &pipeline_options);
++        writer.write(&module, &info, None).unwrap();
++
++        assert!(output.contains("half _pad1_half0;"));
++        assert!(output.contains("int _pad1_1;"));
++        assert!(output.contains("half3"));
++        assert!(output.contains("half _pad_mat2_0;"));
++        assert!(output.contains("matrix__1"));
++        assert!(!output.contains("_end_pad"));
++    }
+ }
+ 
+ pub(super) struct MatrixType {

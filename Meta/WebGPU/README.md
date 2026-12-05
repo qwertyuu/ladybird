@@ -665,3 +665,13 @@ WGSL `loop` continuing scope fix (December 5, 2026): CTS `webgpu:shader,executio
 WGSL adjacent subtraction and unary negation (December 5, 2026): `expression,precedence` generated expressions such as `3--7` after removing whitespace. WGSL tokenization is context-aware: after an expression, this is binary subtraction followed by unary negation, while `--` remains the decrement token in a variable-update statement. Naga's additive-expression parser now performs that disambiguation and restores the second minus token. CTS `webgpu:shader,execution,expression,precedence,*` passes 152/152 on Vulkan and 152/152 on DX12; a Naga regression test parses and validates `3i--7i`.
 
 Additional shader execution coverage: `expression,access` passes 511/747 with 236 f16 skips on Vulkan and DX12. Twenty-one low-cardinality built-in groups (82 selected subcases) pass 74 and skip 16 f16 cases on both backends. Partial sweeps were stopped for runtime: `expression,binary` reached 164/3,413 Vulkan cases with no failures observed before interruption, and a broader 87-group built-in batch reached 1,154/2,036 Vulkan cases with no failures observed before interruption. Neither partial sweep is counted as a completed pass; DX12 was not run for those incomplete batches.
+
+HLSL f16 uniform layout correction (December 5, 2026): explicitly forcing
+`DENO_WEBGPU_BACKEND=dx12` exposed incorrect padding for half-sized uniform
+members and matrices. Naga's HLSL writer now emits 16-bit-aware struct padding,
+splits f16 matrix columns where DXC constant-buffer packing differs from WGSL,
+and accounts for each column's full stride. Apply
+`naga-29.0.4-hlsl-f16-layout.patch` after
+`wgpu-29.0.4-linear-indexing.patch`. A dedicated Naga layout test passes, and
+all 916 `expression,binary` f16 CTS selectors pass on DX12 with no skips or
+failures. The patch applies cleanly on top of the existing backport.
