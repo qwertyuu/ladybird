@@ -149,9 +149,11 @@ compound blocks, control statements, switch bodies, loop bodies, and continuing
 blocks, and applies them to uniformity diagnostics. Fragment-stage derivative
 uniformity checks are enabled. Filter inheritance through function calls uses
 the callee's diagnostic scope. On Windows, focused CTS runs pass
-`valid_locations` (68/68) and `diagnostic_scoping` (18/18). The broad parse
-family reports 3,324 pass, 7 failures, and 3 feature skips, down from 3,141
-pass and 190 failures in the earlier run documented above. Exact hexadecimal
+`valid_locations` (68/68) and `diagnostic_scoping` (18/18). An earlier broad parse run reported 3,324 pass, 7 failures, and 3 feature skips,
+down from 3,141 pass and 190 failures. The full current parse subtree (3,314
+cases, rerun December 6, 2026) now reports 3,311 pass and 3 `subgroups` skips
+on DX12, and 3,217 pass and 97 `shader-f16` skips on Vulkan; both backends have
+zero failures. Exact hexadecimal
 `f16` literals are now parsed and checked for exact representability. NUL
 characters in comments and unterminated block comments are rejected (CTS: 6/6
 NUL cases, 2/2 block-comment cases). Abstract integer defaulting and
