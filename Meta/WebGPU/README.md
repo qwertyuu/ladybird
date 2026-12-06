@@ -688,7 +688,6 @@ with zero skips or failures. Naga's complete test command passes 192 library,
 explicitly skipped because `spirv-as` is unavailable. Apply
 `naga-29.0.4-hlsl-abstract-types.patch` after
 `naga-29.0.4-hlsl-f16-layout.patch`.
-
 DX12 HLSL execution fixes (December 6, 2026): the expanded built-in CTS sweep
 found incorrect HLSL for f16 bitcasts and texture queries, plus driver failures
 in packed-dot and half-precision `reflect` intrinsics. The added
@@ -698,25 +697,11 @@ Apply it from the wgpu 29.0.4 root after `naga-29.0.4-hlsl-abstract-types.patch`
 
 Validation on Windows DX12: all four sampled `textureGather` tests filtered to
 `stencil8` pass 126/126 (54 + 9 + 54 + 9 cases), including the 99 previously
-failing selectors; `textureNumLayers` passes 88/88 and `textureNumLevels`
-passes 14/14. Focused `dot4I8Packed`/`dot4U8Packed` pass 4/4 each, and f16
-`reflect` passes 27/27. Naga's HLSL-enabled library tests pass 192/192 and WGSL
-snapshot conversion passes. The patch applies cleanly after the documented
-backport sequence. The larger built-in sweep continues; these focused results
-do not represent full CTS or specification conformance.
-DX12 HLSL execution fixes (December 6, 2026): the expanded built-in CTS sweep
-found incorrect HLSL for f16 bitcasts and texture queries, plus driver failures
-in packed-dot and half-precision `reflect` intrinsics. The added
-`naga-29.0.4-hlsl-execution.patch` also remaps stencil SRVs from the D3D12
-stencil plane's green channel to shader red, matching Dawn's D3D12 behavior.
-Apply it from the wgpu 29.0.4 root after `naga-29.0.4-hlsl-abstract-types.patch`.
-
-Validation on Windows DX12: all four sampled `textureGather` tests filtered to
-`stencil8` pass 126/126 (54 + 9 + 54 + 9 cases), including the 99 previously
-failing selectors; `textureNumLayers` passes 88/88 and `textureNumLevels`
-passes 14/14. Focused `dot4I8Packed`/`dot4U8Packed` pass 4/4 each, and f16
-`reflect` passes 27/27. Naga's HLSL-enabled library tests pass 192/192 and WGSL
-snapshot conversion passes. The patch applies cleanly after the documented
-backport sequence. The broader `textureGather` format/stage matrix remains to
-be completed; these focused results do not represent full CTS or specification
-conformance.
+failing selectors. A constrained all-format compute matrix across the four
+sampled texture shapes passes 244/396, with 152 CTS skips and zero failures;
+all four `rgba8unorm` shape witnesses also pass. `textureNumLayers` passes
+88/88 and `textureNumLevels` passes 14/14. Focused `dot4I8Packed` and
+`dot4U8Packed` pass 4/4 each, and f16 `reflect` passes 27/27. Naga's
+HLSL-enabled library tests pass 192/192 and WGSL snapshot conversion passes.
+The patch applies cleanly after the documented backport sequence. The full CTS
+and specification conformance audits remain in progress.
