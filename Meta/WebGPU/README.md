@@ -696,8 +696,9 @@ in packed-dot and half-precision `reflect` intrinsics. The added
 stencil plane's green channel to shader red, matching Dawn's D3D12 behavior.
 Apply it from the wgpu 29.0.4 root after `naga-29.0.4-hlsl-abstract-types.patch`.
 
-Validation on Windows DX12: the 99 previously failing `textureGather` stencil8
-selectors pass 99/99; `textureNumLayers` passes 88/88 and `textureNumLevels`
+Validation on Windows DX12: all four sampled `textureGather` tests filtered to
+`stencil8` pass 126/126 (54 + 9 + 54 + 9 cases), including the 99 previously
+failing selectors; `textureNumLayers` passes 88/88 and `textureNumLevels`
 passes 14/14. Focused `dot4I8Packed`/`dot4U8Packed` pass 4/4 each, and f16
 `reflect` passes 27/27. Naga's HLSL-enabled library tests pass 192/192 and WGSL
 snapshot conversion passes. The patch applies cleanly after the documented
@@ -710,8 +711,9 @@ in packed-dot and half-precision `reflect` intrinsics. The added
 stencil plane's green channel to shader red, matching Dawn's D3D12 behavior.
 Apply it from the wgpu 29.0.4 root after `naga-29.0.4-hlsl-abstract-types.patch`.
 
-Validation on Windows DX12: the 99 previously failing `textureGather` stencil8
-selectors pass 99/99; `textureNumLayers` passes 88/88 and `textureNumLevels`
+Validation on Windows DX12: all four sampled `textureGather` tests filtered to
+`stencil8` pass 126/126 (54 + 9 + 54 + 9 cases), including the 99 previously
+failing selectors; `textureNumLayers` passes 88/88 and `textureNumLevels`
 passes 14/14. Focused `dot4I8Packed`/`dot4U8Packed` pass 4/4 each, and f16
 `reflect` passes 27/27. Naga's HLSL-enabled library tests pass 192/192 and WGSL
 snapshot conversion passes. The patch applies cleanly after the documented
