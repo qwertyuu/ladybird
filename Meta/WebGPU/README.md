@@ -114,24 +114,16 @@ Additional WGSL CTS status (Ladybird, Windows, wgpu-native 29.0.4):
   two scalar `f16` uniform input cases still fail on the Windows D3D12 runner.
 
 - `const_assert`: 18 pass, no failures.
-- `statement`: 1,081 pass, 62 feature-dependent skips, 16 failures.
-- `functions`: 363 pass, 629 feature-dependent skips, 10 failures.
-- `expression`: 23,622 pass, 10,549 feature-dependent skips, 1,084 failures.
-- `parse`: 3,141 pass, 3 skips, 190 failures.
+- `statement` validation (current full subtree): DX12 1,108/1,108 pass; Vulkan 987 pass and 121 `shader-f16` skips; zero failures on both.
+- `functions` validation (current full subtree): DX12 953/953 pass; Vulkan 950 pass and 3 `shader-f16` skips; zero failures on both.
+- `expression` validation (current full subtree, 34,473 CTS cases): DX12 24,680 pass and 9,793 skips; Vulkan 21,304 pass and 13,169 skips; zero failures on both. Skips are feature-dependent, chiefly `subgroups` and `shader-f16`. This covers validation, not the separate expression execution subtree.
+- `parse` validation (current full subtree): DX12 3,311 pass and 3 `subgroups` skips; Vulkan 3,217 pass and 97 `shader-f16` skips; zero failures on both.
 
-The statement failures identify missing WGSL ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§9.7 behavior analysis in Naga,
-including function/loop behavior propagation and `continue` declarations used
-by a loop's `continuing` block. This is tracked upstream in
-[gfx-rs/wgpu#9501](https://github.com/gfx-rs/wgpu/issues/9501) and
-[gfx-rs/wgpu#9397](https://github.com/gfx-rs/wgpu/issues/9397); these cases
-remain conformance gaps in the current fork.
-
-The function failures cover six alias-analysis cases and four pointer/texture
-parameter matching cases. Invalid `@id` and non-compute `@workgroup_size`
-placements are now rejected by the WGSL parser (the function-attribute subset
-passes 48/48). CTS feature skips are reported separately and are not counted as
-failures.
-
+The statement and function failure descriptions from earlier CTS runs are
+historical and superseded by the current full validation subtree results
+above. Feature-dependent skips are reported separately from failures. These
+results cover WGSL validation only; the expression execution subtree and the
+full WebGPU/WGSL conformance audit remain in progress.
 The integer-`let` index validation fix makes `access,vector:concrete` pass 60/60
 and reduces the broad expression-family failure count by 44, with no newly
 failing case identifiers in the rerun. The Naga lowering keeps integer `let`
