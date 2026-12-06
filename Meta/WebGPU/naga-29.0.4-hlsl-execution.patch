@@ -1,0 +1,459 @@
+diff --git a/naga/src/back/hlsl/help.rs b/naga/src/back/hlsl/help.rs
+index 0a1e712287..699582754f 100644
+--- a/naga/src/back/hlsl/help.rs
++++ b/naga/src/back/hlsl/help.rs
+@@ -26,7 +26,7 @@ int dim_1d = NagaDimensions1D(image_1d);
+ ```
+ */
+ 
+-use alloc::format;
++use alloc::{format, string::String};
+ use core::fmt::Write;
+ 
+ use super::{
+@@ -118,6 +118,36 @@ pub(super) struct WrappedCast {
+     pub(super) dst_scalar: crate::Scalar,
+ }
+ 
++/// A helper for bitcasts between scalar or vector types whose shapes differ.
++#[derive(Clone, Copy, Debug, Hash, Eq, Ord, PartialEq, PartialOrd)]
++pub(super) struct WrappedBitcast {
++    pub(super) src: (Option<crate::VectorSize>, crate::Scalar),
++    pub(super) dst: (Option<crate::VectorSize>, crate::Scalar),
++}
++
++impl WrappedBitcast {
++    pub(super) fn new(src_ty: &crate::TypeInner, dst_ty: &crate::TypeInner) -> Option<Self> {
++        let src = src_ty.vector_size_and_scalar()?;
++        let dst = dst_ty.vector_size_and_scalar()?;
++        (src.0 != dst.0 || src.1.width != dst.1.width).then_some(Self { src, dst })
++    }
++
++    pub(super) fn function_name(&self) -> Result<String, super::Error> {
++        let type_name = |(size, scalar): (Option<crate::VectorSize>, crate::Scalar)| {
++            Ok::<_, super::Error>(format!(
++                "{}{}",
++                scalar.to_hlsl_str()?,
++                size.map(crate::common::vector_size_str).unwrap_or("")
++            ))
++        };
++        Ok(format!(
++            "naga_bitcast_{}_to_{}",
++            type_name(self.src)?,
++            type_name(self.dst)?
++        ))
++    }
++}
++
+ /// HLSL backend requires its own `ImageQuery` enum.
+ ///
+ /// It is used inside `WrappedImageQuery` and should be unique per ImageQuery function.
+@@ -676,8 +706,28 @@ impl<W: Write> super::Writer<'_, W> {
+                         };
+                         (ret, ret.len() + array_coords + extra_coords)
+                     }
+-                    ImageQuery::NumLevels | ImageQuery::NumSamples | ImageQuery::NumLayers => {
+-                        if wiq.arrayed || wiq.dim == IDim::D3 {
++                    ImageQuery::NumLayers => {
++                        if wiq.arrayed {
++                            // GetDimensions reports array layers in z. Sampled
++                            // textures also return the mip count in w, while
++                            // storage textures have no mip-level parameter.
++                            let params = match wiq.class {
++                                crate::ImageClass::Storage { .. } => 3,
++                                _ => 4,
++                            };
++                            ("z", params)
++                        } else {
++                            ("z", 3)
++                        }
++                    }
++                    ImageQuery::NumLevels => match wiq.dim {
++                        IDim::D1 if !wiq.arrayed => ("y", 2),
++                        IDim::D3 => ("w", 4),
++                        _ if wiq.arrayed => ("w", 4),
++                        _ => ("z", 3),
++                    },
++                    ImageQuery::NumSamples => {
++                        if wiq.arrayed {
+                             ("w", 4)
+                         } else {
+                             ("z", 3)
+@@ -1825,6 +1875,92 @@ impl<W: Write> super::Writer<'_, W> {
+         Ok(())
+     }
+ 
++    fn write_wrapped_bitcast_functions(
++        &mut self,
++        module: &crate::Module,
++        func_ctx: &FunctionCtx,
++    ) -> BackendResult {
++        use crate::ScalarKind as Sk;
++        for (_, expression) in func_ctx.expressions.iter() {
++            let crate::Expression::Bitcast { expr, ty } = *expression else {
++                continue;
++            };
++            let src_ty = func_ctx.resolve_type(expr, &module.types);
++            let dst_ty = &module.types[ty].inner;
++            let Some(wrapped) = WrappedBitcast::new(src_ty, dst_ty) else {
++                continue;
++            };
++            if !self.wrapped.insert(WrappedType::Bitcast(wrapped)) {
++                continue;
++            }
++            let fun_name = wrapped.function_name()?;
++            self.write_value_type(module, dst_ty)?;
++            write!(self.out, " {fun_name}(")?;
++            self.write_value_type(module, src_ty)?;
++            writeln!(self.out, " value) {{")?;
++            let level = crate::back::Level(1);
++            match (wrapped.src, wrapped.dst) {
++                ((Some(src_size), crate::Scalar::F16), (dst_size, dst)) if dst.width == 4 => {
++                    writeln!(
++                        self.out,
++                        "{level}uint16_t{} bits = asuint16(value);",
++                        src_size as u8
++                    )?;
++                    let word =
++                        |lo: &str, hi: &str| format!("(uint(bits.{lo}) | (uint(bits.{hi}) << 16))");
++                    let packed = if dst_size.is_none() {
++                        word("x", "y")
++                    } else {
++                        format!("uint2({}, {})", word("x", "y"), word("z", "w"))
++                    };
++                    if dst.kind == Sk::Uint {
++                        writeln!(self.out, "{level}return {packed};")?;
++                    } else {
++                        writeln!(
++                            self.out,
++                            "{level}return {}({packed});",
++                            dst.kind.to_hlsl_cast()
++                        )?;
++                    }
++                }
++                ((src_size, src), (Some(dst_size), crate::Scalar::F16)) if src.width == 4 => {
++                    let (bits_ty, words) = match src_size {
++                        None => ("uint", &[""][..]),
++                        Some(_) => ("uint2", &[".x", ".y"][..]),
++                    };
++                    if src.kind == Sk::Uint {
++                        writeln!(self.out, "{level}{bits_ty} bits = value;")?;
++                    } else {
++                        writeln!(self.out, "{level}{bits_ty} bits = asuint(value);")?;
++                    }
++                    write!(
++                        self.out,
++                        "{level}return asfloat16(uint16_t{}(",
++                        dst_size as u8
++                    )?;
++                    for (i, word) in words.iter().enumerate() {
++                        if i != 0 {
++                            write!(self.out, ", ")?;
++                        }
++                        write!(
++                            self.out,
++                            "uint16_t(bits{word} & 0xFFFFu), uint16_t(bits{word} >> 16)"
++                        )?;
++                    }
++                    writeln!(self.out, "));")?;
++                }
++                _ => {
++                    return Err(super::Error::Unimplemented(format!(
++                        "bitcast from {src_ty:?} to {dst_ty:?}"
++                    )))
++                }
++            }
++            writeln!(self.out, "}}")?;
++            writeln!(self.out)?;
++        }
++        Ok(())
++    }
++
+     /// Helper function that writes various wrapped functions
+     pub(super) fn write_wrapped_functions(
+         &mut self,
+@@ -1837,6 +1973,7 @@ impl<W: Write> super::Writer<'_, W> {
+         self.write_wrapped_expression_functions(module, func_ctx.expressions, Some(func_ctx))?;
+         self.write_wrapped_zero_value_functions(module, func_ctx.expressions)?;
+         self.write_wrapped_cast_functions(module, func_ctx)?;
++        self.write_wrapped_bitcast_functions(module, func_ctx)?;
+ 
+         for (handle, _) in func_ctx.expressions.iter() {
+             match func_ctx.expressions[handle] {
+diff --git a/naga/src/back/hlsl/mod.rs b/naga/src/back/hlsl/mod.rs
+index 07f2f7a470..95ffca7863 100644
+--- a/naga/src/back/hlsl/mod.rs
++++ b/naga/src/back/hlsl/mod.rs
+@@ -673,6 +673,7 @@ enum WrappedType {
+     UnaryOp(help::WrappedUnaryOp),
+     BinaryOp(help::WrappedBinaryOp),
+     Cast(help::WrappedCast),
++    Bitcast(help::WrappedBitcast),
+ }
+ 
+ #[derive(Default)]
+diff --git a/naga/src/back/hlsl/writer.rs b/naga/src/back/hlsl/writer.rs
+index aea7139a43..23da43180d 100644
+--- a/naga/src/back/hlsl/writer.rs
++++ b/naga/src/back/hlsl/writer.rs
+@@ -255,6 +255,10 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+                         self.need_bake_expressions.insert(arg);
+                         self.need_bake_expressions.insert(arg1.unwrap());
+                     }
++                    crate::MathFunction::Reflect => {
++                        self.need_bake_expressions.insert(arg);
++                        self.need_bake_expressions.insert(arg1.unwrap());
++                    }
+                     _ => {}
+                 }
+             }
+@@ -3926,12 +3930,17 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+             }
+             Expression::Bitcast { expr, ty } => {
+                 let target = &module.types[ty].inner;
+-                if func_ctx.resolve_type(expr, &module.types) == target {
++                let source = func_ctx.resolve_type(expr, &module.types);
++                if let Some(wrapped) = help::WrappedBitcast::new(source, target) {
++                    write!(self.out, "{}(", wrapped.function_name()?)?;
++                    self.write_expr(module, expr, func_ctx)?;
++                    write!(self.out, ")")?;
++                } else if source == target {
+                     self.write_expr(module, expr, func_ctx)?;
+                 } else {
+                     write!(
+                         self.out,
+-                        "as{}(",
++                        "{}(",
+                         target.scalar_kind().unwrap().to_hlsl_cast()
+                     )?;
+                     self.write_expr(module, expr, func_ctx)?;
+@@ -3968,6 +3977,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+                     Unpack4xU8,
+                     Dot4I8Packed,
+                     Dot4U8Packed,
++                    Reflect,
+                     QuantizeToF16,
+                     Regular(&'static str),
+                     MissingIntOverload(&'static str),
+@@ -4027,7 +4037,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+                     Mf::Length => Function::Regular("length"),
+                     Mf::Normalize => Function::Regular("normalize"),
+                     Mf::FaceForward => Function::Regular("faceforward"),
+-                    Mf::Reflect => Function::Regular("reflect"),
++                    Mf::Reflect => Function::Reflect,
+                     Mf::Refract => Function::Regular("refract"),
+                     // computational
+                     Mf::Sign => Function::Regular("sign"),
+@@ -4091,6 +4101,29 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+                         self.write_expr(module, arg, func_ctx)?;
+                         write!(self.out, "))")?;
+                     }
++                    Function::Reflect => {
++                        let scalar = func_ctx.resolve_type(arg, &module.types).scalar();
++                        if matches!(scalar, Some(Scalar { width: 2, .. })) {
++                            let arg1 = arg1.unwrap();
++                            // DXC's native half-vector `reflect` returns zero on some D3D12
++                            // drivers. Spell out WGSL's definition using the tested dot path.
++                            write!(self.out, "(")?;
++                            self.write_expr(module, arg, func_ctx)?;
++                            write!(self.out, " - (2.0 * dot(")?;
++                            self.write_expr(module, arg1, func_ctx)?;
++                            write!(self.out, ", ")?;
++                            self.write_expr(module, arg, func_ctx)?;
++                            write!(self.out, ")) * ")?;
++                            self.write_expr(module, arg1, func_ctx)?;
++                            write!(self.out, ")")?;
++                        } else {
++                            write!(self.out, "reflect(")?;
++                            self.write_expr(module, arg, func_ctx)?;
++                            write!(self.out, ", ")?;
++                            self.write_expr(module, arg1.unwrap(), func_ctx)?;
++                            write!(self.out, ")")?;
++                        }
++                    }
+                     Function::Pack2x16float => {
+                         write!(self.out, "(f32tof16(")?;
+                         self.write_expr(module, arg, func_ctx)?;
+@@ -4267,48 +4300,35 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+                     fun @ (Function::Dot4I8Packed | Function::Dot4U8Packed) => {
+                         let arg1 = arg1.unwrap();
+ 
+-                        if self.options.shader_model >= ShaderModel::V6_4 {
+-                            // Intrinsics `dot4add_{i, u}8packed` are available in SM 6.4 and later.
+-                            let function_name = match fun {
+-                                Function::Dot4I8Packed => "dot4add_i8packed",
+-                                Function::Dot4U8Packed => "dot4add_u8packed",
+-                                _ => unreachable!(),
+-                            };
+-                            write!(self.out, "{function_name}(")?;
+-                            self.write_expr(module, arg, func_ctx)?;
+-                            write!(self.out, ", ")?;
+-                            self.write_expr(module, arg1, func_ctx)?;
+-                            write!(self.out, ", 0)")?;
+-                        } else {
+-                            // Fall back to a polyfill as `dot4add_u8packed` is not available.
+-                            write!(self.out, "dot(")?;
++                        // Use the portable expansion even on newer shader models. Some D3D12
++                        // drivers advertise SM 6.4 but return zero for the packed-dot DXIL op.
++                        write!(self.out, "dot(")?;
+ 
+-                            if matches!(fun, Function::Dot4U8Packed) {
+-                                write!(self.out, "u")?;
+-                            }
+-                            write!(self.out, "int4(")?;
+-                            self.write_expr(module, arg, func_ctx)?;
+-                            write!(self.out, ", ")?;
+-                            self.write_expr(module, arg, func_ctx)?;
+-                            write!(self.out, " >> 8, ")?;
+-                            self.write_expr(module, arg, func_ctx)?;
+-                            write!(self.out, " >> 16, ")?;
+-                            self.write_expr(module, arg, func_ctx)?;
+-                            write!(self.out, " >> 24) << 24 >> 24, ")?;
++                        if matches!(fun, Function::Dot4U8Packed) {
++                            write!(self.out, "u")?;
++                        }
++                        write!(self.out, "int4(")?;
++                        self.write_expr(module, arg, func_ctx)?;
++                        write!(self.out, ", ")?;
++                        self.write_expr(module, arg, func_ctx)?;
++                        write!(self.out, " >> 8, ")?;
++                        self.write_expr(module, arg, func_ctx)?;
++                        write!(self.out, " >> 16, ")?;
++                        self.write_expr(module, arg, func_ctx)?;
++                        write!(self.out, " >> 24) << 24 >> 24, ")?;
+ 
+-                            if matches!(fun, Function::Dot4U8Packed) {
+-                                write!(self.out, "u")?;
+-                            }
+-                            write!(self.out, "int4(")?;
+-                            self.write_expr(module, arg1, func_ctx)?;
+-                            write!(self.out, ", ")?;
+-                            self.write_expr(module, arg1, func_ctx)?;
+-                            write!(self.out, " >> 8, ")?;
+-                            self.write_expr(module, arg1, func_ctx)?;
+-                            write!(self.out, " >> 16, ")?;
+-                            self.write_expr(module, arg1, func_ctx)?;
+-                            write!(self.out, " >> 24) << 24 >> 24)")?;
++                        if matches!(fun, Function::Dot4U8Packed) {
++                            write!(self.out, "u")?;
+                         }
++                        write!(self.out, "int4(")?;
++                        self.write_expr(module, arg1, func_ctx)?;
++                        write!(self.out, ", ")?;
++                        self.write_expr(module, arg1, func_ctx)?;
++                        write!(self.out, " >> 8, ")?;
++                        self.write_expr(module, arg1, func_ctx)?;
++                        write!(self.out, " >> 16, ")?;
++                        self.write_expr(module, arg1, func_ctx)?;
++                        write!(self.out, " >> 24) << 24 >> 24)")?;
+                     }
+                     Function::QuantizeToF16 => {
+                         write!(self.out, "f16tof32(f32tof16(")?;
+@@ -4339,7 +4359,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+                         if let Some(Scalar::I32) = scalar_kind {
+                             write!(self.out, "asint({fun_name}(asuint(")?;
+                             self.write_expr(module, arg, func_ctx)?;
+-                            write!(self.out, "))")?;
++                            write!(self.out, ")))")?;
+                         } else {
+                             write!(self.out, "{fun_name}(")?;
+                             self.write_expr(module, arg, func_ctx)?;
+@@ -4379,10 +4399,9 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+                                     self.write_expr(module, arg, func_ctx)?;
+                                     write!(self.out, "))")?;
+                                 } else {
+-                                    // This is only needed for the FXC path, on 32bit signed integers.
+                                     write!(
+                                         self.out,
+-                                        "asint(min(({scalar_width_bits}u){s}, firstbitlow("
++                                        "min(({scalar_width_bits}u){s}, firstbitlow("
+                                     )?;
+                                     self.write_expr(module, arg, func_ctx)?;
+                                     write!(self.out, "))")?;
+@@ -4396,11 +4415,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+                                     self.write_expr(module, arg, func_ctx)?;
+                                     write!(self.out, "))")?;
+                                 } else {
+-                                    // This is only needed for the FXC path, on 32bit signed integers.
+-                                    write!(
+-                                        self.out,
+-                                        "asint(min({scalar_width_bits}u, firstbitlow("
+-                                    )?;
++                                    write!(self.out, "min({scalar_width_bits}u, firstbitlow(")?;
+                                     self.write_expr(module, arg, func_ctx)?;
+                                     write!(self.out, "))")?;
+                                 }
+@@ -4427,15 +4442,11 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+                                     self.write_expr(module, arg, func_ctx)?;
+                                     write!(self.out, "))")?;
+                                 } else {
+-                                    let conversion_func = match scalar.width {
+-                                        4 => "asint",
+-                                        _ => "",
+-                                    };
+                                     write!(self.out, "(")?;
+                                     self.write_expr(module, arg, func_ctx)?;
+                                     write!(
+                                         self.out,
+-                                        " < (0){s} ? (0){s} : ({constant}){s} - {conversion_func}(firstbithigh("
++                                        " < (0){s} ? (0){s} : ({constant}){s} - firstbithigh("
+                                     )?;
+                                     self.write_expr(module, arg, func_ctx)?;
+                                     write!(self.out, "))")?;
+@@ -4450,16 +4461,9 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
+                                     self.write_expr(module, arg, func_ctx)?;
+                                     write!(self.out, "))")?;
+                                 } else {
+-                                    let conversion_func = match scalar.width {
+-                                        4 => "asint",
+-                                        _ => "",
+-                                    };
+                                     write!(self.out, "(")?;
+                                     self.write_expr(module, arg, func_ctx)?;
+-                                    write!(
+-                                        self.out,
+-                                        " < 0 ? 0 : {constant} - {conversion_func}(firstbithigh("
+-                                    )?;
++                                    write!(self.out, " < 0 ? 0 : {constant} - firstbithigh(")?;
+                                     self.write_expr(module, arg, func_ctx)?;
+                                     write!(self.out, "))")?;
+                                 }
+diff --git a/wgpu-hal/src/dx12/view.rs b/wgpu-hal/src/dx12/view.rs
+index a27e9a8887..a121d232a2 100644
+--- a/wgpu-hal/src/dx12/view.rs
++++ b/wgpu-hal/src/dx12/view.rs
+@@ -27,7 +27,11 @@ impl crate::TextureViewDescriptor<'_> {
+             mip_level_base: self.range.base_mip_level,
+             mip_level_count: self.range.mip_level_count.unwrap_or(!0),
+             array_layer_base: self.range.base_array_layer,
+-            array_layer_count: self.range.array_layer_count.unwrap_or(!0),
++            array_layer_count: self.range.array_layer_count.unwrap_or_else(|| {
++                texture
++                    .array_layer_count()
++                    .saturating_sub(self.range.base_array_layer)
++            }),
+         }
+     }
+ }
+@@ -41,12 +45,20 @@ fn aspects_to_plane(aspects: crate::FormatAspects) -> u32 {
+     }
+ }
+ 
++// Stencil SRVs expose the stencil value in the green component. Remap it to
++// red so shaders observing the stencil aspect see the expected scalar value.
++const STENCIL_SHADER_COMPONENT_MAPPING: u32 = 1 | (2 << 3) | (2 << 6) | (3 << 9) | (1 << 12);
++
+ impl ViewDescriptor {
+     pub(crate) unsafe fn to_srv(&self) -> Option<Direct3D12::D3D12_SHADER_RESOURCE_VIEW_DESC> {
+         let mut desc = Direct3D12::D3D12_SHADER_RESOURCE_VIEW_DESC {
+             Format: self.srv_uav_format?,
+             ViewDimension: Direct3D12::D3D12_SRV_DIMENSION_UNKNOWN,
+-            Shader4ComponentMapping: Direct3D12::D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
++            Shader4ComponentMapping: if self.aspects == crate::FormatAspects::STENCIL {
++                STENCIL_SHADER_COMPONENT_MAPPING
++            } else {
++                Direct3D12::D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING
++            },
+             Anonymous: Default::default(),
+         };
+ 
