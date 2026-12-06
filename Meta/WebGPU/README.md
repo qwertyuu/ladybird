@@ -107,9 +107,13 @@ extension family passes 347 cases, with 96 feature-dependent skips.
 
 Additional WGSL CTS status (Ladybird, Windows, wgpu-native 29.0.4):
 
+- Full `webgpu:shader,validation,*` subtree (46,476 cases): DX12 has 36,065
+  passes, 10,411 feature skips, and 0 failures; Vulkan has 32,266 passes,
+  14,210 feature skips, and 0 failures. Skips are primarily `shader-f16` and
+  `subgroups`; this is a validation result, not full WebGPU conformance.
+
 - `bitcast` validation: 244/244 pass after adding a typed bitcast IR node,
-  constant evaluation, and rejection of non-numeric operands. Full expression
-  CTS still has the outstanding failures listed below.
+  constant evaluation, and rejection of non-numeric operands.
 - `bitcast` execution: 456/458 pass. Abstract-integer execution cases pass;
   two scalar `f16` uniform input cases still fail on the Windows D3D12 runner.
 
